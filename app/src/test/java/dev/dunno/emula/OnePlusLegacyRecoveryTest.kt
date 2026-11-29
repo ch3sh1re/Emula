@@ -5,6 +5,8 @@ import org.junit.Test
 
 class OnePlusLegacyRecoveryTest {
     private val firmware = OnePlusLegacyRecovery.ONEPLUS_11.fingerprint
+    private val onePlus13Firmware = "OnePlus/CPH2655/OP5D55L1:16/BP2A.250605.015/" +
+        "V.R4T3.3a5f42a-1481288-1481284:user/release-keys"
     private val onePlus15Firmware = "OnePlus/CPH2745IN/OP611FL1:16/BP2A.250605.015/" +
         "B.R4T3.1abf132_aeee51_aea830:user/release-keys"
     private val values = mapOf(0x30 to byteArrayOf(4), 0x31 to byteArrayOf(0),
@@ -182,6 +184,46 @@ class OnePlusLegacyRecoveryTest {
         }
         assertThrows(IllegalStateException::class.java) {
             OnePlusLegacyRecovery.baseline("CPH2581", otherBuild, eea, true, false, false, unexpected, unexpected)
+        }
+    }
+
+    @Test fun onePlus13RecognizesFlagOnlyRecoveryAcrossRegionsAndKeepsBuildsSeparate() {
+        val regional = onePlus13Firmware.replace("CPH2655", "CPH2653EEA")
+        val builds = listOf("CPH2655" to onePlus13Firmware, "CPH2653" to regional,
+            "CPH2655" to onePlus13Firmware.replace(":16/", ":15/"),
+            "CPH2655" to onePlus13Firmware.replace(":16/", ":17/"))
+        val profiles = builds.map { (model, build) ->
+            val profile = requireNotNull(OnePlusLegacyRecovery.forDevice(model, build))
+            assertEquals("OnePlus 13", profile.displayName)
+            assertEquals(build, profile.fingerprint)
+            assertTrue(OnePlusLegacyRecovery.oldRecord(model, build, true, false, false))
+            assertFalse(OnePlusLegacyRecovery.oldRecord(model, build, false, false, false))
+            assertFalse(OnePlusLegacyRecovery.oldRecord(model, build, true, true, false))
+            assertFalse(OnePlusLegacyRecovery.oldRecord(model, build, true, false, true))
+            assertFalse(OnePlusLegacyRecovery.supportsUidSnapshot(36, build))
+            profile
+        }
+        assertEquals(builds.size, profiles.distinctBy { it.checkpointKey }.size)
+        assertEquals(builds.size, profiles.distinctBy { it.archiveKey }.size)
+        for (other in listOf(onePlus13Firmware.replace("OP5D55L1", "OTHER"),
+                onePlus13Firmware.replace("OnePlus/", "Other/"),
+                onePlus13Firmware.replace("user/release-keys", "userdebug/test-keys"))) {
+            assertNull(OnePlusLegacyRecovery.forDevice("CPH2655", other))
+        }
+        assertNull(OnePlusLegacyRecovery.forDevice("CPH2747", onePlus13Firmware))
+    }
+
+    @Test fun onePlus13CapturesFutureOriginalsAndNeverInventsOneForTheOldRecord() {
+        val model = "CPH2655"
+        val build = onePlus13Firmware
+        assertNull(OnePlusLegacyRecovery.baseline(model, build, null, true, false, false, unexpected, unexpected))
+        // A real user's saved configuration may differ from the idle pattern used to check old records.
+        val original = values + (0x58 to byteArrayOf(0x41))
+        assertSame(original, OnePlusLegacyRecovery.baseline(model, build, null, false, true, false, unexpected) { original })
+        assertSame(original, OnePlusLegacyRecovery.baseline(model, build, build, true, false, false, { original }, unexpected))
+        assertThrows(IllegalStateException::class.java) {
+            OnePlusLegacyRecovery.baseline(model, build, build.replace("3a5f42a", "other"), true, false,
+                false, unexpected, unexpected)
         }
     }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Phone 1.0.43 (63)
+
+- On OnePlus 13, Emula can clear an old recovery flag after a phone restart when all seven NFC settings match the expected idle values. New raw sessions save the phone’s original settings for recovery.
+
 ## Phone 1.0.42 (62)
 
 - Fixed a startup issue on OnePlus phones after upgrading from Android 16 to 17. Emula checks the current NFC settings before archiving a recovery record from the previous firmware.
