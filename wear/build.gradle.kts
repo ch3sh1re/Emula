@@ -26,6 +26,7 @@ val syncWatchSources by tasks.registering(Sync::class) {
             "dev/dunno/emula/StVendorSdk.java",
             "dev/dunno/emula/StHceProfile.java",
             "dev/dunno/emula/LegacyNfcController.java",
+            "dev/dunno/emula/SamsungHostRouting.java",
             "dev/dunno/emula/OnePlusLegacyRecovery.java",
             "dev/dunno/emula/LegacyNfcDiagnostics.java",
             "dev/dunno/emula/RawNciCodec.java",
