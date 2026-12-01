@@ -1,5 +1,9 @@
 # Changelog
 
+## Phone 1.0.44 (64)
+
+- On POCO X7, NFC diagnostics now offers a TMS test card. Use a second reader to check its demo UID, then tap Stop to restore the original settings.
+
 ## Phone 1.0.43 (63)
 
 - On OnePlus 13, Emula can clear an old recovery flag after a phone restart when all seven NFC settings match the expected idle values. New raw sessions save the phone’s original settings for recovery.

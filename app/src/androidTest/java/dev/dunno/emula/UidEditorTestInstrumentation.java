@@ -95,6 +95,8 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
                 () -> XiaomiNxpConfigChecks.recoveryStorage(getTargetContext()));
         runTest("xiaomiTanzaniteSnapshotAndRecoveryOnAndroid",
                 () -> XiaomiNxpConfigChecks.tanzaniteSnapshot(getTargetContext()));
+        runTest("pocoTmsRecoverySurvivesProcessRestart",
+                () -> PocoTmsStorageChecks.recover(getTargetContext()), false);
         runTest("onePlusRawRecoveryArchiveAndFailedCommits",
                 () -> OnePlusRawRecoveryChecks.storage(getTargetContext()));
         runTest("oppoNxpRfRecoveryAndFailedCommits",
@@ -161,7 +163,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         status.putString("id", "InstrumentationTestRunner");
         status.putString("class", getClass().getName());
         status.putString("test", name);
-        status.putInt("numtests", xiaomiOnly ? 4 : 23);
+        status.putInt("numtests", xiaomiOnly ? 4 : 24);
         status.putInt("current", ++current);
         sendStatus(1, status);
         AtomicReference<Throwable> failure = new AtomicReference<>();

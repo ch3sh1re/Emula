@@ -18,7 +18,10 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     private final SharedPreferences settings;
     private final NfcUiContext<Activity> pollingUi;
 
-    PhoneNfcBackend(Context context, NfcUiContext<Activity> pollingUi) {
+    private final PocoTmsTrial tmsTrial;
+
+    PhoneNfcBackend(Context context, NfcUiContext<Activity> pollingUi, PocoTmsTrial tmsTrial) {
+        this.tmsTrial = tmsTrial;
         this.context = context.getApplicationContext();
         this.pollingUi = pollingUi;
         legacy = context.getSharedPreferences("legacy_nfc", Context.MODE_PRIVATE);
@@ -29,9 +32,13 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     @Override public String activeId() { return CardSession.getActiveCardId(); }
     @Override public String lastCardId() { return QuickAccess.lastCard(context); }
     @Override public void remember(SavedCard card) { QuickAccess.remember(context, card); }
-    @Override public void forgetActive() { CardSession.clearActiveCard(); }
+    @Override public void forgetActive() {
+        CardSession.clearActiveCard();
+        if (tmsTrial != null) tmsTrial.adapterOff();
+    }
     @Override public boolean recoveryPending() {
-        return legacy.getBoolean("pending_restore", false) || MotorolaStNfcController.hasPendingRestore(context)
+        return (tmsTrial != null && tmsTrial.hasOriginal())
+                || legacy.getBoolean("pending_restore", false) || MotorolaStNfcController.hasPendingRestore(context)
                 || OppoNxpRawController.hasPendingRestore(context)
                 || OnePlusRawRecovery.hasPendingRestore(context)
                 || OnePlusVendorNfcController.hasPendingRestore(context)
@@ -95,6 +102,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     @Override public PhoneNfcSession.Reason preflight(SavedCard card) {
+        if (card != null && tmsTrial != null && tmsTrial.active()) return PhoneNfcSession.Reason.BUSY;
         PhoneNfcSession.Reason unavailable = readiness();
         if (unavailable != null) return unavailable;
         if (useOnePlusRawRecovery() || OnePlusRawRecovery.hasPendingRestore(context)) {
@@ -148,6 +156,11 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     private boolean initializeController() throws Exception {
+        if (tmsTrial != null && tmsTrial.hasOriginal()) {
+            if (tmsTrial.active()) return true;
+            tmsTrial.run(PocoTmsTrial.Action.STOP, false);
+            if (!recoveryPending()) return true;
+        }
         CardSession.clearActiveCard();
         if (legacy.getBoolean("pending_restore", false)) {
             requireReady();
@@ -231,6 +244,11 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     private void changeController(SavedCard card, boolean confirmed) throws Exception {
+        if (tmsTrial != null && tmsTrial.hasOriginal()) {
+            if (card != null) throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.BUSY);
+            tmsTrial.run(PocoTmsTrial.Action.STOP, false);
+            return;
+        }
         requireReady();
         // Restoration remains available even when an initial experimental activation failed
         // before firmware consent could be remembered.

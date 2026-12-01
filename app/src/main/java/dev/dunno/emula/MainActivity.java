@@ -117,6 +117,7 @@ public final class MainActivity extends Activity {
     private CardQuickActions quickActions;
     private PhoneNfcRuntime nfc;
     private Dialog nfcConsentDialog;
+    private Dialog tmsTestDialog;
     private final Runnable nfcStateChanged = () -> {
         if (isFinishing() || isDestroyed()) return;
         busy = nfc.isBusy();
@@ -226,7 +227,7 @@ public final class MainActivity extends Activity {
 
         nfc.addListener(nfcStateChanged);
         nfc.attachUi(this, () -> resumed && (readerMode || editorDialog != null
-                || permissionDialog != null || nfcConsentDialog != null
+                || permissionDialog != null || nfcConsentDialog != null || tmsTestDialog != null
                 || cardTransfer.hasPendingImport()));
         busy = nfc.isBusy();
         if (!nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
@@ -344,6 +345,12 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (watchCardSender != null) watchCardSender.permissionResult(requestCode, grantResults);
         if (watchReportReceiver != null) watchReportReceiver.permissionResult(requestCode, grantResults);
+    }
+
+    @Override
+    protected void onStop() {
+        if (tmsTestDialog != null) tmsTestDialog.dismiss();
+        super.onStop();
     }
 
     @Override
@@ -1182,6 +1189,14 @@ public final class MainActivity extends Activity {
 
         // Metadata and triage are useful even when NFC or the raw API is unavailable.
         diagnosticsText.append("\n\n" + getString(R.string.diagnostics_prepare_report_hint));
+        if (nfc.tmsTrial != null) {
+            Button testCard = dialogAction(R.string.poco_tms_app_name);
+            testCard.setOnClickListener(v -> {
+                dialog.dismiss();
+                tmsTestDialog = PocoTmsDialog.show(this, nfc, this::copyDiagnostics, () -> tmsTestDialog = null);
+            });
+            panel.addView(testCard);
+        }
         Button probeButton = new Button(this);
         probeButton.setAllCaps(false);
         probeButton.setText(R.string.diagnostics_prepare_report);
@@ -1248,7 +1263,8 @@ public final class MainActivity extends Activity {
                 }
                 String assessment = NfcDiagnosticAssessment.format(enabled, permission,
                         oemCapabilities.isSupported(), rawApi,
-                        state.backend.activeId() == null && state.backend.recoveryPending(),
+                        state.backend.activeId() == null && state.backend.recoveryPending()
+                                && (nfc.tmsTrial == null || !nfc.tmsTrial.active()),
                         OemNfcController.getLastOperationReport(), LegacyNfcController.getLastOperationReport(),
                         probe == null ? null : probe.report, probeFailure);
                 String skipped = probeFailure == null ? "READ-ONLY PROBE\nNot run"
@@ -1337,6 +1353,7 @@ public final class MainActivity extends Activity {
                 .append(OemNfcController.lastOperationForDisplay())
                 .append("\n\n")
                 .append(LegacyNfcController.lastOperationForDisplay());
+        if (nfc.tmsTrial != null && nfc.tmsTrial.hasReport()) summary.append("\n\n").append(nfc.tmsTrial.report());
         if (result != null) summary.append("\n\n").append(result);
         if (rawApi) {
             summary.append("\n\n").append(getString(R.string.diagnostics_read_only_note));
@@ -1384,6 +1401,7 @@ public final class MainActivity extends Activity {
                 .append(OemNfcController.lastOperationDetailed())
                 .append("\n\n")
                 .append(LegacyNfcController.lastOperationDetailed());
+        if (nfc.tmsTrial != null && nfc.tmsTrial.hasReport()) summary.append("\n\n").append(nfc.tmsTrial.report());
         if (result != null) summary.append("\n\n").append(result);
         return summary.toString();
     }
@@ -2067,7 +2085,7 @@ public final class MainActivity extends Activity {
     }
 
     private void requestNotificationPermissionIfNeeded() {
-        if (!resumed || editorDialog != null || permissionDialog != null || nfcConsentDialog != null
+        if (!resumed || editorDialog != null || permissionDialog != null || nfcConsentDialog != null || tmsTestDialog != null
                 || cardTransfer.hasPendingImport() || nfc.isBusy()
                 || !getWindow().getDecorView().hasWindowFocus() || !nfc.activeOrRecovery()
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;

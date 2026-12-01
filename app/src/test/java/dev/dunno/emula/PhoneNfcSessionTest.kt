@@ -47,6 +47,21 @@ class PhoneNfcSessionTest {
         }
     }
 
+    @Test fun fieldTestRequiresIdleHardwareWithoutStartingAnotherRecovery() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.requireIdleForFieldTest()
+        backend.active = first.id
+        assertEquals(PhoneNfcSession.Reason.BUSY,
+            assertThrows(PhoneNfcSession.Failure::class.java) { session.requireIdleForFieldTest() }.reason)
+        backend.active = null
+        backend.pending = true
+        assertEquals(PhoneNfcSession.Reason.BUSY,
+            assertThrows(PhoneNfcSession.Failure::class.java) { session.requireIdleForFieldTest() }.reason)
+        assertTrue(backend.calls.isEmpty())
+        assertTrue(backend.pending)
+    }
+
     @Test fun openingUiAfterBackgroundActivationDoesNotResetTheCard() {
         val backend = Backend(listOf(first))
         val session = PhoneNfcSession(backend)
