@@ -111,7 +111,6 @@ public final class BackgroundNfcService extends Service {
         SavedCard card = QuickCardPolicy.find(CardStore.getCards(this), CardSession.getActiveCardId());
         String message = runtime.isBusy() ? getString(R.string.background_working)
                 : card != null ? getString(R.string.card_active, card.name)
-                : runtime.tmsTrial != null && runtime.tmsTrial.active() ? getString(R.string.poco_tms_active)
                 : getString(R.string.background_recovery);
         notifyIfAllowed(ONGOING, notification(message, true));
     }

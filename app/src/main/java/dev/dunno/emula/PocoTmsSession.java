@@ -5,11 +5,11 @@ import java.util.function.Consumer;
 final class PocoTmsSession {
     interface Controller {
         PocoTmsConfig read() throws Exception;
-        boolean enableTest() throws Exception;
-        boolean disableTest() throws Exception;
+        boolean enable(PocoTmsConfig card) throws Exception;
+        boolean disable() throws Exception;
     }
 
-    record Original(String firmware, PocoTmsConfig config, boolean disableAcknowledged) {}
+    record Original(String firmware, PocoTmsConfig config, PocoTmsConfig requested, boolean disableAcknowledged) {}
 
     interface Journal {
         Original pending();
@@ -35,25 +35,17 @@ final class PocoTmsSession {
         return config;
     }
 
-    void check() throws Exception {
-        PocoTmsConfig current = read("Check");
-        if (journal.pending() == null && !current.isStockIdle()) {
-            throw new IllegalStateException("The current profile differs from the TMS default. Start is unavailable.");
-        }
-    }
-
-    void start(boolean originalProfileUnused) throws Exception {
+    void activate(PocoTmsConfig card) throws Exception {
         if (journal.pending() != null) throw new IllegalStateException("Restore the previous session first.");
-        if (!originalProfileUnused) throw new IllegalStateException("The test requires an unused custom NFC-A profile.");
-        PocoTmsConfig before = read("Before Start");
-        if (!before.isStockIdle()) throw new IllegalStateException("Existing NFC-A profile. Start skipped.");
-        journal.save(new Original(firmware, before, false));
+        PocoTmsConfig before = read("Before activation");
+        if (!before.isStockIdle()) throw new IllegalStateException("A different NFC-A profile is already configured.");
+        journal.save(new Original(firmware, before, card, false));
         try {
-            boolean accepted = controller.enableTest();
+            boolean accepted = controller.enable(card);
             log.accept("TMS enable · " + accepted);
             if (!accepted) throw new IllegalStateException("TMS did not acknowledge activation.");
-            if (!read("After Start").equals(PocoTmsConfig.TEST)) {
-                throw new IllegalStateException("The controller did not report the test profile.");
+            if (!read("After activation").equals(card)) {
+                throw new IllegalStateException("Controller readback differs from the selected card.");
             }
         } catch (Exception activation) {
             log.accept("Activation failed · " + message(activation));
@@ -79,17 +71,17 @@ final class PocoTmsSession {
             log.accept("Restored · original controller profile verified after acknowledged Stop");
             return;
         }
-        if (!current.equals(original.config()) && !current.equals(PocoTmsConfig.TEST)) {
+        if (!current.equals(original.config()) && !current.equals(original.requested())) {
             String reason = current.isStockIdle() ? "The idle UID representation differs from the original."
                     : "Another NFC-A profile is present.";
             throw new IllegalStateException(reason + " Stop skipped. Recovery record retained.");
         }
         // Even when the controller already looks idle after a restart, TMS may
         // still have a saved enable flag. Acknowledged disable clears that flag.
-        boolean accepted = controller.disableTest();
+        boolean accepted = controller.disable();
         log.accept("TMS disable · " + accepted);
         if (!accepted) throw new IllegalStateException("TMS did not acknowledge Stop. Recovery record retained.");
-        journal.save(new Original(original.firmware(), original.config(), true));
+        journal.save(new Original(original.firmware(), original.config(), original.requested(), true));
         if (!read("After Stop").equals(original.config())) {
             throw new IllegalStateException("Original readback still differs. Recovery record retained.");
         }

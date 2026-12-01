@@ -12,6 +12,10 @@ import java.util.function.Consumer;
 
 /** Uses the OEM's optional shared library and its service-side permission checks. */
 final class PocoTmsClient implements PocoTmsSession.Controller {
+    static final class Unavailable extends Exception {
+        Unavailable(String reason) { super(reason); }
+    }
+
     private final Object adapter;
     private final Method command;
     private final Method configure;
@@ -29,33 +33,36 @@ final class PocoTmsClient implements PocoTmsSession.Controller {
 
     static PocoTmsClient connect(Context context, Consumer<String> log) throws Exception {
         if (!targets(Build.MANUFACTURER, Build.DEVICE)) {
-            throw new IllegalStateException("This trial is for Xiaomi/POCO malachite.");
+            throw new Unavailable("This device is outside the POCO TMS scope.");
         }
         if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
             throw new IllegalStateException("Grant Emula permission from your computer:\nadb shell pm grant "
                     + context.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS");
         }
         NfcAdapter nfc = NfcAdapter.getDefaultAdapter(context);
-        if (nfc == null || !nfc.isEnabled()) throw new IllegalStateException("Turn NFC on in Settings, then check again.");
+        if (nfc == null || !nfc.isEnabled()) throw new IllegalStateException("Turn on NFC in Settings.");
         Class<?> api;
         try {
             api = Class.forName("com.tms.nfc.TmsNfcAdapter", true, context.getClassLoader());
         } catch (ClassNotFoundException missing) {
-            throw new IllegalStateException("The system TMS client library is unavailable.", missing);
+            throw new Unavailable("The system TMS library is absent.");
         }
-        Object adapter;
         try {
-            adapter = call(api.getMethod("getDefaultAdapter", Context.class), null, context);
+            Object adapter = call(api.getMethod("getDefaultAdapter", Context.class), null, context);
+            if (adapter == null) throw new IllegalStateException("The system TMS adapter is unavailable.");
+            String model = (String) call(api.getMethod("getNfcModelName"), adapter);
+            if (model == null || model.isEmpty()) throw new IllegalStateException("No live model response from TMS.");
+            if (!model.matches("TMS-THN31-[0-9A-Fa-f]{2}")) {
+                throw new Unavailable("The NFC service reported a different controller.");
+            }
+            log.accept("Controller · " + model);
+            return new PocoTmsClient(api, adapter);
         } catch (UnsupportedOperationException unavailable) {
-            throw new IllegalStateException("The system NFC service did not provide the TMS adapter.", unavailable);
+            if (!nfc.isEnabled()) throw new IllegalStateException("The system NFC service became unavailable.", unavailable);
+            throw new Unavailable("The system NFC service did not provide a TMS adapter.");
+        } catch (NoSuchMethodException missing) {
+            throw new Unavailable("The system TMS library lacks the required NFC-A interface.");
         }
-        if (adapter == null) throw new IllegalStateException("The system TMS adapter is unavailable.");
-        String model = (String) call(api.getMethod("getNfcModelName"), adapter);
-        if (model == null || !model.matches("TMS-THN31-[0-9A-Fa-f]{2}")) {
-            throw new IllegalStateException("The TMS service did not identify a live THN31 controller.");
-        }
-        log.accept("Controller · " + model);
-        return new PocoTmsClient(api, adapter);
     }
 
     private static Object call(Method method, Object receiver, Object... arguments) throws Exception {
@@ -68,16 +75,16 @@ final class PocoTmsClient implements PocoTmsSession.Controller {
     }
 
     @Override public PocoTmsConfig read() throws Exception {
-        // The only raw request in this test is a read of the four fields changed by the OEM setter.
+        // Read only the four fields changed by the OEM setter.
         byte[] get = {0x20, 0x03, 0x05, 0x04, 0x30, 0x31, 0x32, 0x33};
         return PocoTmsConfig.readResponse((byte[]) call(command, adapter, get));
     }
 
-    @Override public boolean enableTest() throws Exception {
-        return configure(true, PocoTmsConfig.HEX.parseHex(PocoTmsConfig.TEST.uid()));
+    @Override public boolean enable(PocoTmsConfig card) throws Exception {
+        return configure(true, PocoTmsConfig.HEX.parseHex(card.uid()));
     }
 
-    @Override public boolean disableTest() throws Exception {
+    @Override public boolean disable() throws Exception {
         return configure(false, new byte[0]);
     }
 

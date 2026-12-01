@@ -48,10 +48,6 @@ final class PhoneNfcSession {
         return !initialized || (backend.activeId() == null && backend.recoveryPending());
     }
 
-    void requireIdleForFieldTest() throws Failure {
-        if (backend.activeId() != null || backend.recoveryPending()) throw new Failure(Reason.BUSY);
-    }
-
     boolean needsForegroundBootCheck() {
         return backend.activeId() == null && backend.flagOnlyBootCheckPending();
     }

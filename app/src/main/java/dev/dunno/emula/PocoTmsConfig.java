@@ -6,7 +6,14 @@ import java.util.Locale;
 
 record PocoTmsConfig(int bitFrame, int platform, int selectInfo, String uid) {
     static final HexFormat HEX = HexFormat.of().withUpperCase();
-    static final PocoTmsConfig TEST = new PocoTmsConfig(4, 0, 0x20, "454D554C");
+    static PocoTmsConfig forCard(byte[] uid) {
+        if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
+            throw new IllegalArgumentException("Expected a 4-, 7- or 10-byte UID.");
+        }
+        PocoTmsConfig config = new PocoTmsConfig(4, 0, 0x20, HEX.formatHex(uid));
+        if (config.isStockIdle()) throw new IllegalArgumentException("This UID is the controller's random UID marker.");
+        return config;
+    }
 
     static PocoTmsConfig idle(String uid) {
         // The vendor disable command resets NFCID1 to its default. Controllers may
@@ -22,13 +29,9 @@ record PocoTmsConfig(int bitFrame, int platform, int selectInfo, String uid) {
                 && (uid.isEmpty() || uid.equals("08000000"));
     }
 
-    String displayUid() {
-        return HexFormat.ofDelimiter(":").withUpperCase().formatHex(HEX.parseHex(uid));
-    }
-
     String describe() {
         String identity = isStockIdle() ? (uid.isEmpty() ? "default" : "random UID marker")
-                : equals(TEST) ? "test UID" : "other profile, UID length " + uid.length() / 2;
+                : "UID length " + uid.length() / 2;
         return String.format(Locale.ROOT, "%02X %02X %02X, %s", bitFrame, platform, selectInfo, identity);
     }
 

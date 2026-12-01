@@ -117,7 +117,6 @@ public final class MainActivity extends Activity {
     private CardQuickActions quickActions;
     private PhoneNfcRuntime nfc;
     private Dialog nfcConsentDialog;
-    private Dialog tmsTestDialog;
     private final Runnable nfcStateChanged = () -> {
         if (isFinishing() || isDestroyed()) return;
         busy = nfc.isBusy();
@@ -227,7 +226,7 @@ public final class MainActivity extends Activity {
 
         nfc.addListener(nfcStateChanged);
         nfc.attachUi(this, () -> resumed && (readerMode || editorDialog != null
-                || permissionDialog != null || nfcConsentDialog != null || tmsTestDialog != null
+                || permissionDialog != null || nfcConsentDialog != null
                 || cardTransfer.hasPendingImport()));
         busy = nfc.isBusy();
         if (!nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
@@ -345,12 +344,6 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (watchCardSender != null) watchCardSender.permissionResult(requestCode, grantResults);
         if (watchReportReceiver != null) watchReportReceiver.permissionResult(requestCode, grantResults);
-    }
-
-    @Override
-    protected void onStop() {
-        if (tmsTestDialog != null) tmsTestDialog.dismiss();
-        super.onStop();
     }
 
     @Override
@@ -1069,13 +1062,14 @@ public final class MainActivity extends Activity {
             rawAvailable = LegacyNfcDiagnostics.isRawNciApiAvailable(this);
         }
         if (rawAvailable) {
-            boolean rawOnly = !modernApi && !StPhoneNfcController.targets();
+            boolean rawOnly = !modernApi && !StPhoneNfcController.targets() && nfc.pocoTms == null;
             MenuItem rawMode = popup.getMenu().add(
                     Menu.NONE, MENU_RAW_MODE, Menu.NONE, R.string.menu_raw_mode);
             rawMode.setCheckable(true);
             rawMode.setChecked(rawOnly || isRawModeForced());
             rawMode.setEnabled(!rawOnly);
-            if (StPhoneNfcController.hasPendingRestore(this) || HonorStNfcController.hasPendingRestore(this)
+            if ((nfc.pocoTms != null && (nfc.pocoTms.hasOriginal() || nfc.activeOrRecovery()))
+                    || StPhoneNfcController.hasPendingRestore(this) || HonorStNfcController.hasPendingRestore(this)
                     || OppoNxpRawController.hasPendingRestore(this)
                     || (OnePlusRawRecovery.isTarget() && CardSession.getActiveCardId() != null)
                     || MotorolaStNfcController.hasPendingRestore(this)
@@ -1189,14 +1183,6 @@ public final class MainActivity extends Activity {
 
         // Metadata and triage are useful even when NFC or the raw API is unavailable.
         diagnosticsText.append("\n\n" + getString(R.string.diagnostics_prepare_report_hint));
-        if (nfc.tmsTrial != null) {
-            Button testCard = dialogAction(R.string.poco_tms_app_name);
-            testCard.setOnClickListener(v -> {
-                dialog.dismiss();
-                tmsTestDialog = PocoTmsDialog.show(this, nfc, this::copyDiagnostics, () -> tmsTestDialog = null);
-            });
-            panel.addView(testCard);
-        }
         Button probeButton = new Button(this);
         probeButton.setAllCaps(false);
         probeButton.setText(R.string.diagnostics_prepare_report);
@@ -1257,17 +1243,21 @@ public final class MainActivity extends Activity {
                 }
                 LegacyNfcDiagnostics.ProbeResult probe = null;
                 String probeFailure = null;
-                if (rawApi && enabled && permission) {
+                OemOperationReport lastOem = OemNfcController.getLastOperationReport();
+                boolean tmsOperation = nfc.pocoTms != null && lastOem != null
+                        && lastOem.path == OemOperationReport.Path.POCO_TMS_HCE
+                        && !"RESOLVE_TMS".equals(lastOem.stage) && !isRawModeForced();
+                if (rawApi && enabled && permission && !tmsOperation) {
                     try { probe = LegacyNfcDiagnostics.runReadOnlyProbe(app); }
                     catch (Exception | LinkageError error) { probeFailure = safeMessage(error); }
                 }
                 String assessment = NfcDiagnosticAssessment.format(enabled, permission,
-                        oemCapabilities.isSupported(), rawApi,
-                        state.backend.activeId() == null && state.backend.recoveryPending()
-                                && (nfc.tmsTrial == null || !nfc.tmsTrial.active()),
+                        oemCapabilities.isSupported() || pocoTmsRoute() != null, rawApi,
+                        state.backend.activeId() == null && state.backend.recoveryPending(),
                         OemNfcController.getLastOperationReport(), LegacyNfcController.getLastOperationReport(),
                         probe == null ? null : probe.report, probeFailure);
-                String skipped = probeFailure == null ? "READ-ONLY PROBE\nNot run"
+                String skipped = tmsOperation ? "READ-ONLY PROBE\nSee the TMS operation for controller observations."
+                        : probeFailure == null ? "READ-ONLY PROBE\nNot run"
                         : getString(R.string.diagnostics_failed, probeFailure);
                 return new String[] {(probe == null ? skipped : probe.userSummary)
                         + "\n\n" + vendorDetails,
@@ -1321,6 +1311,12 @@ public final class MainActivity extends Activity {
         return Math.max(1, Math.min(availableHeight - dp(36), dp(720)));
     }
 
+    private String pocoTmsRoute() {
+        if (nfc.pocoTms == null) return null;
+        if (nfc.pocoTms.hasOriginal()) return "POCO_TMS_HCE (session owns restoration)";
+        return isRawModeForced() ? null : "POCO_TMS_HCE (checked on card activation)";
+    }
+
     private String diagnosticSummary(OemNfcController.Capabilities oemCapabilities,
             boolean rawApi,
             boolean permission, String result, String assessment) {
@@ -1333,7 +1329,7 @@ public final class MainActivity extends Activity {
                 .append(" / API ").append(Build.VERSION.SDK_INT)
                 .append(assessment == null ? "" : "\n\n" + assessment)
                 .append("\n\nCAPABILITIES\n")
-                .append(oemCapabilities.format(false))
+                .append(oemCapabilities.format(false, pocoTmsRoute()))
                 .append(OnePlusRecoveryGuidance.describe(this, true))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1353,7 +1349,7 @@ public final class MainActivity extends Activity {
                 .append(OemNfcController.lastOperationForDisplay())
                 .append("\n\n")
                 .append(LegacyNfcController.lastOperationForDisplay());
-        if (nfc.tmsTrial != null && nfc.tmsTrial.hasReport()) summary.append("\n\n").append(nfc.tmsTrial.report());
+        if (nfc.pocoTms != null) summary.append(nfc.pocoTms.operations());
         if (result != null) summary.append("\n\n").append(result);
         if (rawApi) {
             summary.append("\n\n").append(getString(R.string.diagnostics_read_only_note));
@@ -1381,7 +1377,7 @@ public final class MainActivity extends Activity {
                 .append(" / API ").append(Build.VERSION.SDK_INT)
                 .append(assessment == null ? "" : "\n\n" + assessment)
                 .append("\n\nCAPABILITIES\n")
-                .append(oemCapabilities.format(true))
+                .append(oemCapabilities.format(true, pocoTmsRoute()))
                 .append(OnePlusRecoveryGuidance.describe(this, false))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1401,7 +1397,7 @@ public final class MainActivity extends Activity {
                 .append(OemNfcController.lastOperationDetailed())
                 .append("\n\n")
                 .append(LegacyNfcController.lastOperationDetailed());
-        if (nfc.tmsTrial != null && nfc.tmsTrial.hasReport()) summary.append("\n\n").append(nfc.tmsTrial.report());
+        if (nfc.pocoTms != null) summary.append(nfc.pocoTms.operations());
         if (result != null) summary.append("\n\n").append(result);
         return summary.toString();
     }
@@ -2085,7 +2081,7 @@ public final class MainActivity extends Activity {
     }
 
     private void requestNotificationPermissionIfNeeded() {
-        if (!resumed || editorDialog != null || permissionDialog != null || nfcConsentDialog != null || tmsTestDialog != null
+        if (!resumed || editorDialog != null || permissionDialog != null || nfcConsentDialog != null
                 || cardTransfer.hasPendingImport() || nfc.isBusy()
                 || !getWindow().getDecorView().hasWindowFocus() || !nfc.activeOrRecovery()
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;

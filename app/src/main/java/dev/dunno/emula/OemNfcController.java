@@ -391,10 +391,14 @@ final class OemNfcController {
             return "UNAVAILABLE";
         }
 
-        String format(boolean detailed) {
+        String format(boolean detailed) { return format(detailed, null); }
+
+        String format(boolean detailed, String phoneRoute) {
+            String preferred = preferredPath();
+            boolean extraRoute = phoneRoute != null && "UNAVAILABLE".equals(preferred);
             StringBuilder text = new StringBuilder()
                     .append("OEM UID API: ")
-                    .append(isSupported() ? "available" : "unavailable")
+                    .append(isSupported() ? "available" : extraRoute ? "candidate" : "unavailable")
                     .append('\n')
                     .append("Android OEM extension: ")
                     .append(androidOemExtension ? "available" : "unavailable")
@@ -418,7 +422,7 @@ final class OemNfcController {
                             : honorSt.available ? "available (candidate; reader unverified)" : "unavailable")
                     .append('\n').append("Pending HONOR ST restore: ")
                     .append(pendingHonorStRestore ? "yes" : "no").append('\n')
-                    .append("Preferred OEM path: ").append(preferredPath()).append('\n')
+                    .append("Preferred OEM path: ").append(extraRoute ? phoneRoute : preferred).append('\n')
                     .append("Pending OnePlus restore: ")
                     .append(pendingOnePlusRestore ? "yes" : "no");
             if (phoneSt.targeted || pendingPhoneStRestore) {

@@ -14,9 +14,12 @@ public class PocoTmsConfigTest {
         assertEquals(PocoTmsConfig.idle(""), read("40030D 0004 300104 310100 320120 3300"));
     }
 
-    @Test public void readsTestUidButDoesNotAdmitItAsAnIdleBaseline() {
-        assertEquals(PocoTmsConfig.TEST, read("400311 0004 300104 310100 320120 3304454D554C"));
-        assertFalse(PocoTmsConfig.TEST.isStockIdle());
+    @Test public void readsSelectedUidButDoesNotAdmitItAsAnIdleBaseline() {
+        PocoTmsConfig card = PocoTmsConfig.forCard(new byte[] {1, 2, 3, 4});
+        assertEquals(card, read("400311 0004 300104 310100 320120 330401020304"));
+        assertFalse(card.isStockIdle());
+        assertThrows(IllegalArgumentException.class, () -> PocoTmsConfig.forCard(new byte[] {8, 0, 0, 0}));
+        assertThrows(IllegalArgumentException.class, () -> PocoTmsConfig.forCard(new byte[5]));
         assertFalse(new PocoTmsConfig(6,0,0x20,"08000000").isStockIdle());
         assertFalse(new PocoTmsConfig(4,0,0,"").isStockIdle());
         assertThrows(IllegalStateException.class, () -> PocoTmsConfig.idle(null));

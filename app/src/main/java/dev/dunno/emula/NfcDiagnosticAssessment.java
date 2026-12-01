@@ -57,6 +57,10 @@ final class NfcDiagnosticAssessment {
                     && "ST_CONFIG_READBACK_VERIFIED_READER_UNVERIFIED".equals(report.result)) {
                 return new Finding("OEM_READBACK_MATCH_READER_REQUIRED", scope + "; ST profile and NFC parameters matched");
             }
+            if (report.path == OemOperationReport.Path.POCO_TMS_HCE
+                    && "TMS_CONFIG_READBACK_VERIFIED".equals(report.result)) {
+                return new Finding("OEM_READBACK_MATCH_READER_REQUIRED", scope + "; TMS profile and UID matched");
+            }
             if ("MISMATCH".equals(report.androidReadbackStatus)) {
                 return new Finding("OEM_READBACK_MISMATCH", scope + "; Android service status=" + report.androidStatus);
             }

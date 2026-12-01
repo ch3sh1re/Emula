@@ -1,5 +1,9 @@
 # Changelog
 
+## Phone 1.0.45 (65)
+
+- On POCO X7 phones with a TMS controller, tap a saved card to try its UID and tap it again to restore normal NFC. Your NFC report includes both results.
+
 ## Phone 1.0.44 (64)
 
 - On POCO X7, NFC diagnostics now offers a TMS test card. Use a second reader to check its demo UID, then tap Stop to restore the original settings.

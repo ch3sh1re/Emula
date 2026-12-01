@@ -20,7 +20,7 @@ final class PhoneNfcRuntime {
     private static PhoneNfcRuntime instance;
     final Context context;
     final PhoneNfcSession session;
-    final PocoTmsTrial tmsTrial;
+    final PocoTmsController pocoTms;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayDeque<Job<?>> queue = new ArrayDeque<>();
@@ -40,15 +40,15 @@ final class PhoneNfcRuntime {
 
     PhoneNfcRuntime(Context context, PhoneNfcSession.Backend backend) {
         this.context = context.getApplicationContext();
-        tmsTrial = null;
+        pocoTms = null;
         session = new PhoneNfcSession(backend);
     }
 
     private PhoneNfcRuntime(Context context) {
         this.context = context.getApplicationContext();
-        tmsTrial = PocoTmsClient.targets(android.os.Build.MANUFACTURER, android.os.Build.DEVICE)
-                ? new PocoTmsTrial(this.context) : null;
-        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, tmsTrial));
+        pocoTms = PocoTmsClient.targets(android.os.Build.MANUFACTURER, android.os.Build.DEVICE)
+                ? new PocoTmsController(this.context, PocoTmsClient::connect) : null;
+        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms));
     }
 
     static synchronized PhoneNfcRuntime installForTest(Context context, PhoneNfcSession.Backend backend) {
@@ -138,15 +138,6 @@ final class PhoneNfcRuntime {
 
     <T> void submit(boolean hardware, Work<T> work, Completion<T> completion) {
         enqueue(new Job<>(hardware, false, work, completion));
-    }
-
-    void runTmsTest(PocoTmsTrial.Action action, boolean confirmed, Completion<Void> completion) {
-        submit(true, state -> {
-            if (tmsTrial == null) throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UNSUPPORTED);
-            if (action != PocoTmsTrial.Action.STOP) state.requireIdleForFieldTest();
-            tmsTrial.run(action, confirmed);
-            return null;
-        }, completion);
     }
 
     void checkForegroundBootRecord(Completion<Void> completion) {
