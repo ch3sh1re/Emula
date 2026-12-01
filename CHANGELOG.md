@@ -2,7 +2,7 @@
 
 ## Phone 1.0.45 (65)
 
-- On POCO X7 phones with a TMS controller, tap a saved card to try its UID and tap it again to restore normal NFC. Your NFC report includes both results.
+- Added experimental support for emulating saved card UIDs on POCO X7 phones with a TMS NFC controller.
 
 ## Phone 1.0.44 (64)
 
