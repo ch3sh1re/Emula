@@ -39,6 +39,14 @@ class CardCsvTest {
     }
 
     @Test
+    fun mergeKeepsDifferentSakSelectionsForTheSameUid() {
+        val entries = CardCsv.decode("name,uid,sak\nAuto,01020304,\nOther,01020304,00\nRepeat,01020304,00\n")
+        val result = CardImport.plan(emptyList(), entries, false)
+        assertEquals(listOf(null, 0), result.cards.map { it.sak })
+        assertEquals(1, result.skipped)
+    }
+
+    @Test
     fun roundTripPreservesUnicodeQuotesCommasMultilineNamesAndEveryUidLength() {
         val cards = listOf(
             SavedCard("private-id", "Café, \"office\"", byteArrayOf(0, 1, 2, -1)),
