@@ -1,4 +1,15 @@
 <resources>
+    <item type="id" name="sak_choice"/>
+    <item type="id" name="sak_byte"/>
+    <string name="editor_sak">NFC-A SAK</string>
+    <string name="sak_auto">Auto</string>
+    <string name="sak_custom">Custom</string>
+    <string name="sak_byte_label">Custom SAK in hexadecimal</string>
+    <string name="sak_byte_hint" translatable="false">2A</string>
+    <string name="sak_byte_format">Enter two hex digits (0–9, A–F), e.g. 2A.</string>
+    <string name="sak_stored_only">You can save this value with the card. For activation, choose Auto, 00 or 20.</string>
+    <string name="sak_unavailable">Manual SAK needs the Android NFC-A OEM extension in normal mode. Select Auto to use this NFC path.</string>
+    <string name="watch_sak_profile">The watch uses its own SAK profile.</string>
     <string name="oneplus_raw_mode_required">This firmware blocks OnePlus recovery through its vendor API. To try the recovery path added in version 1.0.23, open the app menu (three dots) and enable Raw mode. Keep Emula open, then tap a card. The previous recovery record will be kept. If it still fails, prepare a new NFC diagnostic report.</string>
     <string name="oneplus_raw_recovery_message">Raw mode can bypass the blocked OnePlus recovery on this firmware. Emula will keep a copy of the old recovery record and use the current NFC settings as a new baseline. Only the UID will be changed, then restored when the card is deactivated. Reader compatibility still needs testing.</string>
     <string name="watch_report_title">Get watch diagnostics</string>
@@ -71,13 +82,13 @@
     <string name="csv_import_message">In this file: %1$d\nSaved in Emula: %2$d</string>
     <string name="csv_import_action">Import</string>
     <string name="csv_add_action">Add cards</string>
-    <string name="csv_add_description">Keep saved cards. Skip matching UIDs.</string>
+    <string name="csv_add_description">Keep saved cards. Skip cards with the same UID and SAK setting.</string>
     <string name="csv_replace_action">Replace list</string>
     <string name="csv_replace_description">Remove saved cards and import this file.</string>
-    <string name="csv_imported">Imported: %1$d. Skipped matching UIDs: %2$d.</string>
+    <string name="csv_imported">Imported: %1$d. Skipped duplicates: %2$d.</string>
     <string name="csv_disable_before_replace">Deactivating card before replacing the list…</string>
     <string name="csv_error_title">CSV file</string>
-    <string name="csv_unreadable_file">Could not read this file. Choose a UTF-8 CSV file with the header name,uid and a name and HEX UID on each row.</string>
+    <string name="csv_unreadable_file">Choose a UTF-8 CSV with a name and hex UID on each row. The header can be name,uid or name,uid,sak.</string>
     <string name="csv_picker_unavailable">No document picker is available on this device.</string>
     <string name="csv_export_expired">The export is no longer available. Export your cards again.</string>
     <string name="csv_export_failed">Could not export the cards. Try saving or sharing the CSV again.</string>

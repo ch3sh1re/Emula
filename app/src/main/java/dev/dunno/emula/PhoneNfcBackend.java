@@ -9,6 +9,7 @@ import android.nfc.NfcAdapter;
 import android.os.Build;
 
 import java.util.List;
+import java.util.function.Function;
 import java.util.Map;
 
 /** Existing phone OEM/raw transactions, independent of an Activity lifetime. */
@@ -18,8 +19,20 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     private final SharedPreferences settings;
     private final NfcUiContext<Activity> pollingUi;
 
-    PhoneNfcBackend(Context context, NfcUiContext<Activity> pollingUi) {
+    private final PocoTmsController pocoTms;
+    private final CardSakSession manualSak;
+    private final Function<Context, PhoneNfcSession.Reason> adapterReadiness;
+
+    PhoneNfcBackend(Context context, NfcUiContext<Activity> pollingUi, PocoTmsController pocoTms) {
+        this(context, pollingUi, pocoTms, PhoneNfcBackend::checkAdapter);
+    }
+
+    PhoneNfcBackend(Context context, NfcUiContext<Activity> pollingUi, PocoTmsController pocoTms,
+            Function<Context, PhoneNfcSession.Reason> adapterReadiness) {
+        this.pocoTms = pocoTms;
+        this.adapterReadiness = adapterReadiness;
         this.context = context.getApplicationContext();
+        manualSak = new CardSakSession(this.context);
         this.pollingUi = pollingUi;
         legacy = context.getSharedPreferences("legacy_nfc", Context.MODE_PRIVATE);
         settings = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE);
@@ -31,18 +44,14 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     @Override public void remember(SavedCard card) { QuickAccess.remember(context, card); }
     @Override public void forgetActive() { CardSession.clearActiveCard(); }
     @Override public boolean recoveryPending() {
-        return legacy.getBoolean("pending_restore", false) || MotorolaStNfcController.hasPendingRestore(context)
+        return manualSak.pending() || (pocoTms != null && pocoTms.hasOriginal())
+                || legacy.getBoolean("pending_restore", false) || MotorolaStNfcController.hasPendingRestore(context)
                 || OppoNxpRawController.hasPendingRestore(context)
                 || OnePlusRawRecovery.hasPendingRestore(context)
                 || OnePlusVendorNfcController.hasPendingRestore(context)
                 || XiaomiNfcController.hasPendingRestore(context)
                 || StPhoneNfcController.hasPendingRestore(context)
                 || HonorStNfcController.hasPendingRestore(context);
-    }
-
-    private boolean permission() {
-        return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
-                == PackageManager.PERMISSION_GRANTED;
     }
 
     private NfcActivationPolicy.Path path(boolean activating) { return path(activating, false); }
@@ -65,8 +74,13 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 Build.FINGERPRINT.equals(settings.getString("experimental_raw_fingerprint", null)));
     }
 
-    private boolean requiresRawTrial() {
+    static boolean requiresRawTrial() {
         return NfcActivationPolicy.requiresRawTrial(Build.MANUFACTURER, Build.MODEL, Build.FINGERPRINT);
+    }
+
+    private boolean tryPocoTms() {
+        return pocoTms != null && !settings.getBoolean("force_raw_mode", false)
+                && !OemNfcController.isUidEmulationSupported(context);
     }
 
     private boolean useXiaomi() {
@@ -97,6 +111,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     @Override public PhoneNfcSession.Reason preflight(SavedCard card) {
         PhoneNfcSession.Reason unavailable = readiness();
         if (unavailable != null) return unavailable;
+        if (card == null && manualSak.pending()) return null;
+        PhoneNfcSession.Reason sakIssue = manualSakIssue(card);
+        if (sakIssue != null) return sakIssue;
         if (useOnePlusRawRecovery() || OnePlusRawRecovery.hasPendingRestore(context)) {
             return pollingUi.isResumed() ? null : PhoneNfcSession.Reason.FOREGROUND_REQUIRED;
         }
@@ -105,6 +122,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                     || (legacy.getBoolean("pending_unverified", false) && needsForeground());
             return foregroundRequired ? PhoneNfcSession.Reason.FOREGROUND_REQUIRED : null;
         }
+        if (card != null && tryPocoTms()) return null;
         if (useXiaomi()) return null;
         if (useMotorolaRaw()) return null;
         NfcActivationPolicy.Path path = path(card != null);
@@ -149,6 +167,16 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
 
     private boolean initializeController() throws Exception {
         CardSession.clearActiveCard();
+        if (manualSak.pending()) {
+            requireReady();
+            manualSak.change(null, OemOperationReport.Operation.STARTUP_RESTORE);
+            if (!recoveryPending()) return true;
+        }
+        if (pocoTms != null && pocoTms.hasOriginal()) {
+            requireReady();
+            pocoChange(null, OemOperationReport.Operation.STARTUP_RESTORE);
+            if (!recoveryPending()) return true;
+        }
         if (legacy.getBoolean("pending_restore", false)) {
             requireReady();
             boolean unverified = legacy.getBoolean("pending_unverified", false);
@@ -210,12 +238,15 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         }
     }
 
-    private PhoneNfcSession.Reason readiness() {
+    private PhoneNfcSession.Reason readiness() { return adapterReadiness.apply(context); }
+
+    private static PhoneNfcSession.Reason checkAdapter(Context context) {
         // The process can start before the NFC service returns an adapter after boot.
         NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
         if (adapter == null) return PhoneNfcSession.Reason.NO_NFC;
         if (!adapter.isEnabled()) return PhoneNfcSession.Reason.DISABLED;
-        return permission() ? null : PhoneNfcSession.Reason.PERMISSION;
+        return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+                ? null : PhoneNfcSession.Reason.PERMISSION;
     }
 
     private void requireReady() throws PhoneNfcSession.Failure {
@@ -232,6 +263,24 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
 
     private void changeController(SavedCard card, boolean confirmed) throws Exception {
         requireReady();
+        PhoneNfcSession.Reason sakIssue = manualSakIssue(card);
+        if (sakIssue != null) throw new PhoneNfcSession.Failure(sakIssue);
+        if (manualSak.pending()) {
+            try { manualSak.change(null, OemOperationReport.Operation.DEACTIVATE); }
+            finally { CardSession.clearActiveCard(); }
+            if (card == null) return;
+        }
+        if (card != null && card.sak != null) {
+            if (activeId() != null || recoveryPending()) changeController(null, false);
+            if (recoveryPending()) throw new IllegalStateException("Restore the previous NFC session first.");
+            manualSak.change(card, OemOperationReport.Operation.ACTIVATE);
+            CardSession.setActiveCardId(card.id);
+            return;
+        }
+        if (pocoTms != null && pocoTms.hasOriginal()) {
+            pocoChange(null, OemOperationReport.Operation.DEACTIVATE);
+            if (card == null) return;
+        }
         // Restoration remains available even when an initial experimental activation failed
         // before firmware consent could be remembered.
         if (card == null && legacy.getBoolean("pending_restore", false)) {
@@ -252,6 +301,10 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             onePlusRawChange(card);
             return;
         }
+        // An existing generic session always owns its restore. Only the initial service lookup
+        // can decline the TMS path. No second writer follows a TMS activation or recovery error.
+        if (card != null && !confirmed && tryPocoTms() && !recoveryPending()
+                && pocoChange(card, OemOperationReport.Operation.ACTIVATE)) return;
         if (useXiaomi()) {
             if (xiaomiChange(card, card == null ? OemOperationReport.Operation.DEACTIVATE
                     : OemOperationReport.Operation.ACTIVATE)) return;
@@ -324,6 +377,28 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 }
             }
             throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, false, error);
+        }
+    }
+
+    private PhoneNfcSession.Reason manualSakIssue(SavedCard card) {
+        if (card == null || card.sak == null) return null;
+        if (!CardSak.canActivate(card.uid, card.sak)) return PhoneNfcSession.Reason.SAK_STORED_ONLY;
+        if (settings.getBoolean("force_raw_mode", false) || useOnePlusRawRecovery()
+                || !OemOperationReport.Path.ANDROID_OEM_EXTENSION.name()
+                        .equals(OemNfcController.inspectCapabilities(context).preferredPath())) {
+            return PhoneNfcSession.Reason.SAK_UNAVAILABLE;
+        }
+        return null;
+    }
+
+    private boolean pocoChange(SavedCard card, OemOperationReport.Operation operation) throws Exception {
+        try {
+            if (!pocoTms.change(card == null ? null : card.uid, operation)) return false;
+            CardSession.setActiveCardId(card == null ? null : card.id);
+            return true;
+        } catch (Exception | LinkageError failure) {
+            CardSession.clearActiveCard();
+            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, false, failure);
         }
     }
 
@@ -453,6 +528,16 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 if (alreadyRestored) LegacyNfcController.recordAlreadyRestored(operation, probe);
             }
             if (!alreadyRestored) {
+                if (unverified && !NfcActivationPolicy.canWriteWithSavedSnapshot(
+                        legacy.getBoolean("pending_restore", false),
+                        legacy.getString("catalog_snapshot_firmware", null), Build.FINGERPRINT)) {
+                    IllegalStateException failure = new IllegalStateException(
+                            "Saved NFC recovery belongs to a different firmware build");
+                    RawOperationReport report = new RawOperationReport(operation);
+                    report.stage = "CHECK_RECOVERY_SNAPSHOT";
+                    LegacyNfcController.recordPreparationFailure(report, failure);
+                    throw failure;
+                }
                 Context pollingContext = pollingContext(unverified, uidOnly);
                 if (card != null) saveLegacy(true, unverified, sessionOriginal, uidOnly);
                 writeAttempted = true;
@@ -579,7 +664,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         if (pending && original != null) {
             edit.putString("original_configuration", RawNciCodec.encodeConfiguration(original));
         } else edit.remove("original_configuration");
-        if (pending && !unverified && original != null) {
+        // The existing on-disk firmware key also identifies snapshots taken on raw-only builds.
+        if (pending && original != null && (!unverified || requiresRawTrial())) {
             edit.putString("catalog_snapshot_firmware", Build.FINGERPRINT);
         } else edit.remove("catalog_snapshot_firmware");
         if (!edit.commit()) {

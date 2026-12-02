@@ -12,6 +12,10 @@ final class NfcFirmwareProfiles {
             finding = "ANDROID_OEM_NO_OP: emulateNfcATag logs, checks admin permission and returns 0 without configuring NFC. "
                     + "The legacy NXP vendor interface returns null. "
                     + "Raw command/callback methods are implemented; writes and reader behavior still require separate evidence.";
+        } else if ("70bf5408aa9f02a558b65e2516b59090e03c68ef2b67644e6ec1596ea34658aa".equals(sha256)) {
+            source = "POCO F8 Pro (annibale) OS4.0.6.0.XPKMIXM / NQNfcNci";
+            finding = "ANDROID_OEM_NO_OP: emulateNfcATag returns 0 without applying the UID. "
+                    + "NXP setConfig checks the caller UID against the NFC service package during restart.";
         } else if ("016b97a36a6366af7881c287ae6c11712525f7cae24d13483c0b37fae06d882a".equals(sha256)) {
             source = "OPPO PLE110 16.0.10.600(CN01) / NfcNci";
             finding = oplusGates();

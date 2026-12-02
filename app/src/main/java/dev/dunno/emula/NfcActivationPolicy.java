@@ -1,7 +1,12 @@
 package dev.dunno.emula;
 
+import java.util.regex.Pattern;
+
 /** Pure routing policy kept separate from Android reflection and UI side effects. */
 final class NfcActivationPolicy {
+    private static final Pattern POCO_F8_PRO_ANDROID_17 = Pattern.compile(
+            "POCO/[^/:]+/annibale:17/[^/:]+/[^/:]+:user/release-keys");
+
     enum Path {
         OEM,
         CATALOG_RAW,
@@ -12,8 +17,12 @@ final class NfcActivationPolicy {
 
     private NfcActivationPolicy() {}
 
-    /** The reported firmware acknowledges OEM activation but keeps the random UID. */
+    /** These stock services acknowledge Android NFC-A activation without applying a UID. */
     static boolean requiresRawTrial(String manufacturer, String model, String fingerprint) {
+        if (("Xiaomi".equalsIgnoreCase(manufacturer) || "POCO".equalsIgnoreCase(manufacturer))
+                && fingerprint != null && POCO_F8_PRO_ANDROID_17.matcher(fingerprint).matches()) {
+            return true;
+        }
         return "Xiaomi".equalsIgnoreCase(manufacturer)
                 && "2506BPN68G".equalsIgnoreCase(model)
                 && ("Xiaomi/klimt_eea/klimt:17/CP2A.260605.016/"
@@ -23,6 +32,11 @@ final class NfcActivationPolicy {
     static boolean shouldRestoreOemAtStartup(boolean vendorPending, boolean modernApi,
             boolean rawTrialRequired) {
         return vendorPending || (modernApi && !rawTrialRequired);
+    }
+
+    static boolean canWriteWithSavedSnapshot(boolean pending, String savedFirmware, String currentFirmware) {
+        // Older experimental sessions did not persist a firmware fingerprint.
+        return !pending || savedFirmware == null || savedFirmware.equals(currentFirmware);
     }
 
     static Path choose(boolean activating, boolean modernApi, boolean rawApi,

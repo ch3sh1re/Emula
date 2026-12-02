@@ -182,9 +182,20 @@ class PhoneNfcSessionTest {
         val backend = Backend(listOf(first))
         val session = PhoneNfcSession(backend)
         session.toggle(first.id)
-        session.beforeSave(first.id, first.uid)
+        session.beforeSave(first.id, first.uid, null)
         assertEquals(first.id, backend.active)
-        session.beforeSave(first.id, byteArrayOf(4, 3, 2, 1))
+        session.beforeSave(first.id, byteArrayOf(4, 3, 2, 1), null)
+        assertNull(backend.active)
+    }
+
+    @Test fun changingOnlyTheSakStopsTheActiveCard() {
+        val card = SavedCard(first.id, first.name, first.uid, sak = 0)
+        val backend = Backend(listOf(card))
+        val session = PhoneNfcSession(backend)
+        session.toggle(card.id)
+        session.beforeSave(card.id, card.uid, 0)
+        assertEquals(card.id, backend.active)
+        session.beforeSave(card.id, card.uid, 0x20)
         assertNull(backend.active)
     }
 
@@ -210,7 +221,7 @@ class PhoneNfcSessionTest {
     @Test fun aDeletedEditorRecordCannotBeResurrectedBySavingItsOldId() {
         val backend = Backend(emptyList())
         assertThrows(PhoneNfcSession.Failure::class.java) {
-            PhoneNfcSession(backend).beforeSave(first.id, first.uid)
+            PhoneNfcSession(backend).beforeSave(first.id, first.uid, null)
         }
         assertTrue(backend.calls.isEmpty())
     }

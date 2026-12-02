@@ -1,5 +1,26 @@
 # Changelog
 
+## Phone 1.0.47 (67)
+
+- On POCO F8 Pro with stock Android 17, Emula now selects Raw mode automatically for experimental UID emulation.
+
+## Phone 1.0.46 (66)
+
+- Choose an NFC-A SAK preset or enter two hex digits for any saved card. The editor marks values used only for storage.
+- CSV backups now preserve each card’s SAK setting.
+
+## Phone 1.0.45 (65)
+
+- Added experimental support for emulating saved card UIDs on POCO X7 phones with a TMS NFC controller.
+
+## Phone 1.0.44 (64)
+
+- On POCO X7, NFC diagnostics now offers a TMS test card. Use a second reader to check its demo UID, then tap Stop to restore the original settings.
+
+## Phone 1.0.43 (63)
+
+- On OnePlus 13, Emula can clear an old recovery flag after a phone restart when all seven NFC settings match the expected idle values. New raw sessions save the phone’s original settings for recovery.
+
 ## Phone 1.0.42 (62)
 
 - Fixed a startup issue on OnePlus phones after upgrading from Android 16 to 17. Emula checks the current NFC settings before archiving a recovery record from the previous firmware.

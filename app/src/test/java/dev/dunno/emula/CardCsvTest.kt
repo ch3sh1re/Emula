@@ -9,6 +9,53 @@ import java.util.concurrent.CancellationException
 
 class CardCsvTest {
     @Test
+    fun explicitSakSurvivesExportAndImportIncludingZeroAndHighBytes() {
+        val cards = listOf(
+            SavedCard("a", "Auto", byteArrayOf(1, 2, 3, 4)),
+            SavedCard("b", "Zero", byteArrayOf(2, 3, 4, 5), sak = 0),
+            SavedCard("c", "Type 4", ByteArray(7) { it.toByte() }, sak = 0x20),
+            SavedCard("d", "Custom", ByteArray(10) { (it + 1).toByte() }, sak = 0xff),
+        )
+        val csv = CardCsv.encode(cards)
+        assertTrue(csv.startsWith("name,uid,sak\r\n"))
+        val imported = CardImport.plan(emptyList(), CardCsv.decode(csv), true)
+        assertEquals(cards.map { it.sak }, imported.cards.map { it.sak })
+        assertArrayEquals(cards.last().uid, imported.cards.last().uid)
+        val merged = CardImport.plan(cards, CardCsv.decode(csv), false)
+        assertEquals(cards, merged.cards)
+    }
+
+    @Test
+    fun customByteAcceptsExactlyTwoHexDigitsAndPreservesTheCardUid() {
+        for (input in listOf("00", "2A", "2a", "fF", "FF")) {
+            val entry = CardCsv.decode("name,uid,sak\nSample,01020304," + input).single()
+            assertEquals(input.toInt(16), entry.sak)
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4), entry.uid)
+        }
+    }
+
+    @Test
+    fun malformedBytesAreRejectedInFull() {
+        for (sak in listOf("0", "0G", "200", "-1", "0x", "0x00", "0XFF", "0x2a", "0xff0", "0x2g",
+                " 2A", "2A ", " ", "ＦＦ")) {
+            assertThrows(CardCsv.FormatException::class.java) {
+                CardCsv.decode("name,uid,sak\nSelected,01020304," + sak + "\n")
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SavedCard("d", "Invalid", byteArrayOf(1, 2, 3, 4), sak = 256)
+        }
+    }
+
+    @Test
+    fun mergeKeepsDifferentSakSelectionsForTheSameUid() {
+        val entries = CardCsv.decode("name,uid,sak\nAuto,01020304,\nOther,01020304,00\nRepeat,01020304,00\n")
+        val result = CardImport.plan(emptyList(), entries, false)
+        assertEquals(listOf(null, 0), result.cards.map { it.sak })
+        assertEquals(1, result.skipped)
+    }
+
+    @Test
     fun roundTripPreservesUnicodeQuotesCommasMultilineNamesAndEveryUidLength() {
         val cards = listOf(
             SavedCard("private-id", "Café, \"office\"", byteArrayOf(0, 1, 2, -1)),

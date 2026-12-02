@@ -27,14 +27,14 @@ internal object CardImport {
     ): Result {
         require(incoming.isNotEmpty()) { "The CSV contains no cards." }
         val cards = if (replace) mutableListOf() else existing.toMutableList()
-        val uids = cards.mapTo(mutableSetOf()) { Hex.bytes(it.uid) }
+        val profiles = cards.mapTo(mutableSetOf()) { Hex.bytes(it.uid) to it.sak }
         var added = 0
         incoming.forEach { entry ->
             require(entry.name.isNotBlank() && UidCodec.isSupportedLength(entry.uid.size)) {
                 "Invalid imported card"
             }
-            if (replace || uids.add(Hex.bytes(entry.uid))) {
-                cards += SavedCard(UUID.randomUUID().toString(), entry.name, entry.uid)
+            if (replace || profiles.add(Hex.bytes(entry.uid) to entry.sak)) {
+                cards += SavedCard(UUID.randomUUID().toString(), entry.name, entry.uid, sak = entry.sak)
                 added++
             }
         }
