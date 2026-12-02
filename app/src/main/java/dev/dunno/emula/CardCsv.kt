@@ -13,7 +13,7 @@ internal object CardCsv {
     const val MAX_BYTES = 2 * 1024 * 1024
     const val MAX_CARDS = 10_000
 
-    class Entry(@JvmField val name: String, uid: ByteArray) {
+    class Entry @JvmOverloads constructor(@JvmField val name: String, uid: ByteArray, @JvmField val sak: Int? = null) {
         @JvmField val uid: ByteArray = uid.copyOf()
     }
 
@@ -22,12 +22,17 @@ internal object CardCsv {
     @JvmStatic
     fun encode(cards: List<SavedCard>): String {
         if (cards.size > MAX_CARDS) throw FormatException("Too many cards (maximum 10000).")
+        val withSak = cards.any { it.sak != null }
         val text = buildString {
-            append("name,uid\r\n")
+            append(if (withSak) "name,uid,sak\r\n" else "name,uid\r\n")
             cards.forEach { card ->
                 append(quote(card.name))
                 append(',')
                 append(Hex.bytes(card.uid).replace(" ", ""))
+                if (withSak) {
+                    append(',')
+                    card.sak?.let { append(CardSak.hex(it)) }
+                }
                 append("\r\n")
             }
         }
@@ -72,15 +77,18 @@ internal object CardCsv {
         }
         val entries = mutableListOf<Entry>()
         var headerSeen = false
+        var withSak = false
         parse(text) { row, line ->
             if (row.size == 1 && row[0].isBlank()) return@parse
             if (!headerSeen) {
-                if (row.map { it.trim().lowercase(java.util.Locale.ROOT) } != listOf("name", "uid")) {
-                    throw FormatException("Expected the header name,uid.")
+                val header = row.map { it.trim().lowercase(java.util.Locale.ROOT) }
+                withSak = header == listOf("name", "uid", "sak")
+                if (!withSak && header != listOf("name", "uid")) {
+                    throw FormatException("Expected name,uid or name,uid,sak.")
                 }
                 headerSeen = true
             } else {
-                if (row.size != 2) throw FormatException("Line " + line + ": expected name and UID.")
+                if (row.size != (if (withSak) 3 else 2)) throw FormatException("Line " + line + ": wrong number of columns.")
                 if (row[0].isBlank()) throw FormatException("Line " + line + ": card name is empty.")
                 val hex = row[1].trim()
                 val uid = if (hex.length == 8 || hex.length == 14 || hex.length == 20) {
@@ -90,7 +98,11 @@ internal object CardCsv {
                     throw FormatException("Line " + line + ": UID must be 8, 14 or 20 HEX characters.")
                 }
                 if (entries.size == MAX_CARDS) throw FormatException("Too many cards (maximum 10000).")
-                entries += Entry(row[0], uid)
+                val sak = row.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    CardSak.parse(it)?.takeIf { value -> CardSak.accepts(uid, value) }
+                        ?: throw FormatException("Line " + line + ": unsupported SAK for this UID.")
+                }
+                entries += Entry(row[0], uid, sak)
             }
         }
         if (!headerSeen) throw FormatException("Expected the header name,uid.")

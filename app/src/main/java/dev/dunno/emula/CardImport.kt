@@ -34,7 +34,7 @@ internal object CardImport {
                 "Invalid imported card"
             }
             if (replace || uids.add(Hex.bytes(entry.uid))) {
-                cards += SavedCard(UUID.randomUUID().toString(), entry.name, entry.uid)
+                cards += SavedCard(UUID.randomUUID().toString(), entry.name, entry.uid, sak = entry.sak)
                 added++
             }
         }

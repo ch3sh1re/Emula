@@ -31,8 +31,8 @@ android {
         applicationId = "dev.dunno.emula"
         minSdk = 35
         targetSdk = 36
-        versionCode = 65
-        versionName = "1.0.45"
+        versionCode = 66
+        versionName = "1.0.46"
         buildConfigField("boolean", "MOTOROLA_ST_EXPERIMENT", "false")
         buildConfigField("boolean", "MOTOROLA_ST_RAW_COMPATIBILITY", "true")
         testInstrumentationRunner = "dev.dunno.emula.UidEditorTestInstrumentation"

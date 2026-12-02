@@ -97,8 +97,12 @@ final class WatchCardSender {
                 cancel();
                 activity.getSharedPreferences("watch_transfer", Activity.MODE_PRIVATE).edit()
                         .putString("last_device", device.getAddress()).apply();
+                String summary = activity.getString(R.string.watch_send_done, result.added, result.skipped);
+                if (cards.stream().anyMatch(card -> card.sak != null)) {
+                    summary += "\n" + activity.getString(R.string.watch_sak_profile);
+                }
                 dialog = new AppDialogs.Builder(activity).setTitle(R.string.watch_send_title)
-                        .setMessage(activity.getString(R.string.watch_send_done, result.added, result.skipped))
+                        .setMessage(summary)
                         .setPositiveButton(R.string.action_close, (d, w) -> {}).show();
             }
             @Override public void failed(boolean timeout) {

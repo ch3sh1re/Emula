@@ -1,0 +1,173 @@
+package dev.dunno.emula;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+
+import java.util.Arrays;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** Phone-only overrides on the standard Android service. All calls run on the phone NFC queue. */
+final class CardSakSession {
+    interface Port {
+        LegacyNfcDiagnostics.ProbeResult read() throws Exception;
+        void configure(boolean enable, byte[] uid, OemNfcController.EmulationProfile profile,
+                byte[] history, OemOperationReport report) throws Exception;
+    }
+
+    private final SharedPreferences journal;
+    private final String firmware;
+    private final OemNfcController.EmulationProfile automatic;
+    private final Port port;
+
+    CardSakSession(Context context) {
+        this(context.getSharedPreferences("card_sak_session", Context.MODE_PRIVATE), Build.FINGERPRINT,
+                OemNfcController.resolveProfile(Build.MANUFACTURER, false), new Port() {
+                    public LegacyNfcDiagnostics.ProbeResult read() throws Exception {
+                        return LegacyNfcDiagnostics.runReadOnlyProbe(context);
+                    }
+                    public void configure(boolean enable, byte[] uid, OemNfcController.EmulationProfile profile,
+                            byte[] history, OemOperationReport report) throws Exception {
+                        OemNfcController.applyAndroidProfile(context, uid, enable, profile, history, report);
+                    }
+                });
+    }
+
+    CardSakSession(SharedPreferences journal, String firmware, OemNfcController.EmulationProfile automatic, Port port) {
+        this.journal = journal;
+        this.firmware = firmware;
+        this.automatic = automatic;
+        this.port = port;
+    }
+
+    boolean pending() { return journal.contains("original"); }
+
+    void change(SavedCard card, OemOperationReport.Operation operation) throws Exception {
+        OemOperationReport report = new OemOperationReport(operation);
+        report.path = OemOperationReport.Path.ANDROID_OEM_EXTENSION;
+        OemNfcController.recordOperation(report);
+        try {
+            if (card == null) restore(report);
+            else activate(card, report);
+            report.stage = "COMPLETE";
+            report.result = "SUCCESS";
+        } catch (Exception failure) {
+            report.failure = failure.toString();
+            report.result = null;
+            report.notes.add("Failed stage: " + report.stage);
+            report.stage = "FAILED";
+            throw failure;
+        }
+    }
+
+    private Map<Integer, byte[]> read(String stage, OemOperationReport report, boolean after) throws Exception {
+        report.stage = stage;
+        LegacyNfcDiagnostics.ProbeResult probe = port.read();
+        if (after) report.recordAndroidReadback(probe);
+        if (!"OK".equals(probe.report.result)) throw new IllegalStateException("Could not read the NFC configuration.");
+        return validated(probe.configuration);
+    }
+
+    private static Map<Integer, byte[]> validated(Map<Integer, byte[]> fields) {
+        for (int id : new int[]{0x30, 0x31, 0x32, 0x58, 0x85}) {
+            if (fields.get(id) == null || fields.get(id).length != 1) throw invalidSnapshot();
+        }
+        byte[] uid = fields.get(0x33);
+        if (fields.size() != 7 || uid == null || (uid.length != 0 && !UidCodec.isSupportedLength(uid.length))
+                || fields.get(0x59) == null || fields.get(0x59).length > 15) throw invalidSnapshot();
+        return new TreeMap<>(fields);
+    }
+
+    private static IllegalStateException invalidSnapshot() {
+        return new IllegalStateException("Incomplete NFC-A recovery snapshot.");
+    }
+
+    private static boolean sameProfile(Map<Integer, byte[]> expected, Map<Integer, byte[]> actual) {
+        return expected.entrySet().stream().allMatch(entry -> Arrays.equals(entry.getValue(), actual.get(entry.getKey())));
+    }
+
+    private static void commit(SharedPreferences.Editor editor) {
+        if (!editor.commit()) throw new IllegalStateException("Could not save NFC recovery state.");
+    }
+
+    private void activate(SavedCard card, OemOperationReport report) throws Exception {
+        if (pending()) throw new IllegalStateException("Restore the previous NFC profile first.");
+        if (card.sak == null || !CardSak.accepts(card.uid, card.sak)) throw new IllegalArgumentException("Invalid SAK.");
+        report.sak = new byte[] {card.sak.byteValue()};
+        report.uid = card.uid.clone();
+        Map<Integer, byte[]> original = read("READ_ORIGINAL", report, false);
+        byte[] idle = original.get(0x33);
+        if (original.get(0x85)[0] != 1 || !(idle.length == 0 || Arrays.equals(idle, new byte[]{8, 0, 0, 0}))) {
+            throw new IllegalStateException("Stop the active NFC-A profile before using a manual SAK.");
+        }
+        OemNfcController.EmulationProfile profile = new OemNfcController.EmulationProfile(
+                automatic.name + " / manual SAK", automatic.bitFrameSdd, automatic.platformConfig,
+                card.sak.byteValue(), automatic.rats);
+        Map<Integer, byte[]> requested = new TreeMap<>(original);
+        requested.put(0x30, new byte[]{profile.bitFrameSdd});
+        requested.put(0x31, new byte[]{profile.platformConfig});
+        requested.put(0x32, report.sak);
+        requested.put(0x33, report.uid);
+        requested.put(0x58, new byte[]{profile.rats});
+        requested.put(0x85, new byte[]{0});
+        commit(journal.edit().putString("firmware", firmware)
+                .putString("original", RawNciCodec.encodeConfiguration(original))
+                .putString("requested", RawNciCodec.encodeConfiguration(requested)).putBoolean("disabled", false));
+        try {
+            port.configure(true, card.uid, profile, original.get(0x59), report);
+            Map<Integer, byte[]> actual = read("CHECK_MANUAL_SAK", report, true);
+            if (!sameProfile(requested, actual)) {
+                report.androidReadbackStatus = "MISMATCH";
+                int observed = actual.get(0x32)[0] & 255;
+                if (observed != card.sak) throw new IllegalStateException("Requested SAK 0x"
+                        + CardSak.hex(card.sak) + ", controller returned 0x" + CardSak.hex(observed) + ".");
+                throw new IllegalStateException("SAK matched, but another NFC-A parameter differed from the request.");
+            }
+        } catch (Exception failure) {
+            report.rollbackAttempted = true;
+            OemOperationReport rollback = new OemOperationReport(OemOperationReport.Operation.DEACTIVATE);
+            try {
+                restore(rollback);
+                report.rollbackSucceeded = true;
+            } catch (Exception restoreFailure) {
+                report.rollbackSucceeded = false;
+                report.rollbackFailure = restoreFailure.toString();
+                failure.addSuppressed(restoreFailure);
+            }
+            throw failure;
+        }
+    }
+
+    private void restore(OemOperationReport report) throws Exception {
+        if (!pending()) return;
+        report.stage = "CHECK_SAVED_PROFILE";
+        if (!firmware.equals(journal.getString("firmware", null))) {
+            throw new IllegalStateException("Saved SAK recovery belongs to another firmware.");
+        }
+        Map<Integer, byte[]> original = validated(RawNciCodec.decodeConfiguration(journal.getString("original", null)));
+        Map<Integer, byte[]> requested = validated(RawNciCodec.decodeConfiguration(journal.getString("requested", null)));
+        Map<Integer, byte[]> current = read("READ_BEFORE_RESTORE", report, false);
+        boolean matches = sameProfile(original, current);
+        if (!matches && !Arrays.equals(current.get(0x33), requested.get(0x33))) {
+            // Some controllers only apply part of an activation. Release this session only if
+            // every observed field can be attributed to its original or requested value.
+            for (int id : original.keySet()) {
+                if (!Arrays.equals(current.get(id), original.get(id)) && !Arrays.equals(current.get(id), requested.get(id))) {
+                    throw new IllegalStateException("Another NFC profile is active. SAK recovery retained.");
+                }
+            }
+        }
+        if (!journal.getBoolean("disabled", false) || !matches) {
+            byte[] uid = original.get(0x33);
+            OemNfcController.EmulationProfile profile = new OemNfcController.EmulationProfile("restore manual SAK",
+                    original.get(0x30)[0], original.get(0x31)[0], original.get(0x32)[0], original.get(0x58)[0]);
+            port.configure(false, uid.length == 0 ? new byte[4] : uid, profile, original.get(0x59), report);
+            commit(journal.edit().putBoolean("disabled", true));
+            if (!sameProfile(original, read("VERIFY_RESTORE", report, true))) {
+                throw new IllegalStateException("The original NFC profile has not returned. SAK recovery retained.");
+            }
+        }
+        commit(journal.edit().clear());
+    }
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## Phone 1.0.46 (66)
+
+- Choose Auto, 0x00 or 0x20 for each card’s NFC-A SAK on compatible phones. A dedicated test UID supports other bytes.
+- CSV backups now preserve each card’s SAK setting.
+
 ## Phone 1.0.45 (65)
 
 - Added experimental support for emulating saved card UIDs on POCO X7 phones with a TMS NFC controller.

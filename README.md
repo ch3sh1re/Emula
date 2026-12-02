@@ -24,6 +24,7 @@ feedback.
 
 - Read an NFC-A card or enter a 4-, 7-, or 10-byte UID manually.
 - Save, name, edit, and search multiple cards locally.
+- In the phone card editor, leave NFC-A SAK on Auto or choose 0x00 or 0x20. A manual value uses the standard Android NFC-A OEM extension in normal mode. Emula checks the controller after activation and verifies the original settings after Stop. To try another byte, create a new card and choose **Test a byte** while its UID is empty. This fills the test UID 53:41:4B:21. CSV backups include manual values. Watches use their own profiles.
 - Tap a card to activate it; tap again to restore ordinary NFC operation.
 - Use launcher shortcuts, home screen widgets, and a Quick Settings tile on phones.
 - Start or stop a saved card from the Emula cards tile on Wear OS, with an optional auto-stop timer.

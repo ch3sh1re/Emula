@@ -9,6 +9,36 @@ import java.util.concurrent.CancellationException
 
 class CardCsvTest {
     @Test
+    fun explicitSakSurvivesExportAndImportIncludingZeroAndHighBytes() {
+        val cards = listOf(
+            SavedCard("a", "Auto", byteArrayOf(1, 2, 3, 4)),
+            SavedCard("b", "Zero", byteArrayOf(2, 3, 4, 5), sak = 0),
+            SavedCard("c", "Type 4", ByteArray(7) { it.toByte() }, sak = 0x20),
+            SavedCard("d", "Test", CardSak.testUid(), sak = 0xff),
+        )
+        val csv = CardCsv.encode(cards)
+        assertTrue(csv.startsWith("name,uid,sak\r\n"))
+        val imported = CardImport.plan(emptyList(), CardCsv.decode(csv), true)
+        assertEquals(cards.map { it.sak }, imported.cards.map { it.sak })
+        assertArrayEquals(cards.last().uid, imported.cards.last().uid)
+        val merged = CardImport.plan(cards, CardCsv.decode(csv), false)
+        assertEquals(cards, merged.cards)
+    }
+
+    @Test
+    fun malformedBytesAndCustomBytesOnOtherUidsAreRejected() {
+        for (sak in listOf("FF", "08", "0", "0G", "200", "-1")) {
+            assertThrows(CardCsv.FormatException::class.java) {
+                CardCsv.decode("name,uid,sak\nSelected,01020304," + sak + "\n")
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SavedCard("d", "Invalid", CardSak.testUid(), sak = 256)
+        }
+        assertEquals(8, CardCsv.decode("name,uid,sak\nTest,53414b21,08\n").single().sak)
+    }
+
+    @Test
     fun roundTripPreservesUnicodeQuotesCommasMultilineNamesAndEveryUidLength() {
         val cards = listOf(
             SavedCard("private-id", "Café, \"office\"", byteArrayOf(0, 1, 2, -1)),
