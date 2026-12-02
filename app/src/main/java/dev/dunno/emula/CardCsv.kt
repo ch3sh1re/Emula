@@ -99,8 +99,7 @@ internal object CardCsv {
                 }
                 if (entries.size == MAX_CARDS) throw FormatException("Too many cards (maximum 10000).")
                 val sak = row.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    CardSak.parse(it)?.takeIf { value -> CardSak.accepts(uid, value) }
-                        ?: throw FormatException("Line " + line + ": unsupported SAK for this UID.")
+                    CardSak.parse(it) ?: throw FormatException("Line " + line + ": expected two hex digits for SAK.")
                 }
                 entries += Entry(row[0], uid, sak)
             }

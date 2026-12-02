@@ -14,7 +14,7 @@ class CardCsvTest {
             SavedCard("a", "Auto", byteArrayOf(1, 2, 3, 4)),
             SavedCard("b", "Zero", byteArrayOf(2, 3, 4, 5), sak = 0),
             SavedCard("c", "Type 4", ByteArray(7) { it.toByte() }, sak = 0x20),
-            SavedCard("d", "Test", CardSak.testUid(), sak = 0xff),
+            SavedCard("d", "Custom", ByteArray(10) { (it + 1).toByte() }, sak = 0xff),
         )
         val csv = CardCsv.encode(cards)
         assertTrue(csv.startsWith("name,uid,sak\r\n"))
@@ -26,16 +26,24 @@ class CardCsvTest {
     }
 
     @Test
-    fun malformedBytesAndCustomBytesOnOtherUidsAreRejected() {
-        for (sak in listOf("FF", "08", "0", "0G", "200", "-1")) {
+    fun customByteAcceptsHexWithAnOptionalPrefixAndPreservesTheCardUid() {
+        for (input in listOf("2A", "2a", "0x2a", "0X2A", " 2a ")) {
+            val entry = CardCsv.decode("name,uid,sak\nSample,01020304," + input).single()
+            assertEquals(0x2a, entry.sak)
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4), entry.uid)
+        }
+    }
+
+    @Test
+    fun malformedBytesAreRejectedInFull() {
+        for (sak in listOf("0", "0G", "200", "-1", "0x", "0x0", "0xff0", "0x2g", "0x0x2a")) {
             assertThrows(CardCsv.FormatException::class.java) {
                 CardCsv.decode("name,uid,sak\nSelected,01020304," + sak + "\n")
             }
         }
         assertThrows(IllegalArgumentException::class.java) {
-            SavedCard("d", "Invalid", CardSak.testUid(), sak = 256)
+            SavedCard("d", "Invalid", byteArrayOf(1, 2, 3, 4), sak = 256)
         }
-        assertEquals(8, CardCsv.decode("name,uid,sak\nTest,53414b21,08\n").single().sak)
     }
 
     @Test

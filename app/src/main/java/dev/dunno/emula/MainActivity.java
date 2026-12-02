@@ -84,9 +84,9 @@ public final class MainActivity extends Activity {
     private static final String STATE_EDITOR_UID = "editor.uid";
     private static final String STATE_EDITOR_UID_LENGTH = "editor.uid_length";
     private static final String STATE_EDITOR_SAK = "editor.sak";
-    private static final String STATE_EDITOR_TEST_BYTE = "editor.test_byte";
+    private static final String STATE_EDITOR_SAK_TEXT = "editor.test_byte";
     private static final int SAK_AUTO = -1;
-    private static final int SAK_TEST_BYTE = -2;
+    private static final int SAK_CUSTOM = -2;
     private static final String STATE_EDITOR_MESSAGE = "editor.message";
     private static final String STATE_EDITOR_MESSAGE_ERROR = "editor.message_error";
     private static final String STATE_EDITOR_FOCUS = "editor.focus";
@@ -162,7 +162,8 @@ public final class MainActivity extends Activity {
     private UidByteGrid editorUidGrid;
     private RadioGroup editorUidLengthSelector;
     private Button editorSakChoice;
-    private EditText editorTestByte;
+    private EditText editorSakByte;
+    private TextView editorSakHint;
     private int editorSakMode;
     private TextView editorMessage;
     private Button editorReadButton;
@@ -331,7 +332,7 @@ public final class MainActivity extends Activity {
             outState.putStringArray(STATE_EDITOR_UID, readEditorUidParts());
             outState.putInt(STATE_EDITOR_UID_LENGTH, editorUidLength);
             outState.putInt(STATE_EDITOR_SAK, editorSakMode);
-            outState.putString(STATE_EDITOR_TEST_BYTE, editorTestByte.getText().toString());
+            outState.putString(STATE_EDITOR_SAK_TEXT, editorSakByte.getText().toString());
             outState.putString(STATE_EDITOR_MESSAGE, editorMessage.getText().toString());
             outState.putBoolean(STATE_EDITOR_MESSAGE_ERROR, editorMessageIsError);
             outState.putBoolean(STATE_EDITOR_READER,
@@ -341,7 +342,7 @@ public final class MainActivity extends Activity {
             int focusedField = EDITOR_FOCUS_NONE;
             if (editorName.hasFocus()) {
                 focusedField = EDITOR_FOCUS_NAME;
-            } else if (editorTestByte.hasFocus()) {
+            } else if (editorSakByte.hasFocus()) {
                 focusedField = EDITOR_FOCUS_SAK;
             } else if (editorUidGrid.hasFocus()) {
                 focusedField = editorUidGrid.getActiveByte();
@@ -1699,6 +1700,7 @@ public final class MainActivity extends Activity {
             }
         }
         // Preserve the current status and window bounds; only the byte layout changes.
+        updateSakHint();
     }
 
     private int getEditorDialogHeight() {
@@ -1741,7 +1743,7 @@ public final class MainActivity extends Activity {
         String restoredName = state.getString(STATE_EDITOR_NAME);
         if (restoredName != null) editorName.setText(restoredName);
         setEditorSakMode(state.getInt(STATE_EDITOR_SAK, editorSakMode));
-        if (state.containsKey(STATE_EDITOR_TEST_BYTE)) editorTestByte.setText(state.getString(STATE_EDITOR_TEST_BYTE));
+        if (state.containsKey(STATE_EDITOR_SAK_TEXT)) editorSakByte.setText(state.getString(STATE_EDITOR_SAK_TEXT));
         String[] uidParts = state.getStringArray(STATE_EDITOR_UID);
         if (uidParts != null) {
             int length = state.getInt(STATE_EDITOR_UID_LENGTH, UidCodec.DEFAULT_UID_LENGTH);
@@ -1760,8 +1762,8 @@ public final class MainActivity extends Activity {
         EditText focusTarget = null;
         if (focusedField == EDITOR_FOCUS_NAME) {
             focusTarget = editorName;
-        } else if (focusedField == EDITOR_FOCUS_SAK && editorSakMode == SAK_TEST_BYTE) {
-            focusTarget = editorTestByte;
+        } else if (focusedField == EDITOR_FOCUS_SAK && editorSakMode == SAK_CUSTOM) {
+            focusTarget = editorSakByte;
         } else if (focusedField >= 0 && focusedField < editorUidLength) {
             editorUidGrid.selectByte(focusedField, true);
         }
@@ -1849,6 +1851,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(Editable editable) {
                 editorUidGrid.onByteTextChanged(index, deleting);
+                updateSakHint();
             }
         });
         return field;
@@ -1879,32 +1882,58 @@ public final class MainActivity extends Activity {
         label.setLabelFor(editorSakChoice.getId());
         editorSakChoice.setOnClickListener(v -> showSakOptions());
         row.addView(editorSakChoice, new LinearLayout.LayoutParams(-2, dp(48)));
-        editorTestByte = new EditText(this);
-        editorTestByte.setId(R.id.sak_byte);
-        editorTestByte.setSingleLine(true);
-        editorTestByte.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        editorTestByte.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        editorTestByte.setFilters(new InputFilter[] { new InputFilter.AllCaps(), new InputFilter.LengthFilter(2) });
-        editorTestByte.setTextColor(Color.WHITE);
-        editorTestByte.setHintTextColor(TEXT_SECONDARY);
-        editorTestByte.setHint(R.string.sak_byte_hint);
-        editorTestByte.setContentDescription(getString(R.string.sak_test_value));
-        editorTestByte.setGravity(Gravity.CENTER);
-        editorTestByte.setBackground(editorFieldBackground(android.R.attr.state_focused));
-        row.addView(editorTestByte, new LinearLayout.LayoutParams(dp(72), dp(48)));
         form.addView(row, new LinearLayout.LayoutParams(-1, -2));
-        boolean test = saved != null && saved != 0 && saved != 0x20;
-        editorTestByte.setText(test ? CardSak.hex(saved) : "");
-        setEditorSakMode(saved == null ? SAK_AUTO : test ? SAK_TEST_BYTE : saved);
+        editorSakByte = new EditText(this);
+        editorSakByte.setId(R.id.sak_byte);
+        editorSakByte.setSingleLine(true);
+        editorSakByte.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        editorSakByte.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        editorSakByte.setTextColor(Color.WHITE);
+        editorSakByte.setHintTextColor(TEXT_SECONDARY);
+        editorSakByte.setHint(R.string.sak_byte_hint);
+        editorSakByte.setContentDescription(getString(R.string.sak_byte_label));
+        editorSakByte.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        editorSakByte.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        editorSakByte.setPadding(dp(12), 0, dp(12), 0);
+        editorSakByte.setBackground(editorFieldBackground(android.R.attr.state_focused));
+        form.addView(editorSakByte, new LinearLayout.LayoutParams(-1, dp(48)));
+        editorSakHint = editorLabel(R.string.sak_byte_format);
+        editorSakHint.setPadding(0, dp(4), 0, 0);
+        form.addView(editorSakHint);
+        editorSakByte.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { updateSakHint(); }
+        });
+        boolean custom = saved != null && saved != 0 && saved != 0x20;
+        editorSakByte.setText(custom ? CardSak.hex(saved) : "");
+        setEditorSakMode(saved == null ? SAK_AUTO : custom ? SAK_CUSTOM : saved);
     }
 
     private void setEditorSakMode(int mode) {
         editorSakMode = mode;
         String selection = mode == SAK_AUTO ? getString(R.string.sak_auto)
-                : mode == SAK_TEST_BYTE ? getString(R.string.sak_test_value) : "0x" + CardSak.hex(mode);
+                : mode == SAK_CUSTOM ? getString(R.string.sak_custom) : "0x" + CardSak.hex(mode);
         editorSakChoice.setText(selection);
-        editorTestByte.setVisibility(mode == SAK_TEST_BYTE ? View.VISIBLE : View.GONE);
+        int visibility = mode == SAK_CUSTOM ? View.VISIBLE : View.GONE;
+        editorSakByte.setVisibility(visibility);
+        editorSakHint.setVisibility(visibility);
+        editorSakByte.setError(null);
+        updateSakHint();
+    }
+
+    private void updateSakHint() {
+        if (editorSakHint == null || editorSakMode != SAK_CUSTOM) return;
+        String text = getString(R.string.sak_byte_format);
+        Integer value = CardSak.parse(editorSakByte.getText().toString());
+        if (value != null) {
+            byte[] uid = readEditorUid();
+            if (uid != null && !CardSak.canActivate(uid, value)) {
+                text += "\n" + getString(R.string.sak_stored_only);
+            }
+        }
+        if (!TextUtils.equals(text, editorSakHint.getText())) editorSakHint.setText(text);
     }
 
     private void showSakOptions() {
@@ -1919,16 +1948,11 @@ public final class MainActivity extends Activity {
                 return true;
             });
         }
-        menu.getMenu().add(R.string.sak_test_option).setOnMenuItemClickListener(item -> {
-            byte[] sample = CardSak.testUid();
-            if (editorCard == null && Arrays.stream(readEditorUidParts()).allMatch(String::isEmpty)) {
-                setEditorUidLength(sample.length);
-                for (int i = 0; i < sample.length; i++) editorUid[i].setText(CardSak.hex(sample[i] & 255));
-            }
-            if (Arrays.equals(sample, readEditorUid())) {
-                setEditorSakMode(SAK_TEST_BYTE);
-                editorTestByte.requestFocus();
-            } else setEditorMessage(R.string.sak_test_uid_hint, true);
+        menu.getMenu().add(R.string.sak_custom).setOnMenuItemClickListener(item -> {
+            setEditorSakMode(SAK_CUSTOM);
+            editorSakByte.requestFocus();
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .showSoftInput(editorSakByte, InputMethodManager.SHOW_IMPLICIT);
             return true;
         });
         menu.show();
@@ -1950,15 +1974,11 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        Integer sak = editorSakMode == SAK_TEST_BYTE ? CardSak.parse(editorTestByte.getText().toString())
+        Integer sak = editorSakMode == SAK_CUSTOM ? CardSak.parse(editorSakByte.getText().toString())
                 : editorSakMode == SAK_AUTO ? null : Integer.valueOf(editorSakMode);
-        if (editorSakMode == SAK_TEST_BYTE && sak == null) {
-            setEditorMessage(R.string.sak_byte_invalid, true);
-            editorTestByte.requestFocus();
-            return;
-        }
-        if (!CardSak.accepts(uid, sak)) {
-            setEditorMessage(R.string.sak_test_uid_hint, true);
+        if (editorSakMode == SAK_CUSTOM && sak == null) {
+            editorSakByte.setError(getString(R.string.sak_byte_format));
+            editorSakByte.requestFocus();
             return;
         }
         String existingId = editorCard == null ? null : editorCard.id;
@@ -2267,7 +2287,8 @@ public final class MainActivity extends Activity {
         editorUidGrid = null;
         editorUidLengthSelector = null;
         editorSakChoice = null;
-        editorTestByte = null;
+        editorSakByte = null;
+        editorSakHint = null;
     }
 
     private void showPermissionRequestIfNeeded() {

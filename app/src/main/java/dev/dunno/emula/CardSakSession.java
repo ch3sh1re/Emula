@@ -93,7 +93,9 @@ final class CardSakSession {
 
     private void activate(SavedCard card, OemOperationReport report) throws Exception {
         if (pending()) throw new IllegalStateException("Restore the previous NFC profile first.");
-        if (card.sak == null || !CardSak.accepts(card.uid, card.sak)) throw new IllegalArgumentException("Invalid SAK.");
+        if (card.sak == null || !CardSak.canActivate(card.uid, card.sak)) {
+            throw new IllegalArgumentException("This SAK has no activation profile for this card.");
+        }
         report.sak = new byte[] {card.sak.byteValue()};
         report.uid = card.uid.clone();
         Map<Integer, byte[]> original = read("READ_ORIGINAL", report, false);

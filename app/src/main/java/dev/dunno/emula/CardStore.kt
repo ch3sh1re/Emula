@@ -32,7 +32,7 @@ internal object CardStore {
                             uid = uid,
                             colorHue = item.optDouble("colorHue").toFloat()
                                 .takeIf(CardPalette::valid) ?: CardPalette.defaultHue(size),
-                            sak = (item.opt("sak") as? Int)?.takeIf { CardSak.accepts(uid, it) },
+                            sak = (item.opt("sak") as? Int)?.takeIf(CardSak::isByte),
                         ),
                     )
                 }

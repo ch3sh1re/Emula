@@ -365,11 +365,13 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
             check(Arrays.equals(old.get(0).uid, new byte[] {1, 2, 3, 4}), "Old UID must decode exactly");
             check(Arrays.equals(old.get(1).uid, new byte[] {0, 1, 2, (byte) 255}),
                     "Zero/high UID bytes must survive");
-            SavedCard added = CardStore.save(context, null, "Seven", new byte[] {1, 2, 3, 4, 5, 6, 7});
+            SavedCard added = CardStore.save(context, null, "Seven", new byte[] {1, 2, 3, 4, 5, 6, 7}, 0xFE);
             check(old.get(0).sak == null, "Old cards must start in Auto");
             CardStore.save(context, old.get(0), "Renamed", old.get(0).uid, 0);
             List<SavedCard> reloaded = CardStore.getCards(context);
             check(reloaded.size() == 3, "New long card must coexist with old cards");
+            check(Integer.valueOf(0xFE).equals(reloaded.get(2).sak) && Arrays.equals(added.uid, reloaded.get(2).uid),
+                    "Custom SAK and original seven-byte UID must both persist");
             check(Integer.valueOf(0).equals(reloaded.get(0).sak) && reloaded.get(1).sak == null,
                     "Explicit 00 must remain distinct from Auto");
             check(reloaded.get(0).id.equals("legacy-1") && reloaded.get(0).name.equals("Renamed"),

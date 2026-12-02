@@ -273,6 +273,7 @@ final class PhoneNfcRuntime {
             switch (failure.reason) {
                 case NO_NFC: case UNSUPPORTED: resource = R.string.no_compatible_nfc_interface; break;
                 case SAK_UNAVAILABLE: resource = R.string.sak_unavailable; break;
+                case SAK_STORED_ONLY: resource = R.string.sak_stored_only; break;
                 case DISABLED: resource = R.string.enable_nfc_first; break;
                 case PERMISSION: resource = R.string.permission_required; break;
                 case CONSENT: resource = R.string.background_approve_in_app; break;

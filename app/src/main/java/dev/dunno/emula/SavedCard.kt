@@ -15,7 +15,7 @@ internal class SavedCard @JvmOverloads constructor(
             "UID must contain 4, 7, or 10 bytes"
         }
         require(colorHue == null || CardPalette.valid(colorHue)) { "Color hue must be in [0, 360)" }
-        require(CardSak.accepts(uid, sak)) { "Unsupported SAK for this UID" }
+        require(sak == null || CardSak.isByte(sak)) { "SAK must fit in one byte" }
     }
 
     fun hasSameUid(other: ByteArray?): Boolean = other != null && uid.contentEquals(other)
@@ -28,11 +28,15 @@ internal object CardSak {
     private val bytePattern = Regex("[0-9A-Fa-f]{2}")
 
     @JvmStatic fun testUid(): ByteArray = sampleUid.copyOf()
-    @JvmStatic fun accepts(uid: ByteArray, sak: Int?): Boolean =
-        sak == null || sak == 0x00 || sak == 0x20 || (sak in 0..255 && uid.contentEquals(sampleUid))
+    fun isByte(value: Int): Boolean = value in 0..0xFF
+    @JvmStatic fun canActivate(uid: ByteArray, sak: Int): Boolean =
+        sak == 0x00 || sak == 0x20 || (isByte(sak) && uid.contentEquals(sampleUid))
 
-    @JvmStatic fun parse(text: String): Int? =
-        text.takeIf { it.matches(bytePattern) }?.toInt(16)
+    @JvmStatic fun parse(text: String): Int? {
+        val value = text.trim()
+        val digits = if (value.startsWith("0x", ignoreCase = true)) value.substring(2) else value
+        return digits.takeIf { it.matches(bytePattern) }?.toInt(16)
+    }
 
     @JvmStatic fun hex(sak: Int): String = "%02X".format(java.util.Locale.ROOT, sak)
 }

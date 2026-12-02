@@ -112,7 +112,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         PhoneNfcSession.Reason unavailable = readiness();
         if (unavailable != null) return unavailable;
         if (card == null && manualSak.pending()) return null;
-        if (card != null && card.sak != null && !manualSakAvailable()) return PhoneNfcSession.Reason.SAK_UNAVAILABLE;
+        PhoneNfcSession.Reason sakIssue = manualSakIssue(card);
+        if (sakIssue != null) return sakIssue;
         if (useOnePlusRawRecovery() || OnePlusRawRecovery.hasPendingRestore(context)) {
             return pollingUi.isResumed() ? null : PhoneNfcSession.Reason.FOREGROUND_REQUIRED;
         }
@@ -262,9 +263,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
 
     private void changeController(SavedCard card, boolean confirmed) throws Exception {
         requireReady();
-        if (card != null && card.sak != null && !manualSakAvailable()) {
-            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.SAK_UNAVAILABLE);
-        }
+        PhoneNfcSession.Reason sakIssue = manualSakIssue(card);
+        if (sakIssue != null) throw new PhoneNfcSession.Failure(sakIssue);
         if (manualSak.pending()) {
             try { manualSak.change(null, OemOperationReport.Operation.DEACTIVATE); }
             finally { CardSession.clearActiveCard(); }
@@ -380,10 +380,15 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         }
     }
 
-    private boolean manualSakAvailable() {
-        return !settings.getBoolean("force_raw_mode", false) && !useOnePlusRawRecovery()
-                && OemOperationReport.Path.ANDROID_OEM_EXTENSION.name()
-                        .equals(OemNfcController.inspectCapabilities(context).preferredPath());
+    private PhoneNfcSession.Reason manualSakIssue(SavedCard card) {
+        if (card == null || card.sak == null) return null;
+        if (!CardSak.canActivate(card.uid, card.sak)) return PhoneNfcSession.Reason.SAK_STORED_ONLY;
+        if (settings.getBoolean("force_raw_mode", false) || useOnePlusRawRecovery()
+                || !OemOperationReport.Path.ANDROID_OEM_EXTENSION.name()
+                        .equals(OemNfcController.inspectCapabilities(context).preferredPath())) {
+            return PhoneNfcSession.Reason.SAK_UNAVAILABLE;
+        }
+        return null;
     }
 
     private boolean pocoChange(SavedCard card, OemOperationReport.Operation operation) throws Exception {

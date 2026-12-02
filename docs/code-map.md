@@ -6,7 +6,7 @@
 | --- | --- |
 | `MainActivity`, `UidByteGrid`, `UidCodec` | Card list and editor, NFC reading, setup and diagnostic actions. |
 | `CardStore`, `SavedCard`, `CardPalette` | Local card storage, migration of older records and stable card colors. |
-| `CardSak`, `CardSakSession` | Optional per-card phone SAK, Android OEM activation, readback and firmware-bound recovery. Older cards and two-column CSV files default to Auto. |
+| `CardSak`, `CardSakSession` | Per-card hex SAK parsing, profile eligibility, Android OEM readback and firmware-bound recovery. The editor, store and CSV accept the full byte range. Older cards and two-column CSV files default to Auto. |
 | `QuickAccess`, `BackgroundNfcService`, `PhoneNfcRuntime`, `PhoneNfcSession` | Shortcuts, widgets and tile actions share the same serialized session as the foreground UI. |
 | `PhoneNfcBackend`, `NfcActivationPolicy`, `RawNfcDeviceCatalog` | Firmware capabilities, activation path selection, saved originals and startup recovery. |
 | `OnePlusLegacyRecovery` | Recognizes legacy raw recovery flags on OnePlus 11, 12, 13 and 15 builds. An advancing boot count and a complete idle readback allow the phone to archive an old flag. New sessions on those paths bind the original settings to the firmware fingerprint. |

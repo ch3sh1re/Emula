@@ -2,7 +2,7 @@
 
 ## Phone 1.0.46 (66)
 
-- Choose Auto, 0x00 or 0x20 for each card’s NFC-A SAK on compatible phones. A dedicated test UID supports other bytes.
+- Choose an NFC-A SAK preset or save a custom hex byte with any card. The editor marks values used only for storage.
 - CSV backups now preserve each card’s SAK setting.
 
 ## Phone 1.0.45 (65)

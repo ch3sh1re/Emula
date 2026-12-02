@@ -51,6 +51,13 @@ final class CardSakChecks {
         CardSakSession session = new CardSakSession(store, "firmware", BASE, controller);
         SavedCard card = new SavedCard("s", "Sample", CardSak.testUid(), null, 0xFE);
         try {
+            SavedCard reference = new SavedCard("r", "Reference", new byte[]{1, 2, 3, 4}, null, 0x2A);
+            try {
+                session.change(reference, OemOperationReport.Operation.ACTIVATE);
+                throw new AssertionError("Reference-only SAK reached the controller");
+            } catch (IllegalArgumentException expected) {
+                check(controller.writes == 0 && !session.pending(), "Reject before changing any NFC state");
+            }
             session.change(card, OemOperationReport.Operation.ACTIVATE);
             check(session.pending() && (controller.current.get(0x32)[0] & 255) == 0xFE, "Unsigned byte");
             check("MATCH".equals(OemNfcController.getLastOperationReport().androidReadbackStatus), "Controller match");
