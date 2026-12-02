@@ -2,7 +2,7 @@
 
 ## Phone 1.0.46 (66)
 
-- Choose an NFC-A SAK preset or save a custom hex byte with any card. The editor marks values used only for storage.
+- Choose an NFC-A SAK preset or enter two hex digits for any saved card. The editor marks values used only for storage.
 - CSV backups now preserve each card’s SAK setting.
 
 ## Phone 1.0.45 (65)

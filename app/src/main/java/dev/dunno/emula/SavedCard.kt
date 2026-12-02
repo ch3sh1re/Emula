@@ -25,17 +25,22 @@ internal class SavedCard @JvmOverloads constructor(
 
 internal object CardSak {
     private val sampleUid = byteArrayOf(0x53, 0x41, 0x4B, 0x21)
-    private val bytePattern = Regex("[0-9A-Fa-f]{2}")
+    private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'A'..'F' || c in 'a'..'f'
 
     @JvmStatic fun testUid(): ByteArray = sampleUid.copyOf()
     fun isByte(value: Int): Boolean = value in 0..0xFF
     @JvmStatic fun canActivate(uid: ByteArray, sak: Int): Boolean =
         sak == 0x00 || sak == 0x20 || (isByte(sak) && uid.contentEquals(sampleUid))
 
-    @JvmStatic fun parse(text: String): Int? {
-        val value = text.trim()
-        val digits = if (value.startsWith("0x", ignoreCase = true)) value.substring(2) else value
-        return digits.takeIf { it.matches(bytePattern) }?.toInt(16)
+    @JvmStatic fun parse(text: String): Int? =
+        text.takeIf { it.length == 2 && it.all(::isHexDigit) }?.toInt(16)
+
+    // InputFilter uses null to accept the original text, including IME spans.
+    @JvmStatic fun filterEdit(source: CharSequence, start: Int, end: Int,
+                              current: CharSequence, from: Int, to: Int): CharSequence? {
+        val remaining = current.length - (to - from)
+        if (end - start <= 2 - remaining && (start until end).all { isHexDigit(source[it]) }) return null
+        return current.subSequence(from, to)
     }
 
     @JvmStatic fun hex(sak: Int): String = "%02X".format(java.util.Locale.ROOT, sak)

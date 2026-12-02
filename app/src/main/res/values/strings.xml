@@ -6,8 +6,8 @@
     <string name="sak_custom">Custom</string>
     <string name="sak_byte_label">Custom SAK in hexadecimal</string>
     <string name="sak_byte_hint" translatable="false">2A</string>
-    <string name="sak_byte_format">Enter two hex digits (0–9, A–F), e.g. 2A or 0x2A.</string>
-    <string name="sak_stored_only">You can save this value with the card. For activation, choose Auto, 0x00 or 0x20.</string>
+    <string name="sak_byte_format">Enter two hex digits (0–9, A–F), e.g. 2A.</string>
+    <string name="sak_stored_only">You can save this value with the card. For activation, choose Auto, 00 or 20.</string>
     <string name="sak_unavailable">Manual SAK needs the Android NFC-A OEM extension in normal mode. Select Auto to use this NFC path.</string>
     <string name="watch_sak_profile">The watch uses its own SAK profile.</string>
     <string name="oneplus_raw_mode_required">This firmware blocks OnePlus recovery through its vendor API. To try the recovery path added in version 1.0.23, open the app menu (three dots) and enable Raw mode. Keep Emula open, then tap a card. The previous recovery record will be kept. If it still fails, prepare a new NFC diagnostic report.</string>

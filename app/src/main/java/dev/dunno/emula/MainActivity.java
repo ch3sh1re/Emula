@@ -1889,6 +1889,7 @@ public final class MainActivity extends Activity {
         editorSakByte.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         editorSakByte.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        editorSakByte.setFilters(new InputFilter[] { CardSak::filterEdit });
         editorSakByte.setTextColor(Color.WHITE);
         editorSakByte.setHintTextColor(TEXT_SECONDARY);
         editorSakByte.setHint(R.string.sak_byte_hint);
@@ -1914,7 +1915,7 @@ public final class MainActivity extends Activity {
     private void setEditorSakMode(int mode) {
         editorSakMode = mode;
         String selection = mode == SAK_AUTO ? getString(R.string.sak_auto)
-                : mode == SAK_CUSTOM ? getString(R.string.sak_custom) : "0x" + CardSak.hex(mode);
+                : mode == SAK_CUSTOM ? getString(R.string.sak_custom) : CardSak.hex(mode);
         editorSakChoice.setText(selection);
         int visibility = mode == SAK_CUSTOM ? View.VISIBLE : View.GONE;
         editorSakByte.setVisibility(visibility);
@@ -1943,7 +1944,7 @@ public final class MainActivity extends Activity {
             return true;
         });
         for (int value : new int[] {0x00, 0x20}) {
-            menu.getMenu().add("0x" + CardSak.hex(value)).setOnMenuItemClickListener(item -> {
+            menu.getMenu().add(CardSak.hex(value)).setOnMenuItemClickListener(item -> {
                 setEditorSakMode(value);
                 return true;
             });
