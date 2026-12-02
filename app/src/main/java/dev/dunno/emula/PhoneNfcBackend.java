@@ -74,7 +74,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 Build.FINGERPRINT.equals(settings.getString("experimental_raw_fingerprint", null)));
     }
 
-    private boolean requiresRawTrial() {
+    static boolean requiresRawTrial() {
         return NfcActivationPolicy.requiresRawTrial(Build.MANUFACTURER, Build.MODEL, Build.FINGERPRINT);
     }
 
@@ -528,6 +528,16 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 if (alreadyRestored) LegacyNfcController.recordAlreadyRestored(operation, probe);
             }
             if (!alreadyRestored) {
+                if (unverified && !NfcActivationPolicy.canWriteWithSavedSnapshot(
+                        legacy.getBoolean("pending_restore", false),
+                        legacy.getString("catalog_snapshot_firmware", null), Build.FINGERPRINT)) {
+                    IllegalStateException failure = new IllegalStateException(
+                            "Saved NFC recovery belongs to a different firmware build");
+                    RawOperationReport report = new RawOperationReport(operation);
+                    report.stage = "CHECK_RECOVERY_SNAPSHOT";
+                    LegacyNfcController.recordPreparationFailure(report, failure);
+                    throw failure;
+                }
                 Context pollingContext = pollingContext(unverified, uidOnly);
                 if (card != null) saveLegacy(true, unverified, sessionOriginal, uidOnly);
                 writeAttempted = true;
@@ -654,7 +664,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         if (pending && original != null) {
             edit.putString("original_configuration", RawNciCodec.encodeConfiguration(original));
         } else edit.remove("original_configuration");
-        if (pending && !unverified && original != null) {
+        // The existing on-disk firmware key also identifies snapshots taken on raw-only builds.
+        if (pending && original != null && (!unverified || requiresRawTrial())) {
             edit.putString("catalog_snapshot_firmware", Build.FINGERPRINT);
         } else edit.remove("catalog_snapshot_firmware");
         if (!edit.commit()) {

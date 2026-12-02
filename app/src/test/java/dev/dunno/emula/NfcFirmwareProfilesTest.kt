@@ -30,6 +30,15 @@ class NfcFirmwareProfilesTest {
         }
     }
 
+    @Test fun pocoF8ProDistinguishesTheAndroid17ServiceFromTheEarlierService() {
+        val reviewed = NfcFirmwareProfiles.describe("70bf5408aa9f02a558b65e2516b59090e03c68ef2b67644e6ec1596ea34658aa")
+        assertTrue(reviewed.contains("POCO F8 Pro"))
+        assertTrue(reviewed.contains("ANDROID_OEM_NO_OP"))
+        assertTrue(reviewed.contains("caller UID"))
+        val earlier = NfcFirmwareProfiles.describe("49d4f7cb7f25b4d00c8514fbf72021e4d691ebf58e9556b0561436c1971da5a7")
+        assertFalse(earlier.contains("ANDROID_OEM_NO_OP"))
+    }
+
     @Test fun oppoMatchesExplainRuntimeGatesWithoutDeclaringWorkingEmulation() {
         for (hash in listOf("016b97a36a6366af7881c287ae6c11712525f7cae24d13483c0b37fae06d882a",
             "e9c72611e850a8f323a7f47252b6360c91370573ed509b9476c80f95013a8b20")) {

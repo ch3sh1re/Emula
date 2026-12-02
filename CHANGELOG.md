@@ -1,5 +1,9 @@
 # Changelog
 
+## Phone 1.0.47 (67)
+
+- On POCO F8 Pro with stock Android 17, Emula now selects Raw mode automatically for experimental UID emulation.
+
 ## Phone 1.0.46 (66)
 
 - Choose an NFC-A SAK preset or enter two hex digits for any saved card. The editor marks values used only for storage.
