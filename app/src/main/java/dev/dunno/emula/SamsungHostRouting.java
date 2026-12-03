@@ -9,23 +9,26 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 /**
- * Samsung One UI 8.0 configures default NFC-A / ISO-DEP listen routes to eSE in vendor config.
- * On the raw NCI path, route listen traffic to Device Host (DH) during an active card session
- * and restore the saved routing baseline on stop, rollback, or startup recovery.
+ * Samsung One UI 8.0 on SM-S926U1 configures default NFC-A / ISO-DEP listen routes to eSE in
+ * vendor config. On the raw NCI path, route listen traffic to Device Host (DH) during an active
+ * card session and restore the saved routing baseline on stop, rollback, or startup recovery.
  */
 final class SamsungHostRouting {
     static final String PREFS = "samsung_host_routing";
+    static final String TARGET_MODEL = "SM-S926U1";
     static final int ROUTE_UNCHANGED = -1;
     static final int ROUTE_DH = 0;
+    static final int COMMIT_STATUS_OK = 0;
 
     private SamsungHostRouting() {}
 
-    static boolean targets(String manufacturer) {
-        return "samsung".equalsIgnoreCase(manufacturer);
+    static boolean targets(String manufacturer, String model) {
+        return "samsung".equalsIgnoreCase(manufacturer)
+                && TARGET_MODEL.equalsIgnoreCase(model);
     }
 
     static boolean targets(Context context) {
-        return targets(Build.MANUFACTURER)
+        return targets(Build.MANUFACTURER, Build.MODEL)
                 && !context.getPackageManager().hasSystemFeature("android.hardware.type.watch");
     }
 
@@ -76,6 +79,29 @@ final class SamsungHostRouting {
         }
     }
 
+    static final class SavedRecord {
+        final String fingerprint;
+        final Integer defaultRoute;
+        final Integer isoDepRoute;
+        final Integer offHostRoute;
+
+        SavedRecord(String fingerprint, Integer defaultRoute,
+                Integer isoDepRoute, Integer offHostRoute) {
+            this.fingerprint = fingerprint;
+            this.defaultRoute = defaultRoute;
+            this.isoDepRoute = isoDepRoute;
+            this.offHostRoute = offHostRoute;
+        }
+
+        boolean hasAllRoutes() {
+            return defaultRoute != null && isoDepRoute != null && offHostRoute != null;
+        }
+
+        Routes toRoutes() {
+            return new Routes(defaultRoute, isoDepRoute, offHostRoute);
+        }
+    }
+
     interface Gateway {
         Routes readRoutes() throws Exception;
         void writeRoutes(int protocol, int technology, int emptyAid, int systemCode) throws Exception;
@@ -83,41 +109,38 @@ final class SamsungHostRouting {
     }
 
     interface Store {
-        Routes loadBaseline();
-        void saveBaseline(Routes routes);
+        boolean isPending();
+        SavedRecord loadRecord();
+        void saveBaseline(Routes routes, String fingerprint);
         void clear();
     }
 
-    static void activate(Context context, NfcAdapter adapter, RawOperationReport report) {
+    static void activate(Context context, NfcAdapter adapter, RawOperationReport report)
+            throws Exception {
         if (!targets(context)) return;
-        try {
-            Gateway gateway = AndroidGateway.resolve(adapter);
-            if (gateway == null) {
-                if (report != null) {
-                    report.notes.add("Samsung host routing: NfcOemExtension routing API unavailable");
-                }
-                return;
-            }
-            activate(gateway, new PrefsStore(prefs(context)), report);
-        } catch (Exception failure) {
+        Gateway gateway = AndroidGateway.resolve(adapter);
+        if (gateway == null) {
             if (report != null) {
-                report.notes.add("Samsung host routing failed: " + describe(failure));
+                report.notes.add("Samsung host routing: NfcOemExtension routing API unavailable");
             }
-            AppLog.warning("Samsung host routing activation failed", failure);
+            return;
         }
+        activate(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, report);
     }
 
-    static void activate(Gateway gateway, Store store, RawOperationReport report) throws Exception {
+    static void activate(Gateway gateway, Store store, String currentFingerprint,
+            RawOperationReport report) throws Exception {
         Routes current = gateway.readRoutes();
-        Routes saved = store.loadBaseline();
-        if (saved == null) {
+        if (!store.isPending()) {
             if (current.isAllDh()) {
                 if (report != null) {
                     report.notes.add("Samsung host routing already on DH (" + current + ")");
                 }
                 return;
             }
-            store.saveBaseline(current);
+            store.saveBaseline(current, currentFingerprint);
+        } else {
+            validateRecord(store.loadRecord(), currentFingerprint, report, "activation");
         }
         if (!current.isAllDh()) {
             gateway.writeRoutes(ROUTE_DH, ROUTE_DH, ROUTE_DH, ROUTE_UNCHANGED);
@@ -127,32 +150,48 @@ final class SamsungHostRouting {
                 report.notes.add("Samsung host routing switched " + current + " -> " + after
                         + " (commit=" + status + ")");
             }
+            if (status != COMMIT_STATUS_OK) {
+                throw new IllegalStateException(
+                        "Samsung host routing commit failed on activation (commit=" + status + ")");
+            }
+            if (!after.isAllDh()) {
+                throw new IllegalStateException(
+                        "Samsung host routing did not switch to DH (actual " + after + ")");
+            }
         } else if (report != null) {
             report.notes.add("Samsung host routing retained on DH (" + current + ")");
         }
     }
 
-    static void verifyAfterResume(Context context, NfcAdapter adapter, RawOperationReport report) {
+    static void verifyAfterResume(Context context, NfcAdapter adapter, RawOperationReport report)
+            throws Exception {
         if (!targets(context) || !hasPendingRestore(context)) return;
-        try {
-            Gateway gateway = AndroidGateway.resolve(adapter);
-            if (gateway == null) return;
-            Routes current = gateway.readRoutes();
-            if (!current.isAllDh()) {
-                gateway.writeRoutes(ROUTE_DH, ROUTE_DH, ROUTE_DH, ROUTE_UNCHANGED);
-                int status = gateway.commitRouting();
-                Routes reapplied = gateway.readRoutes();
-                if (report != null) {
-                    report.notes.add("Samsung host routing reapplied after resume -> "
-                            + reapplied + " (commit=" + status + ")");
-                }
-            } else if (report != null) {
-                report.notes.add("Samsung host routing verified after resume (" + current + ")");
-            }
-        } catch (Exception failure) {
+        Gateway gateway = AndroidGateway.resolve(adapter);
+        if (gateway == null) return;
+        verifyAfterResume(gateway, report);
+    }
+
+    static void verifyAfterResume(Gateway gateway, RawOperationReport report) throws Exception {
+        Routes current = gateway.readRoutes();
+        if (!current.isAllDh()) {
+            gateway.writeRoutes(ROUTE_DH, ROUTE_DH, ROUTE_DH, ROUTE_UNCHANGED);
+            int status = gateway.commitRouting();
+            Routes reapplied = gateway.readRoutes();
             if (report != null) {
-                report.notes.add("Samsung host routing post-resume check failed: " + describe(failure));
+                report.notes.add("Samsung host routing reapplied after resume -> "
+                        + reapplied + " (commit=" + status + ")");
             }
+            if (status != COMMIT_STATUS_OK) {
+                throw new IllegalStateException(
+                        "Samsung host routing commit failed after resume (commit=" + status + ")");
+            }
+            if (!reapplied.isAllDh()) {
+                throw new IllegalStateException(
+                        "Samsung host routing did not reapply DH after resume (actual "
+                                + reapplied + ")");
+            }
+        } else if (report != null) {
+            report.notes.add("Samsung host routing verified after resume (" + current + ")");
         }
     }
 
@@ -163,15 +202,13 @@ final class SamsungHostRouting {
         if (gateway == null) {
             throw new IllegalStateException("Samsung NfcOemExtension routing API unavailable for restore");
         }
-        restore(gateway, new PrefsStore(prefs(context)), report);
+        restore(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, report);
     }
 
-    static void restore(Gateway gateway, Store store, RawOperationReport report) throws Exception {
-        Routes baseline = store.loadBaseline();
-        if (baseline == null) {
-            store.clear();
-            return;
-        }
+    static void restore(Gateway gateway, Store store, String currentFingerprint,
+            RawOperationReport report) throws Exception {
+        if (!store.isPending()) return;
+        Routes baseline = validateRecord(store.loadRecord(), currentFingerprint, report, "restore");
         Routes current = gateway.readRoutes();
         if (!baseline.equals(current)) {
             gateway.writeRoutes(baseline.isoDepRoute, baseline.offHostRoute,
@@ -181,6 +218,10 @@ final class SamsungHostRouting {
             if (report != null) {
                 report.notes.add("Samsung host routing restored " + current + " -> " + restored
                         + " (commit=" + status + ")");
+            }
+            if (status != COMMIT_STATUS_OK) {
+                throw new IllegalStateException(
+                        "Samsung host routing commit failed on restore (commit=" + status + ")");
             }
             if (!baseline.equals(restored)) {
                 throw new IllegalStateException("Samsung host routing did not restore to " + baseline
@@ -192,14 +233,38 @@ final class SamsungHostRouting {
         store.clear();
     }
 
-    private static String describe(Throwable error) {
-        String msg = error.getMessage();
-        return msg == null || msg.isEmpty()
-                ? error.getClass().getSimpleName()
-                : error.getClass().getSimpleName() + ": " + msg;
+    private static Routes validateRecord(SavedRecord record, String currentFingerprint,
+            RawOperationReport report, String phase) {
+        if (record == null) {
+            if (report != null) {
+                report.notes.add("Samsung host routing " + phase
+                        + " skipped: saved routing record unavailable");
+            }
+            throw new IllegalStateException(
+                    "Saved Samsung routing baseline is unavailable; recovery left pending");
+        }
+        if (currentFingerprint == null || currentFingerprint.isEmpty()
+                || !currentFingerprint.equals(record.fingerprint)) {
+            if (report != null) {
+                report.notes.add("Samsung host routing " + phase
+                        + " skipped: saved firmware fingerprint does not match current firmware");
+            }
+            throw new IllegalStateException(
+                    "Saved Samsung routing baseline belongs to a different firmware build; "
+                            + "recovery left pending");
+        }
+        if (!record.hasAllRoutes()) {
+            if (report != null) {
+                report.notes.add("Samsung host routing " + phase
+                        + " skipped: saved routing baseline is incomplete");
+            }
+            throw new IllegalStateException(
+                    "Saved Samsung routing baseline is incomplete; recovery left pending");
+        }
+        return record.toRoutes();
     }
 
-    private static final class PrefsStore implements Store {
+    static final class PrefsStore implements Store {
         private final SharedPreferences preferences;
 
         PrefsStore(SharedPreferences preferences) {
@@ -207,19 +272,31 @@ final class SamsungHostRouting {
         }
 
         @Override
-        public Routes loadBaseline() {
-            if (!preferences.getBoolean("pending", false)) return null;
-            return new Routes(
-                    preferences.getInt("default_route", 1),
-                    preferences.getInt("isodep_route", 1),
-                    preferences.getInt("offhost_route", 1));
+        public boolean isPending() {
+            return preferences.getBoolean("pending", false);
         }
 
         @Override
-        public void saveBaseline(Routes routes) {
+        public SavedRecord loadRecord() {
+            if (!isPending()) return null;
+            String fingerprint = preferences.getString("fingerprint", null);
+            Integer defaultRoute = preferences.contains("default_route")
+                    ? preferences.getInt("default_route", 0) : null;
+            Integer isoDepRoute = preferences.contains("isodep_route")
+                    ? preferences.getInt("isodep_route", 0) : null;
+            Integer offHostRoute = preferences.contains("offhost_route")
+                    ? preferences.getInt("offhost_route", 0) : null;
+            return new SavedRecord(fingerprint, defaultRoute, isoDepRoute, offHostRoute);
+        }
+
+        @Override
+        public void saveBaseline(Routes routes, String fingerprint) {
+            if (fingerprint == null || fingerprint.isEmpty()) {
+                throw new IllegalStateException("Firmware fingerprint unavailable for Samsung routing baseline");
+            }
             boolean ok = preferences.edit()
                     .putBoolean("pending", true)
-                    .putString("fingerprint", Build.FINGERPRINT)
+                    .putString("fingerprint", fingerprint)
                     .putInt("default_route", routes.defaultRoute)
                     .putInt("isodep_route", routes.isoDepRoute)
                     .putInt("offhost_route", routes.offHostRoute)
@@ -290,7 +367,7 @@ final class SamsungHostRouting {
         @Override
         public int commitRouting() throws Exception {
             Object result = invoke(extension, forceRoutingTableCommit);
-            return result instanceof Integer ? (Integer) result : 0;
+            return result instanceof Integer ? (Integer) result : -1;
         }
 
         private static Object invoke(Object receiver, Method method, Object... args)
