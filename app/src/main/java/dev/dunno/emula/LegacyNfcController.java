@@ -612,6 +612,10 @@ final class LegacyNfcController {
             return new EmulationProfile((byte) 0x04, (byte) 0x00,
                     (byte) 0x00, (byte) 0x00);
         }
+        if (profile == RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP) {
+            return new EmulationProfile((byte) 0x04, (byte) 0x00,
+                    (byte) 0x28, (byte) 0x40);
+        }
         byte bitFrameSdd = OnePlusLegacyRecovery.isOnePlus12Android16(firmware)
                 ? OnePlusLegacyRecovery.snapshotBitFrameSdd(original) : (byte) 0x06;
         return new EmulationProfile(bitFrameSdd, (byte) 0x0C,

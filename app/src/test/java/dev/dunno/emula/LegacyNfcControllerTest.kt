@@ -48,6 +48,14 @@ class LegacyNfcControllerTest {
     fun rawProfilesComeFromTheDeviceCatalog() {
         assertTrue(RawNfcDeviceCatalog.profileFor("Google", "Pixel 9") ==
             RawNfcDeviceCatalog.Profile.PIXEL)
+        assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "SM-S926U1") ==
+            RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP)
+        val s24PlusProfile = LegacyNfcController.resolveProfile(
+            RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP, "samsung/e2quew/e2q:16", null)
+        assertTrue(s24PlusProfile.bitFrameSdd == 0x04.toByte()
+            && s24PlusProfile.platformConfig == 0x00.toByte()
+            && s24PlusProfile.selInfo == 0x28.toByte()
+            && s24PlusProfile.rats == 0x40.toByte())
         assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "SM-S928B") ==
             RawNfcDeviceCatalog.Profile.CTS_TYPE_4A)
         assertTrue(RawNfcDeviceCatalog.profileFor("OnePlus", "CPH2745") ==

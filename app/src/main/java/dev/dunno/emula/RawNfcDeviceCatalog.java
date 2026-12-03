@@ -4,7 +4,8 @@ package dev.dunno.emula;
 final class RawNfcDeviceCatalog {
     enum Profile {
         PIXEL,
-        CTS_TYPE_4A
+        CTS_TYPE_4A,
+        MIFARE_ISO_DEP
     }
 
     private enum DiscoveryFallback {
@@ -17,6 +18,8 @@ final class RawNfcDeviceCatalog {
     // OEMs such as Sony until each controller generation and firmware path has been verified.
     private static final DeviceSpec[] SUPPORTED_DEVICES = new DeviceSpec[] {
             family("google", Profile.PIXEL, DiscoveryFallback.NEVER),
+            device("samsung", "SM-S926U1", Profile.MIFARE_ISO_DEP,
+                    DiscoveryFallback.ANDROID_15_ONLY),
             family("samsung", Profile.CTS_TYPE_4A, DiscoveryFallback.ANDROID_15_ONLY),
             family("oneplus", Profile.CTS_TYPE_4A, DiscoveryFallback.ANDROID_15_PLUS),
             device("sony", "XQ-EC72", Profile.CTS_TYPE_4A,
