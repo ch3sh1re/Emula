@@ -207,9 +207,9 @@ final class LegacyNfcController {
                                 context.getString(R.string.legacy_standard_nfc_restored));
                     }
                 } else if (!enable) {
-                    result = restoreConfiguration(
+                    result = SamsungHostRouting.restore(context, adapter, report, () -> restoreConfiguration(
                             context, session, pollingControl, operation, report,
-                            allowUnverified, originalConfiguration);
+                            allowUnverified, originalConfiguration));
                 } else {
                     RawNfcDeviceCatalog.Profile catalog = allowUnverified
                             ? RawNfcDeviceCatalog.profileForExperimental(Build.MANUFACTURER, Build.MODEL)
@@ -391,7 +391,6 @@ final class LegacyNfcController {
                     originalConfiguration, () -> Thread.sleep(ROUTING_SETTLE_MILLIS));
             activeCandidate = null;
             uidOnlyBaseline = null;
-            SamsungHostRouting.restore(context, session.adapter, report);
             return new ActivationResult(false, context.getString(
                     "ORIGINAL_CONFIG_ALREADY_PRESENT".equals(report.result)
                             ? R.string.legacy_reset_accepted
@@ -453,7 +452,6 @@ final class LegacyNfcController {
 
         activeCandidate = null;
         uidOnlyBaseline = null;
-        SamsungHostRouting.restore(context, session.adapter, report);
         return new ActivationResult(false,
                 context.getString(report.pauseSucceeded != null && report.pauseSucceeded
                         ? R.string.legacy_standard_nfc_restored

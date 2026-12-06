@@ -7,6 +7,7 @@ import android.os.Build;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.concurrent.Callable;
 
 /**
  * Samsung One UI 8.0 on SM-S926U1 configures default NFC-A / ISO-DEP listen routes to eSE in
@@ -195,42 +196,49 @@ final class SamsungHostRouting {
         }
     }
 
-    static void restore(Context context, NfcAdapter adapter, RawOperationReport report)
-            throws Exception {
-        if (!hasPendingRestore(context)) return;
+    static <T> T restore(Context context, NfcAdapter adapter, RawOperationReport report,
+            Callable<T> restoreController) throws Exception {
+        if (!hasPendingRestore(context)) return restoreController.call();
         Gateway gateway = AndroidGateway.resolve(adapter);
         if (gateway == null) {
             throw new IllegalStateException("Samsung NfcOemExtension routing API unavailable for restore");
         }
-        restore(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, report);
+        return restore(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, report,
+                restoreController);
     }
 
-    static void restore(Gateway gateway, Store store, String currentFingerprint,
-            RawOperationReport report) throws Exception {
-        if (!store.isPending()) return;
+    static <T> T restore(Gateway gateway, Store store, String currentFingerprint,
+            RawOperationReport report, Callable<T> restoreController) throws Exception {
+        if (!store.isPending()) return restoreController.call();
+        if (report != null) report.stage = "CHECK_SAVED_SAMSUNG_ROUTES";
         Routes baseline = validateRecord(store.loadRecord(), currentFingerprint, report, "restore");
+        T result = restoreController.call();
+        String controllerResult = report == null ? null : report.result;
+        if (report != null) {
+            report.stage = "RESTORE_SAMSUNG_ROUTES";
+            report.result = null;
+        }
         Routes current = gateway.readRoutes();
         if (!baseline.equals(current)) {
             gateway.writeRoutes(baseline.isoDepRoute, baseline.offHostRoute,
                     baseline.defaultRoute, ROUTE_UNCHANGED);
-            int status = gateway.commitRouting();
-            Routes restored = gateway.readRoutes();
-            if (report != null) {
-                report.notes.add("Samsung host routing restored " + current + " -> " + restored
-                        + " (commit=" + status + ")");
-            }
-            if (status != COMMIT_STATUS_OK) {
-                throw new IllegalStateException(
-                        "Samsung host routing commit failed on restore (commit=" + status + ")");
-            }
-            if (!baseline.equals(restored)) {
-                throw new IllegalStateException("Samsung host routing did not restore to " + baseline
-                        + " (actual " + restored + ")");
-            }
-        } else if (report != null) {
-            report.notes.add("Samsung host routing already matches baseline (" + baseline + ")");
+        }
+        // A failed commit can leave the service reporting the staged routes on the next launch.
+        int status = gateway.commitRouting();
+        if (status != COMMIT_STATUS_OK) {
+            throw new IllegalStateException(
+                    "Samsung host routing commit failed on restore (commit=" + status + ")");
+        }
+        Routes restored = gateway.readRoutes();
+        if (report != null) report.notes.add("Samsung host routing restored " + restored
+                + " (commit=" + status + ")");
+        if (!baseline.equals(restored)) {
+            throw new IllegalStateException("Samsung host routing did not restore to " + baseline
+                    + " (actual " + restored + ")");
         }
         store.clear();
+        if (report != null) report.result = controllerResult;
+        return result;
     }
 
     private static Routes validateRecord(SavedRecord record, String currentFingerprint,

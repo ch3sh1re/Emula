@@ -151,7 +151,7 @@ class SamsungHostRoutingTest {
         assertEquals(1, gateway.writes)
 
         val stopReport = RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
-        SamsungHostRouting.restore(gateway, store, FINGERPRINT, stopReport)
+        SamsungHostRouting.restore(gateway, store, FINGERPRINT, stopReport) {}
         assertEquals(SamsungHostRouting.Routes(1, 1, 1), gateway.routes)
         assertFalse(store.isPending())
         assertNull(store.saved)
@@ -202,13 +202,50 @@ class SamsungHostRoutingTest {
         assertThrows(IllegalStateException::class.java) {
             SamsungHostRouting.restore(
                 gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
-            )
+            ) {}
         }
         assertEquals(SamsungHostRouting.Routes(1, 1, 1), gateway.routes)
         assertEquals(1, gateway.writes)
         assertEquals(1, gateway.commits)
         assertTrue(store.isPending())
         assertNotNull(store.saved)
+    }
+
+    @Test
+    fun retryAfterRestartRequiresAConfirmedCommitBeforeClearingRecovery() {
+        val prefs = InMemorySharedPreferences()
+        val baseline = SamsungHostRouting.Routes(1, 1, 1)
+        SamsungHostRouting.PrefsStore(prefs).saveBaseline(baseline, FINGERPRINT)
+        val gateway = FakeGateway(SamsungHostRouting.Routes(0, 0, 0)).apply { commitStatus = 3 }
+
+        fun restore() = SamsungHostRouting.restore(
+            gateway, SamsungHostRouting.PrefsStore(prefs), FINGERPRINT, null
+        ) {}
+
+        assertThrows(IllegalStateException::class.java) { restore() }
+        assertEquals(baseline, gateway.routes)
+        assertThrows(IllegalStateException::class.java) { restore() }
+        assertTrue(SamsungHostRouting.PrefsStore(prefs).isPending())
+        gateway.commitStatus = SamsungHostRouting.COMMIT_STATUS_OK
+        restore()
+        restore()
+        assertFalse(SamsungHostRouting.PrefsStore(prefs).isPending())
+        assertEquals(1, gateway.writes)
+        assertEquals(3, gateway.commits)
+    }
+
+    @Test
+    fun incompleteStopKeepsRecoveryAndDoesNotReportControllerSuccessAsOverallSuccess() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(0, 0, 0)).apply { commitStatus = 3 }
+        val store = MemoryStore().apply { saveBaseline(SamsungHostRouting.Routes(1, 1, 1), FINGERPRINT) }
+        val report = RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
+        assertThrows(IllegalStateException::class.java) {
+            SamsungHostRouting.restore(gateway, store, FINGERPRINT, report) {
+                report.result = "ORIGINAL_CONFIG_RESTORED"
+            }
+        }
+        assertNull(report.result)
+        assertTrue(store.isPending())
     }
 
     @Test
@@ -223,7 +260,7 @@ class SamsungHostRoutingTest {
         assertThrows(IllegalStateException::class.java) {
             SamsungHostRouting.restore(
                 gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
-            )
+            ) {}
         }
         assertTrue(store.isPending())
         assertNotNull(store.saved)
@@ -240,7 +277,7 @@ class SamsungHostRoutingTest {
             SamsungHostRouting.restore(
                 gateway, store, "$FINGERPRINT-ota",
                 RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
-            )
+            ) { throw AssertionError("Raw restore ran with a stale firmware record") }
         }
         assertEquals(0, gateway.writes)
         assertEquals(0, gateway.commits)
@@ -263,7 +300,7 @@ class SamsungHostRoutingTest {
                 SamsungHostRouting.restore(
                     gateway, store, FINGERPRINT,
                     RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
-                )
+                ) { throw AssertionError("Raw restore ran without the saved $missingKey") }
             }
             assertEquals("write should be skipped when $missingKey is missing", 0, gateway.writes)
             assertEquals("commit should be skipped when $missingKey is missing", 0, gateway.commits)
