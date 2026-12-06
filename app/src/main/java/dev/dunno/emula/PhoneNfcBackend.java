@@ -31,7 +31,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     @Override public void remember(SavedCard card) { QuickAccess.remember(context, card); }
     @Override public void forgetActive() { CardSession.clearActiveCard(); }
     @Override public boolean recoveryPending() {
-        return legacy.getBoolean("pending_restore", false) || MotorolaStNfcController.hasPendingRestore(context)
+        return legacy.getBoolean("pending_restore", false)
+                || SamsungHostRouting.hasPendingRestore(context)
+                || MotorolaStNfcController.hasPendingRestore(context)
                 || OppoNxpRawController.hasPendingRestore(context)
                 || OnePlusRawRecovery.hasPendingRestore(context)
                 || OnePlusVendorNfcController.hasPendingRestore(context)
@@ -149,11 +151,12 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
 
     private boolean initializeController() throws Exception {
         CardSession.clearActiveCard();
-        if (legacy.getBoolean("pending_restore", false)) {
+        boolean rawPending = legacy.getBoolean("pending_restore", false);
+        if (rawPending || SamsungHostRouting.hasPendingRestore(context)) {
             requireReady();
             boolean unverified = legacy.getBoolean("pending_unverified", false);
-            if (!LegacyNfcDiagnostics.isRawNciApiAvailable(context) || (!unverified
-                    && !RawNfcDeviceCatalog.isSupported(Build.MANUFACTURER, Build.MODEL))) {
+            if (rawPending && (!LegacyNfcDiagnostics.isRawNciApiAvailable(context) || (!unverified
+                    && !RawNfcDeviceCatalog.isSupported(Build.MANUFACTURER, Build.MODEL)))) {
                 throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UNSUPPORTED);
             }
             rawChange(null, RawOperationReport.Operation.STARTUP_PENDING_RESTORE, unverified, false);
@@ -234,7 +237,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         requireReady();
         // Restoration remains available even when an initial experimental activation failed
         // before firmware consent could be remembered.
-        if (card == null && legacy.getBoolean("pending_restore", false)) {
+        if (card == null && (legacy.getBoolean("pending_restore", false)
+                || SamsungHostRouting.hasPendingRestore(context))) {
             rawChange(null, RawOperationReport.Operation.DEACTIVATE,
                     legacy.getBoolean("pending_unverified", false), false);
             return;
@@ -260,7 +264,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         // that led to its consent dialog. A pending ST snapshot always wins.
         if (MotorolaStNfcController.attemptRawMode(useMotorolaRaw(), confirmed,
                 MotorolaStNfcController.hasPendingRestore(context))) {
-            if (legacy.getBoolean("pending_restore", false)) {
+            if (legacy.getBoolean("pending_restore", false)
+                || SamsungHostRouting.hasPendingRestore(context)) {
                 rawChange(null, RawOperationReport.Operation.STARTUP_PENDING_RESTORE,
                         legacy.getBoolean("pending_unverified", false), false);
             }
@@ -386,6 +391,25 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
 
     private void rawChange(SavedCard card, RawOperationReport.Operation operation,
             boolean unverified, boolean probeBeforeWrite) throws Exception {
+        if (card == null && !legacy.getBoolean("pending_restore", false)
+                && SamsungHostRouting.hasPendingRestore(context)) {
+            // Only the route journal survived. No controller reset belongs to this recovery.
+            RawOperationReport report = new RawOperationReport(operation);
+            try {
+                SamsungHostRouting.restore(context, NfcAdapter.getDefaultAdapter(context), report, () -> null);
+                report.result = "SAMSUNG_ROUTES_RESTORED";
+                report.stage = "COMPLETE";
+                CardSession.clearActiveCard();
+            } catch (Exception failure) {
+                report.notes.add("Failed stage: " + report.stage);
+                report.stage = "FAILED";
+                report.primaryFailure = failure.toString();
+                throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, true, failure);
+            } finally {
+                LegacyNfcController.recordOperation(report);
+            }
+            return;
+        }
         if (card == null && OnePlusLegacyRecovery.oldRecord(Build.MODEL, Build.FINGERPRINT,
                 legacy.getBoolean("pending_restore", false), unverified,
                 legacy.contains("catalog_snapshot_firmware"))) {
@@ -396,7 +420,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 && (OppoNxpRawController.hasPendingRestore(context) || OppoNxpRawController.available(context))) {
             // The existing per-firmware raw consent has already been checked by changeController.
             // Finish any older generic transaction before creating a separate RF recovery record.
-            if (legacy.getBoolean("pending_restore", false)) {
+            if (legacy.getBoolean("pending_restore", false)
+                || SamsungHostRouting.hasPendingRestore(context)) {
                 rawChange(null, RawOperationReport.Operation.STARTUP_PENDING_RESTORE,
                         legacy.getBoolean("pending_unverified", false), false);
             }
@@ -447,6 +472,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             }
             boolean alreadyRestored = false;
             if (card == null && unverified
+                    && !SamsungHostRouting.hasPendingRestore(context)
                     && operation == RawOperationReport.Operation.STARTUP_PENDING_RESTORE) {
                 LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context);
                 alreadyRestored = LegacyNfcController.configurationEquals(original, probe.configuration);

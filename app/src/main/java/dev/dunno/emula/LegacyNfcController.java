@@ -207,9 +207,9 @@ final class LegacyNfcController {
                                 context.getString(R.string.legacy_standard_nfc_restored));
                     }
                 } else if (!enable) {
-                    result = restoreConfiguration(
+                    result = SamsungHostRouting.restore(context, adapter, report, () -> restoreConfiguration(
                             context, session, pollingControl, operation, report,
-                            allowUnverified, originalConfiguration);
+                            allowUnverified, originalConfiguration));
                 } else {
                     RawNfcDeviceCatalog.Profile catalog = allowUnverified
                             ? RawNfcDeviceCatalog.profileForExperimental(Build.MANUFACTURER, Build.MODEL)
@@ -329,6 +329,7 @@ final class LegacyNfcController {
             PollingControl pollingControl, byte[] uid, EmulationProfile profile,
             RawOperationReport report) throws Exception {
         report.candidate = RawOperationReport.Candidate.LEGACY_PROFILE;
+        SamsungHostRouting.activate(context, session.adapter, report);
         boolean paused = executeWithPollingPaused(pollingControl, report, () -> {
             report.stage = "SET_CONFIG";
             session.setConfig(profile.enabledConfig(uid), report,
@@ -337,6 +338,7 @@ final class LegacyNfcController {
             activeCandidate = RawOperationReport.Candidate.LEGACY_PROFILE;
         });
         if (paused) Thread.sleep(ROUTING_SETTLE_MILLIS);
+        SamsungHostRouting.verifyAfterResume(context, session.adapter, report);
 
         report.stage = "VERIFY_AFTER_RESUME";
         Verification verification = session.verifyEnabled(uid, profile, report,
@@ -607,6 +609,10 @@ final class LegacyNfcController {
         if (profile == RawNfcDeviceCatalog.Profile.PIXEL) {
             return new EmulationProfile((byte) 0x04, (byte) 0x00,
                     (byte) 0x00, (byte) 0x00);
+        }
+        if (profile == RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP) {
+            return new EmulationProfile((byte) 0x04, (byte) 0x00,
+                    (byte) 0x28, (byte) 0x40);
         }
         byte bitFrameSdd = OnePlusLegacyRecovery.isOnePlus12Android16(firmware)
                 ? OnePlusLegacyRecovery.snapshotBitFrameSdd(original) : (byte) 0x06;
