@@ -9,6 +9,8 @@ import java.util.regex.Pattern;
 final class OnePlusLegacyRecovery {
     private static final Pattern ONEPLUS_12_STOCK =
             Pattern.compile("OnePlus/[^/:]+/OP595DL1:([^/:]+)/[^/:]+/[^/:]+:user/release-keys");
+    private static final Pattern ONEPLUS_13_STOCK =
+            Pattern.compile("OnePlus/[^/:\\s]+/OP5D55L1:[^/:\\s]+/[^/:\\s]+/[^/:\\s]+:user/release-keys");
     private static final Pattern ONEPLUS_15_ANDROID_16 =
             Pattern.compile("OnePlus/[^/:]+/OP611FL1:16/[^/:]+/[^/:]+:user/release-keys");
     static final OnePlusLegacyRecovery ONEPLUS_11 = new OnePlusLegacyRecovery(
@@ -36,9 +38,12 @@ final class OnePlusLegacyRecovery {
             return new OnePlusLegacyRecovery(ONEPLUS_12.displayName, "oneplus12_" + firmware, firmware);
         }
         // The UID-first variant has its own restore procedure for records without a snapshot.
-        if (firmware != null && model != null && !model.isEmpty()
-                && ONEPLUS_15_ANDROID_16.matcher(firmware).matches()
-                && !RawNfcDeviceCatalog.prefersUidOnly("OnePlus", model)) {
+        if (firmware == null || model == null || model.isEmpty()
+                || RawNfcDeviceCatalog.prefersUidOnly("OnePlus", model)) return null;
+        if (ONEPLUS_13_STOCK.matcher(firmware).matches()) {
+            return new OnePlusLegacyRecovery("OnePlus 13", "oneplus13_" + firmware, firmware);
+        }
+        if (ONEPLUS_15_ANDROID_16.matcher(firmware).matches()) {
             return new OnePlusLegacyRecovery("OnePlus 15", "oneplus15_" + firmware, firmware);
         }
         return null;
@@ -104,7 +109,7 @@ final class OnePlusLegacyRecovery {
         }
     }
 
-    // Observed on CPH2447, CPH2573 and CPH2745. All seven must match in a fresh post-boot read.
+    // Observed on CPH2447, CPH2573, CPH2655 and CPH2745. All seven must match in a fresh post-boot read.
     // This is a post-boot compatibility check, never a payload or a saved original.
     private static final byte[][] REPORTED_VALUES = {
             {4}, {0}, {0x20}, {8, 0, 0, 0}, {0x74}, {}, {1}

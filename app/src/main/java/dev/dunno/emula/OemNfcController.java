@@ -196,41 +196,7 @@ final class OemNfcController {
             }
             EmulationProfile profile = resolveProfile(Build.MANUFACTURER,
                     context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH));
-            report.profile = profile.name;
-            report.atqa = new byte[] {profile.bitFrameSdd, profile.platformConfig};
-            report.sak = new byte[] {profile.selInfo};
-            report.rats = new byte[] {profile.rats};
-            report.uid = Arrays.copyOf(uid, uid.length);
-            AppLog.info("NFC-A profile=" + profile.name
-                    + ", enabled=" + enable
-                    + ", device=" + Build.MANUFACTURER + " " + Build.MODEL);
-
-            report.stage = "ANDROID_EMULATE_NFC_A_TAG";
-            Object result = invoke(api.extension, api.emulateMethod,
-                    enable,
-                    profile.bitFrameSdd,
-                    profile.platformConfig,
-                    profile.selInfo,
-                    Arrays.copyOf(uid, uid.length),
-                    profile.rats,
-                    null);
-
-            if (!(result instanceof Integer)) {
-                throw new IllegalStateException("Unexpected NFC response: " + result);
-            }
-            int status = (Integer) result;
-            report.androidStatus = status;
-            if (status == 1) {
-                throw new IllegalStateException("NFC is disabled");
-            }
-            if (status == 2) {
-                throw new IllegalStateException("NFC controller rejected the configuration");
-            }
-            if (status != 0) {
-                throw new IllegalStateException("Unknown NFC OEM status " + status);
-            }
-            report.result = "SUCCESS";
-            report.stage = "COMPLETE";
+            applyAndroidProfile(api, uid, enable, profile, null, report);
         } catch (Throwable failure) {
             report.failure = describe(failure);
             if (report.path == OemOperationReport.Path.ST_VENDOR_HCE && !"FAILED".equals(report.stage)) {
@@ -239,6 +205,52 @@ final class OemNfcController {
             report.stage = "FAILED";
             throw asException(failure);
         }
+    }
+
+    static void restoreAndroidProfile(Context context, byte[] uid,
+            EmulationProfile profile, byte[] historicalBytes, OemOperationReport report) throws Exception {
+        report.path = OemOperationReport.Path.ANDROID_OEM_EXTENSION;
+        report.stage = "RESOLVE_ANDROID_OEM_EXTENSION";
+        applyAndroidProfile(resolveAndroidApi(context), uid, false, profile, historicalBytes, report);
+    }
+
+    private static void applyAndroidProfile(EmulationApi api, byte[] uid, boolean enable,
+            EmulationProfile profile, byte[] historicalBytes, OemOperationReport report) throws Exception {
+        report.profile = profile.name;
+        report.atqa = new byte[] {profile.bitFrameSdd, profile.platformConfig};
+        report.sak = new byte[] {profile.selInfo};
+        report.rats = new byte[] {profile.rats};
+        report.uid = Arrays.copyOf(uid, uid.length);
+        AppLog.info("NFC-A profile=" + profile.name
+                + ", enabled=" + enable
+                + ", device=" + Build.MANUFACTURER + " " + Build.MODEL);
+
+        report.stage = "ANDROID_EMULATE_NFC_A_TAG";
+        Object result = invoke(api.extension, api.emulateMethod,
+                enable,
+                profile.bitFrameSdd,
+                profile.platformConfig,
+                profile.selInfo,
+                Arrays.copyOf(uid, uid.length),
+                profile.rats,
+                historicalBytes);
+
+        if (!(result instanceof Integer)) {
+            throw new IllegalStateException("Unexpected NFC response: " + result);
+        }
+        int status = (Integer) result;
+        report.androidStatus = status;
+        if (status == 1) {
+            throw new IllegalStateException("NFC is disabled");
+        }
+        if (status == 2) {
+            throw new IllegalStateException("NFC controller rejected the configuration");
+        }
+        if (status != 0) {
+            throw new IllegalStateException("Unknown NFC OEM status " + status);
+        }
+        report.result = "SUCCESS";
+        report.stage = "COMPLETE";
     }
 
     /** ST failed safely and the Android OEM API is absent; phone raw policy may decide next. */
@@ -391,10 +403,14 @@ final class OemNfcController {
             return "UNAVAILABLE";
         }
 
-        String format(boolean detailed) {
+        String format(boolean detailed) { return format(detailed, null); }
+
+        String format(boolean detailed, String phoneRoute) {
+            String preferred = preferredPath();
+            boolean extraRoute = phoneRoute != null && "UNAVAILABLE".equals(preferred);
             StringBuilder text = new StringBuilder()
                     .append("OEM UID API: ")
-                    .append(isSupported() ? "available" : "unavailable")
+                    .append(isSupported() ? "available" : extraRoute ? "candidate" : "unavailable")
                     .append('\n')
                     .append("Android OEM extension: ")
                     .append(androidOemExtension ? "available" : "unavailable")
@@ -418,7 +434,7 @@ final class OemNfcController {
                             : honorSt.available ? "available (candidate; reader unverified)" : "unavailable")
                     .append('\n').append("Pending HONOR ST restore: ")
                     .append(pendingHonorStRestore ? "yes" : "no").append('\n')
-                    .append("Preferred OEM path: ").append(preferredPath()).append('\n')
+                    .append("Preferred OEM path: ").append(extraRoute ? phoneRoute : preferred).append('\n')
                     .append("Pending OnePlus restore: ")
                     .append(pendingOnePlusRestore ? "yes" : "no");
             if (phoneSt.targeted || pendingPhoneStRestore) {

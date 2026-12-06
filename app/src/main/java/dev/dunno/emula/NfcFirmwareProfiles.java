@@ -1,17 +1,35 @@
 package dev.dunno.emula;
 
-/** Exact APK-byte matches for reporting only; never activation or permission policy. */
+/** Findings from NFC service APKs whose complete hashes match a reviewed firmware. */
 final class NfcFirmwareProfiles {
     private NfcFirmwareProfiles() {}
+
+    private static final String ZIYI_NFC_APK =
+            "f95e9cd1be48f3089bfad4f30694b0c54f0ccdccbc5020582b22f4c6cf36191c";
+    static final long ZIYI_NFC_APK_BYTES = 33_875_268L;
+
+    static boolean checkRawService(String device) { return "ziyi".equals(device); }
+
+    static boolean rawCommandsUnsupported(String device, String hash, String[] splitPaths) {
+        return checkRawService(device) && ZIYI_NFC_APK.equals(hash)
+                && (splitPaths == null || splitPaths.length == 0);
+    }
 
     static String describe(String sha256) {
         String source;
         String finding;
-        if ("76fe9301e5d6bb35e4a4cef31804c27a4fa473fe0ff89951e21ebb196a300ced".equals(sha256)) {
+        if (ZIYI_NFC_APK.equals(sha256)) {
+            source = "Xiaomi 13 Lite (ziyi) OS3.0.8.0.VLLEUXM / NQNfcNci-v1";
+            finding = "The raw NFC service returns 0 without sending the command. Callback registration is empty.";
+        } else if ("76fe9301e5d6bb35e4a4cef31804c27a4fa473fe0ff89951e21ebb196a300ced".equals(sha256)) {
             source = "Xiaomi klimt OS3.0.336.0.XOSEUXM / NQNfcNci";
             finding = "ANDROID_OEM_NO_OP: emulateNfcATag logs, checks admin permission and returns 0 without configuring NFC. "
                     + "The legacy NXP vendor interface returns null. "
                     + "Raw command/callback methods are implemented; writes and reader behavior still require separate evidence.";
+        } else if ("70bf5408aa9f02a558b65e2516b59090e03c68ef2b67644e6ec1596ea34658aa".equals(sha256)) {
+            source = "POCO F8 Pro (annibale) OS4.0.6.0.XPKMIXM / NQNfcNci";
+            finding = "ANDROID_OEM_NO_OP: emulateNfcATag returns 0 without applying the UID. "
+                    + "NXP setConfig checks the caller UID against the NFC service package during restart.";
         } else if ("016b97a36a6366af7881c287ae6c11712525f7cae24d13483c0b37fae06d882a".equals(sha256)) {
             source = "OPPO PLE110 16.0.10.600(CN01) / NfcNci";
             finding = oplusGates();

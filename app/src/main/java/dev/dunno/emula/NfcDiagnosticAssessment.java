@@ -43,19 +43,33 @@ final class NfcDiagnosticAssessment {
     static Finding assessOem(OemOperationReport report, boolean available) {
         if (report == null) return new Finding(available ? "OEM_NOT_TESTED" : "OEM_API_UNAVAILABLE", null);
         String scope = report.operation + " / " + report.path + " / " + report.stage;
+        if (report.path == OemOperationReport.Path.POCO_TMS_HCE && "CONFIRM_TMS_PROFILE".equals(report.stage)) {
+            return new Finding("OEM_CONFIRMATION_REQUIRED", scope);
+        }
         if (report.rollbackFailure != null || Boolean.FALSE.equals(report.rollbackSucceeded)) {
             return new Finding("OEM_RECOVERY_FAILED", report.rollbackFailure == null
                     ? scope : scope + "; " + report.rollbackFailure);
         }
         if (report.failure != null) {
+            if (report.path == OemOperationReport.Path.POCO_TMS_HCE && "CHECK_TMS_BASELINE".equals(report.stage)) {
+                return new Finding("OEM_BASELINE_UNRECOGNIZED", scope);
+            }
             return new Finding(report.failure.contains("SecurityException")
                             ? "OEM_PERMISSION_DENIED" : "OEM_OPERATION_FAILED",
                     scope + "; " + report.failure);
+        }
+        if (report.path == OemOperationReport.Path.POCO_TMS_HCE && "COMPLETE".equals(report.stage)
+                && report.operation != OemOperationReport.Operation.ACTIVATE && "ORIGINAL_CONFIG_VERIFIED".equals(report.result)) {
+            return new Finding("OEM_RESTORE_VERIFIED", scope);
         }
         if (report.operation == OemOperationReport.Operation.ACTIVATE && "COMPLETE".equals(report.stage)) {
             if (report.path == OemOperationReport.Path.ST_VENDOR_HCE
                     && "ST_CONFIG_READBACK_VERIFIED_READER_UNVERIFIED".equals(report.result)) {
                 return new Finding("OEM_READBACK_MATCH_READER_REQUIRED", scope + "; ST profile and NFC parameters matched");
+            }
+            if (report.path == OemOperationReport.Path.POCO_TMS_HCE
+                    && "TMS_CONFIG_READBACK_VERIFIED".equals(report.result)) {
+                return new Finding("OEM_READBACK_MATCH_READER_REQUIRED", scope + "; TMS profile and UID matched");
             }
             if ("MISMATCH".equals(report.androidReadbackStatus)) {
                 return new Finding("OEM_READBACK_MISMATCH", scope + "; Android service status=" + report.androidStatus);

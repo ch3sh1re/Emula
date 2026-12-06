@@ -112,6 +112,36 @@ class NfcDiagnosticAssessmentTest {
     }
 
     @Test
+    fun onlyPocoTmsPreflightHasTheUnrecognizedBaselineFinding() {
+        val report = OemOperationReport(OemOperationReport.Operation.ACTIVATE).apply {
+            path = OemOperationReport.Path.POCO_TMS_HCE
+            stage = "CHECK_TMS_BASELINE"
+            failure = "Unrecognized baseline"
+        }
+        assertEquals("OEM_BASELINE_UNRECOGNIZED", NfcDiagnosticAssessment.assessOem(report, true).code)
+        report.stage = "ACTIVATE"
+        assertEquals("OEM_OPERATION_FAILED", NfcDiagnosticAssessment.assessOem(report, true).code)
+    }
+
+    @Test
+    fun pocoConsentAndVerifiedStopHaveDistinctFindings() {
+        val pending = OemOperationReport(OemOperationReport.Operation.ACTIVATE).apply {
+            path = OemOperationReport.Path.POCO_TMS_HCE
+            stage = "CONFIRM_TMS_PROFILE"
+            result = "CONFIRMATION_REQUIRED"
+        }
+        assertEquals("OEM_CONFIRMATION_REQUIRED", NfcDiagnosticAssessment.assessOem(pending, true).code)
+        val stopped = OemOperationReport(OemOperationReport.Operation.DEACTIVATE).apply {
+            path = OemOperationReport.Path.POCO_TMS_HCE
+            stage = "COMPLETE"
+            result = "ORIGINAL_CONFIG_VERIFIED"
+        }
+        assertEquals("OEM_RESTORE_VERIFIED", NfcDiagnosticAssessment.assessOem(stopped, true).code)
+        stopped.failure = "Original readback still differs"
+        assertEquals("OEM_OPERATION_FAILED", NfcDiagnosticAssessment.assessOem(stopped, true).code)
+    }
+
+    @Test
     fun oemPermissionFailureIsPreservedEvenWhenApiResolves() {
         val report = OemOperationReport(OemOperationReport.Operation.STARTUP_RESTORE).apply {
             failure = "SecurityException: com.oplus.permission.safe.NFC"

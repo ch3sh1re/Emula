@@ -4,7 +4,7 @@ import java.util.List;
 
 /** Worker-owned phone session. Resolve IDs and toggle decisions only inside the shared queue. */
 final class PhoneNfcSession {
-    enum Reason { NO_NFC, DISABLED, PERMISSION, UNSUPPORTED, CONSENT, FOREGROUND_REQUIRED, MISSING, CHOOSE, BUSY, LOCKED, FAILED }
+    enum Reason { NO_NFC, DISABLED, PERMISSION, UNSUPPORTED, RAW_SERVICE_UNSUPPORTED, CONSENT, POCO_TRIAL_CONSENT, FOREGROUND_REQUIRED, MISSING, CHOOSE, BUSY, LOCKED, FAILED }
 
     static final class Failure extends Exception {
         final Reason reason;

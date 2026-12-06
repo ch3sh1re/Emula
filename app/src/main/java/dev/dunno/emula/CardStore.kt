@@ -32,6 +32,7 @@ internal object CardStore {
                             uid = uid,
                             colorHue = item.optDouble("colorHue").toFloat()
                                 .takeIf(CardPalette::valid) ?: CardPalette.defaultHue(size),
+                            sak = (item.opt("sak") as? Int)?.takeIf(CardSak::isByte),
                         ),
                     )
                 }
@@ -57,6 +58,7 @@ internal object CardStore {
             name = normalizedName,
             uid = uid,
             colorHue = hue,
+            sak = existing?.takeIf { it.hasSameUid(uid) }?.sak,
         )
         writeCards(context, CardCatalog.upsert(cards, saved))
         return saved
@@ -92,7 +94,7 @@ internal object CardStore {
         val cards = getCards(context)
         val updated = cards.map { card ->
             val hue = colors[Hex.bytes(card.uid)]
-            if (hue == null || hue == card.colorHue) card else SavedCard(card.id, card.name, card.uid, hue)
+            if (hue == null || hue == card.colorHue) card else SavedCard(card.id, card.name, card.uid, hue, card.sak)
         }
         if (updated != cards) writeCards(context, updated)
     }
@@ -111,6 +113,7 @@ internal object CardStore {
                         .put("id", card.id)
                         .put("name", card.name)
                         .put("colorHue", hue.toDouble())
+                        .putOpt("sak", card.sak)
                         .put("uid", Base64.encodeToString(card.uid, Base64.NO_WRAP)),
                 )
             }

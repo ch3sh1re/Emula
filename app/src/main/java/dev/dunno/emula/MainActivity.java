@@ -117,6 +117,7 @@ public final class MainActivity extends Activity {
     private CardQuickActions quickActions;
     private PhoneNfcRuntime nfc;
     private Dialog nfcConsentDialog;
+    private Button pocoProfileApproval;
     private final Runnable nfcStateChanged = () -> {
         if (isFinishing() || isDestroyed()) return;
         busy = nfc.isBusy();
@@ -293,6 +294,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (pocoProfileApproval != null) setStatus("");
         nfc.pauseUi(this);
         quickActions.pause();
         cardTransfer.onPause();
@@ -1050,25 +1052,24 @@ public final class MainActivity extends Activity {
     private void showAppMenu(View anchor) {
         if (busy || readerMode) return;
         PopupMenu popup = new PopupMenu(this, anchor);
-        boolean rawTrial = NfcActivationPolicy.requiresRawTrial(
-                Build.MANUFACTURER, Build.MODEL, Build.FINGERPRINT);
+        boolean rawTrial = PhoneNfcBackend.requiresRawTrial();
         boolean modernApi = !rawTrial && OemNfcController.isUidEmulationSupported(this);
-        boolean rawAvailable = LegacyNfcController.isExperimentalAvailable(this)
-                || XiaomiNfcController.isTargetDevice() || XiaomiNfcController.hasPendingRestore(this)
-                || (rawTrial && LegacyNfcDiagnostics.isRawNciApiAvailable(this));
+        boolean rawAvailable = rawTrial || LegacyNfcController.isExperimentalAvailable(this)
+                || XiaomiNfcController.isTargetDevice() || XiaomiNfcController.hasPendingRestore(this);
         if (MotorolaStNfcController.isTargetDevice() || MotorolaStNfcController.isRawModeTarget()
                 || MotorolaStNfcController.hasPendingRestore(this) || HonorStNfcController.isTargetDevice()
                 || HonorStNfcController.hasPendingRestore(this) || StPhoneNfcController.targets()) {
             rawAvailable = LegacyNfcDiagnostics.isRawNciApiAvailable(this);
         }
         if (rawAvailable) {
-            boolean rawOnly = !modernApi && !StPhoneNfcController.targets();
+            boolean rawOnly = rawTrial || (!modernApi && !StPhoneNfcController.targets() && nfc.pocoTms == null);
             MenuItem rawMode = popup.getMenu().add(
                     Menu.NONE, MENU_RAW_MODE, Menu.NONE, R.string.menu_raw_mode);
             rawMode.setCheckable(true);
             rawMode.setChecked(rawOnly || isRawModeForced());
             rawMode.setEnabled(!rawOnly);
-            if (StPhoneNfcController.hasPendingRestore(this) || HonorStNfcController.hasPendingRestore(this)
+            if ((nfc.pocoTms != null && (nfc.pocoTms.hasOriginal() || nfc.activeOrRecovery()))
+                    || StPhoneNfcController.hasPendingRestore(this) || HonorStNfcController.hasPendingRestore(this)
                     || OppoNxpRawController.hasPendingRestore(this)
                     || (OnePlusRawRecovery.isTarget() && CardSession.getActiveCardId() != null)
                     || MotorolaStNfcController.hasPendingRestore(this)
@@ -1233,7 +1234,8 @@ public final class MainActivity extends Activity {
             Context app = getApplicationContext();
             nfc.submit(false, state -> {
                 boolean enabled = isNfcEnabled(app);
-                String vendorDetails = NfcStackDiagnostics.collect(app);
+                NfcStackDiagnostics.Details stack = NfcStackDiagnostics.collect(app);
+                String vendorDetails = stack.text();
                 if (enabled && permission) {
                     String xiaomi = XiaomiNfcController.diagnosticProbe(app);
                     if (!xiaomi.isEmpty()) vendorDetails += "\n\n" + xiaomi;
@@ -1242,16 +1244,27 @@ public final class MainActivity extends Activity {
                 }
                 LegacyNfcDiagnostics.ProbeResult probe = null;
                 String probeFailure = null;
-                if (rawApi && enabled && permission) {
-                    try { probe = LegacyNfcDiagnostics.runReadOnlyProbe(app); }
-                    catch (Exception | LinkageError error) { probeFailure = safeMessage(error); }
+                OemOperationReport lastOem = OemNfcController.getLastOperationReport();
+                boolean tmsOperation = nfc.pocoTms != null && lastOem != null
+                        && lastOem.path == OemOperationReport.Path.POCO_TMS_HCE
+                        && !"RESOLVE_TMS".equals(lastOem.stage) && !isRawModeForced();
+                if (rawApi && enabled && permission && !tmsOperation) {
+                    if (stack.rawCommandsUnsupported()) {
+                        probeFailure = getString(R.string.raw_commands_unsupported);
+                    } else {
+                        try { probe = LegacyNfcDiagnostics.runReadOnlyProbe(app); }
+                        catch (Exception | LinkageError error) { probeFailure = safeMessage(error); }
+                    }
                 }
-                String assessment = NfcDiagnosticAssessment.format(enabled, permission,
-                        oemCapabilities.isSupported(), rawApi,
+                boolean usableOem = !PhoneNfcBackend.requiresRawTrial()
+                        && (oemCapabilities.isSupported() || pocoTmsRoute() != null);
+                String assessment = NfcDiagnosticAssessment.format(enabled, permission, usableOem,
+                        rawApi && !stack.rawCommandsUnsupported(),
                         state.backend.activeId() == null && state.backend.recoveryPending(),
                         OemNfcController.getLastOperationReport(), LegacyNfcController.getLastOperationReport(),
                         probe == null ? null : probe.report, probeFailure);
-                String skipped = probeFailure == null ? "READ-ONLY PROBE\nNot run"
+                String skipped = tmsOperation ? "READ-ONLY PROBE\nSee the TMS operation for controller observations."
+                        : probeFailure == null ? "READ-ONLY PROBE\nNot run"
                         : getString(R.string.diagnostics_failed, probeFailure);
                 return new String[] {(probe == null ? skipped : probe.userSummary)
                         + "\n\n" + vendorDetails,
@@ -1305,6 +1318,12 @@ public final class MainActivity extends Activity {
         return Math.max(1, Math.min(availableHeight - dp(36), dp(720)));
     }
 
+    private String pocoTmsRoute() {
+        if (nfc.pocoTms == null) return null;
+        if (nfc.pocoTms.hasOriginal()) return "POCO_TMS_HCE (session owns restoration)";
+        return isRawModeForced() ? null : "POCO_TMS_HCE (checked on card activation)";
+    }
+
     private String diagnosticSummary(OemNfcController.Capabilities oemCapabilities,
             boolean rawApi,
             boolean permission, String result, String assessment) {
@@ -1317,7 +1336,7 @@ public final class MainActivity extends Activity {
                 .append(" / API ").append(Build.VERSION.SDK_INT)
                 .append(assessment == null ? "" : "\n\n" + assessment)
                 .append("\n\nCAPABILITIES\n")
-                .append(oemCapabilities.format(false))
+                .append(oemCapabilities.format(false, pocoTmsRoute()))
                 .append(OnePlusRecoveryGuidance.describe(this, true))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1337,6 +1356,7 @@ public final class MainActivity extends Activity {
                 .append(OemNfcController.lastOperationForDisplay())
                 .append("\n\n")
                 .append(LegacyNfcController.lastOperationForDisplay());
+        if (nfc.pocoTms != null) summary.append(nfc.pocoTms.operations());
         if (result != null) summary.append("\n\n").append(result);
         if (rawApi) {
             summary.append("\n\n").append(getString(R.string.diagnostics_read_only_note));
@@ -1364,7 +1384,7 @@ public final class MainActivity extends Activity {
                 .append(" / API ").append(Build.VERSION.SDK_INT)
                 .append(assessment == null ? "" : "\n\n" + assessment)
                 .append("\n\nCAPABILITIES\n")
-                .append(oemCapabilities.format(true))
+                .append(oemCapabilities.format(true, pocoTmsRoute()))
                 .append(OnePlusRecoveryGuidance.describe(this, false))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1384,6 +1404,7 @@ public final class MainActivity extends Activity {
                 .append(OemNfcController.lastOperationDetailed())
                 .append("\n\n")
                 .append(LegacyNfcController.lastOperationDetailed());
+        if (nfc.pocoTms != null) summary.append(nfc.pocoTms.operations());
         if (result != null) summary.append("\n\n").append(result);
         return summary.toString();
     }
@@ -2003,6 +2024,7 @@ public final class MainActivity extends Activity {
     }
 
     private void setActiveCard(SavedCard card, Runnable onSuccess, String progressText, boolean confirmed) {
+        if (pocoProfileApproval != null) setStatus("");
         PhoneNfcSession.Reason problem = nfc.session.backend.preflight(card);
         if (problem == PhoneNfcSession.Reason.CONSENT && !confirmed) {
             confirmExperimentalRawMode(card, onSuccess, progressText);
@@ -2017,6 +2039,9 @@ public final class MainActivity extends Activity {
             if (failure instanceof PhoneNfcSession.Failure
                     && ((PhoneNfcSession.Failure) failure).reason == PhoneNfcSession.Reason.CONSENT) {
                 confirmExperimentalRawMode(card, onSuccess, progressText);
+            } else if (failure instanceof PhoneNfcSession.Failure issue
+                    && issue.reason == PhoneNfcSession.Reason.POCO_TRIAL_CONSENT && card != null) {
+                showPocoProfileApproval(card, onSuccess, progressText);
             } else if (failure != null) {
                 showNfcFailure(failure, card == null);
             } else {
@@ -2050,6 +2075,24 @@ public final class MainActivity extends Activity {
             if (deactivating) showErrorSnackbar(R.string.nfc_deactivation_failed);
             else showNfcSupportDialog(R.string.nfc_activation_failed);
         } else showSnackbar(message, ERROR_SNACKBAR_DURATION_MILLIS);
+    }
+
+    private void showPocoProfileApproval(SavedCard card, Runnable onSuccess, String progressText) {
+        if (!resumed) return;
+        String message = getString(R.string.poco_existing_profile, card.name);
+        setStatus(message);
+        pocoProfileApproval = dialogAction(R.string.poco_activate_card);
+        pocoProfileApproval.setOnClickListener(v -> {
+            if (nfc.isBusy() || !resumed || readerMode) return;
+            SavedCard current = findSavedCard(card.id);
+            setStatus("");
+            if (current == null || !current.hasSameUid(card.uid)) return;
+            nfc.pocoTms.approveProfileTrial();
+            setActiveCard(current, onSuccess, progressText);
+        });
+        LinearLayout parent = (LinearLayout) status.getParent();
+        parent.addView(pocoProfileApproval, parent.indexOfChild(status) + 1);
+        status.announceForAccessibility(message);
     }
 
     private void confirmExperimentalRawMode(SavedCard card, Runnable onSuccess, String progressText) {
@@ -2215,7 +2258,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isRawModeForced() {
-        return getSharedPreferences(APP_PREFS, MODE_PRIVATE)
+        return PhoneNfcBackend.requiresRawTrial() || getSharedPreferences(APP_PREFS, MODE_PRIVATE)
                 .getBoolean(PREF_FORCE_RAW_MODE, false);
     }
 
@@ -2261,6 +2304,10 @@ public final class MainActivity extends Activity {
     }
 
     private void setStatus(String value) {
+        if (pocoProfileApproval != null) {
+            ((ViewGroup) pocoProfileApproval.getParent()).removeView(pocoProfileApproval);
+            pocoProfileApproval = null;
+        }
         if (status != null) status.setText(value);
     }
 
