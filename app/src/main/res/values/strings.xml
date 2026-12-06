@@ -71,13 +71,13 @@
     <string name="csv_import_message">In this file: %1$d\nSaved in Emula: %2$d</string>
     <string name="csv_import_action">Import</string>
     <string name="csv_add_action">Add cards</string>
-    <string name="csv_add_description">Keep saved cards. Skip matching UIDs.</string>
+    <string name="csv_add_description">Keep saved cards. Skip cards with the same UID and SAK setting.</string>
     <string name="csv_replace_action">Replace list</string>
     <string name="csv_replace_description">Remove saved cards and import this file.</string>
-    <string name="csv_imported">Imported: %1$d. Skipped matching UIDs: %2$d.</string>
+    <string name="csv_imported">Imported: %1$d. Skipped duplicates: %2$d.</string>
     <string name="csv_disable_before_replace">Deactivating card before replacing the list…</string>
     <string name="csv_error_title">CSV file</string>
-    <string name="csv_unreadable_file">Could not read this file. Choose a UTF-8 CSV file with the header name,uid and a name and HEX UID on each row.</string>
+    <string name="csv_unreadable_file">Choose a UTF-8 CSV with a name and hex UID on each row. The header can be name,uid or name,uid,sak.</string>
     <string name="csv_picker_unavailable">No document picker is available on this device.</string>
     <string name="csv_export_expired">The export is no longer available. Export your cards again.</string>
     <string name="csv_export_failed">Could not export the cards. Try saving or sharing the CSV again.</string>
@@ -91,6 +91,8 @@
     <string name="experimental_raw_dialog_title">Try experimental raw mode?</string>
     <string name="experimental_raw_dialog_message">Controller compatibility has not been verified for %1$s %2$s running Android %3$s (API %4$d).\n\nEmula will first read and retain the current NFC configuration, then try the compatibility profile. If activation fails, it will restore the captured values. A successful choice is remembered only for this firmware build.</string>
     <string name="experimental_raw_try">Try raw mode</string>
+    <string name="poco_existing_profile">Activate “%1$s” only if no other wallet or app uses the current NFC-A profile. Stopping Emula may restore a different UID.</string>
+    <string name="poco_activate_card">Activate card</string>
     <string name="raw_foreground_required">Open Emula to change NFC on this device</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_enable">Enable</string>
@@ -153,6 +155,7 @@
     <string name="permission_dialog_message">To activate cards, grant Emula permission once using ADB.\n\n1. Enable USB debugging on your phone.\n2. Connect it to a computer with ADB installed and accept the debugging prompt.\n3. Run this command on the computer:\n\n%1$s\n\nYou can keep Emula open. It will detect the permission automatically.</string>
     <string name="enable_nfc_first">Turn on NFC first.</string>
     <string name="no_compatible_nfc_interface">No compatible UID emulation interface found.</string>
+    <string name="raw_commands_unsupported">This version of the phone’s NFC service does not forward raw commands to the controller. Emula cannot activate a UID through Raw mode on this firmware.</string>
     <string name="nfc_activation_failed">Card activation failed</string>
     <string name="nfc_failure_support_message">UID emulation depends on your phone and firmware. To help investigate this device, open NFC diagnostics and email the report to %1$s.\n\nInclude what happened and which reader you used, if known.</string>
     <string name="nfc_deactivation_failed">Card deactivation failed</string>

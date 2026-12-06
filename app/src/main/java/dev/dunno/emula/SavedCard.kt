@@ -5,6 +5,8 @@ internal class SavedCard @JvmOverloads constructor(
     @JvmField val name: String,
     uid: ByteArray,
     @JvmField val colorHue: Float? = null,
+    // Retained for backups made by versions with a per-card SAK setting.
+    @JvmField val sak: Int? = null,
 ) {
     @JvmField
     val uid: ByteArray = uid.copyOf()
@@ -14,9 +16,21 @@ internal class SavedCard @JvmOverloads constructor(
             "UID must contain 4, 7, or 10 bytes"
         }
         require(colorHue == null || CardPalette.valid(colorHue)) { "Color hue must be in [0, 360)" }
+        require(sak == null || CardSak.isByte(sak)) { "SAK must fit in one byte" }
     }
 
     fun hasSameUid(other: ByteArray?): Boolean = other != null && uid.contentEquals(other)
 
     fun hueOrDefault(index: Int): Float = colorHue ?: CardPalette.defaultHue(index)
+}
+
+internal object CardSak {
+    private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'A'..'F' || c in 'a'..'f'
+
+    fun isByte(value: Int): Boolean = value in 0..0xFF
+
+    @JvmStatic fun parse(text: String): Int? =
+        text.takeIf { it.length == 2 && it.all(::isHexDigit) }?.toInt(16)
+
+    @JvmStatic fun hex(sak: Int): String = "%02X".format(java.util.Locale.ROOT, sak)
 }

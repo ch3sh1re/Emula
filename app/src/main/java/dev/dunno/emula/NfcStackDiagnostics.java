@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.nfc.NfcAdapter;
+import android.os.Build;
 
 import java.io.File;
 import java.util.Arrays;
@@ -16,8 +17,26 @@ import java.util.Locale;
 final class NfcStackDiagnostics {
     private NfcStackDiagnostics() {}
 
-    static String collect(Context context) {
+    record Details(String text, boolean rawCommandsUnsupported) {}
+
+    /** Called on the NFC worker before a new raw trial. Other services keep their normal probe. */
+    static boolean rawCommandsUnsupported(Context context) {
+        if (!NfcFirmwareProfiles.checkRawService(Build.DEVICE)) return false;
+        try {
+            ApplicationInfo app = context.getPackageManager().getApplicationInfo("com.android.nfc", 0);
+            if (app.sourceDir == null) return false;
+            File apk = new File(app.sourceDir);
+            if (apk.length() != NfcFirmwareProfiles.ZIYI_NFC_APK_BYTES) return false;
+            return NfcFirmwareProfiles.rawCommandsUnsupported(Build.DEVICE,
+                    new NfcFileEvidence().inspect(apk).sha256, app.splitSourceDirs);
+        } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    static Details collect(Context context) {
         NfcFileEvidence files = new NfcFileEvidence();
+        boolean rawCommandsUnsupported = false;
         StringBuilder text = new StringBuilder("NFC STACK DETAILS\n");
         try {
             PackageInfo info = context.getPackageManager().getPackageInfo("com.android.nfc", 0);
@@ -30,6 +49,8 @@ final class NfcStackDiagnostics {
                         ? new NfcFileEvidence.Result("path unavailable") : files.inspect(new File(app.sourceDir));
                 text.append("NFC APK fingerprint: ").append(apk.description).append('\n');
                 text.append(NfcFirmwareProfiles.describe(apk.sha256));
+                rawCommandsUnsupported = NfcFirmwareProfiles.rawCommandsUnsupported(
+                        Build.DEVICE, apk.sha256, app.splitSourceDirs);
                 text.append("NFC native library directory: ").append(app.nativeLibraryDir).append('\n');
                 if (app.splitSourceDirs != null) {
                     for (int i = 0; i < Math.min(app.splitSourceDirs.length, 4); i++) {
@@ -89,7 +110,7 @@ final class NfcStackDiagnostics {
                 boolean.class, byte.class, byte.class, byte.class, byte[].class, byte.class, byte[].class);
         String oplus = OplusNfcDiagnostics.collect(context);
         if (!oplus.isEmpty()) text.append('\n').append(oplus);
-        return text.toString().trim();
+        return new Details(text.toString().trim(), rawCommandsUnsupported);
     }
 
     private static void appendFile(StringBuilder text, NfcFileEvidence files, String label, String path) {

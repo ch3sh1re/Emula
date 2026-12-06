@@ -49,6 +49,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         runTest("hardwareDeleteRepeats", this::hardwareDeleteRepeats);
         runTest("cursorRendersWithinScrolledByte", this::cursorRendersWithinScrolledByte);
         runTest("oldFourByteCardsSurviveNewSaves", this::oldFourByteCardsSurviveNewSaves);
+        runTest("restoreProfileFromPreviousVersion", () -> LegacyCardProfileRecoveryChecks.run(getTargetContext()), false);
         runTest("csvStorageIsAtomicAndPreservesExistingCards",
                 () -> CardTransferChecks.storage(getTargetContext()));
         runTest("watchTransferAppendsWithoutChangingActiveCard", () -> {
@@ -95,6 +96,8 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
                 () -> XiaomiNxpConfigChecks.recoveryStorage(getTargetContext()));
         runTest("xiaomiTanzaniteSnapshotAndRecoveryOnAndroid",
                 () -> XiaomiNxpConfigChecks.tanzaniteSnapshot(getTargetContext()));
+        runTest("pocoTmsRecoverySurvivesProcessRestart",
+                () -> PocoTmsStorageChecks.recover(getTargetContext()), false);
         runTest("onePlusRawRecoveryArchiveAndFailedCommits",
                 () -> OnePlusRawRecoveryChecks.storage(getTargetContext()));
         runTest("oppoNxpRfRecoveryAndFailedCommits",
@@ -161,7 +164,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         status.putString("id", "InstrumentationTestRunner");
         status.putString("class", getClass().getName());
         status.putString("test", name);
-        status.putInt("numtests", xiaomiOnly ? 4 : 23);
+        status.putInt("numtests", xiaomiOnly ? 4 : 25);
         status.putInt("current", ++current);
         sendStatus(1, status);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -351,7 +354,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
                 return isolated;
             }
         };
-        String oldJson = "[{\"id\":\"legacy-1\",\"name\":\"Office\",\"uid\":\"AQIDBA==\"},"
+        String oldJson = "[{\"id\":\"legacy-1\",\"name\":\"Office\",\"sak\":8,\"uid\":\"AQIDBA==\"},"
                 + "{\"id\":\"legacy-2\",\"name\":\"Parking\",\"uid\":\"AAEC/w==\"}]";
         try {
             check(isolated.edit().putString("cards", oldJson).commit(), "Old fixture must persist");
@@ -366,6 +369,10 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
             CardStore.save(context, old.get(0), "Renamed", old.get(0).uid);
             List<SavedCard> reloaded = CardStore.getCards(context);
             check(reloaded.size() == 3, "New long card must coexist with old cards");
+            check(reloaded.get(2).sak == null && Arrays.equals(added.uid, reloaded.get(2).uid),
+                    "New cards use the device profile and preserve their UID");
+            check(Integer.valueOf(8).equals(reloaded.get(0).sak) && reloaded.get(1).sak == null,
+                    "Renaming a card preserves its archived backup metadata");
             check(reloaded.get(0).id.equals("legacy-1") && reloaded.get(0).name.equals("Renamed"),
                     "Editing an old card must retain its ID");
             check(Arrays.equals(reloaded.get(0).uid, old.get(0).uid)

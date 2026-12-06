@@ -1,5 +1,51 @@
 # Changelog
 
+## Phone 1.0.53 (73)
+
+- Improved Raw mode compatibility with MIFARE readers on the Galaxy S24+ (SM-S926U1) running One UI 8. Emula verifies that Stop restores the original NFC routing.
+
+## Phone 1.0.52 (72)
+
+- On POCO X7, first-time approval for an existing NFC-A profile now appears on the card screen.
+- Cards use the device’s NFC-A profile automatically. Existing cards and backups remain usable.
+
+## Phone 1.0.51 (71)
+
+- On the Xiaomi 13 Lite, Emula now explains when the installed NFC service cannot process raw commands and skips the four-second timeout.
+
+## Phone 1.0.50 (70)
+
+- Use a custom NFC-A SAK with any saved card’s UID on phones with the Android NFC-A OEM extension.
+
+## Phone 1.0.49 (69)
+
+- Added experimental saved-card activation on POCO X7 phones that report an initial UID of 01:02:03:04. Diagnostics show whether Stop restored the original settings.
+
+## Phone 1.0.48 (68)
+
+- On POCO X7, Emula now explains when it cannot recognize the idle NFC settings. Diagnostics show the UID format and whether it changes between two reads.
+
+## Phone 1.0.47 (67)
+
+- On POCO F8 Pro with stock Android 17, Emula now selects Raw mode automatically for experimental UID emulation.
+
+## Phone 1.0.46 (66)
+
+- Choose an NFC-A SAK preset or enter two hex digits for any saved card. The editor marks values used only for storage.
+- CSV backups now preserve each card’s SAK setting.
+
+## Phone 1.0.45 (65)
+
+- Added experimental support for emulating saved card UIDs on POCO X7 phones with a TMS NFC controller.
+
+## Phone 1.0.44 (64)
+
+- On POCO X7, NFC diagnostics now offers a TMS test card. Use a second reader to check its demo UID, then tap Stop to restore the original settings.
+
+## Phone 1.0.43 (63)
+
+- On OnePlus 13, Emula can clear an old recovery flag after a phone restart when all seven NFC settings match the expected idle values. New raw sessions save the phone’s original settings for recovery.
+
 ## Phone 1.0.42 (62)
 
 - Fixed a startup issue on OnePlus phones after upgrading from Android 16 to 17. Emula checks the current NFC settings before archiving a recovery record from the previous firmware.

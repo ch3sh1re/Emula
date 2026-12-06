@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NfcFirmwareProfilesTest {
+    @Test fun ziyiRawBlockerRequiresTheReviewedUnsplitService() {
+        val hash = "f95e9cd1be48f3089bfad4f30694b0c54f0ccdccbc5020582b22f4c6cf36191c"
+        assertTrue(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", hash, null))
+        assertTrue(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", hash, emptyArray()))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", hash, arrayOf("feature.apk")))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", hash.dropLast(1) + "0", null))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", null, null))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("sapphiren", hash, null))
+        assertTrue(NfcFirmwareProfiles.describe(hash).contains("NQNfcNci-v1"))
+    }
+
     @Test fun onePlusFirmwareMatchesDistinguishRawRestoreFromOemActivation() {
         val restore = NfcFirmwareProfiles.describe("0c92a11302dfe4e25c4472b156c823c2ddc67f724279cded22b07dd102ad6af9")
         assertTrue(restore.contains("CPH2447"))
@@ -28,6 +39,15 @@ class NfcFirmwareProfilesTest {
         for (other in listOf(null, "", hash.dropLast(1), hash.dropLast(1) + "0", "37", "17")) {
             assertEquals("Public NFC APK match: none established\n", NfcFirmwareProfiles.describe(other))
         }
+    }
+
+    @Test fun pocoF8ProDistinguishesTheAndroid17ServiceFromTheEarlierService() {
+        val reviewed = NfcFirmwareProfiles.describe("70bf5408aa9f02a558b65e2516b59090e03c68ef2b67644e6ec1596ea34658aa")
+        assertTrue(reviewed.contains("POCO F8 Pro"))
+        assertTrue(reviewed.contains("ANDROID_OEM_NO_OP"))
+        assertTrue(reviewed.contains("caller UID"))
+        val earlier = NfcFirmwareProfiles.describe("49d4f7cb7f25b4d00c8514fbf72021e4d691ebf58e9556b0561436c1971da5a7")
+        assertFalse(earlier.contains("ANDROID_OEM_NO_OP"))
     }
 
     @Test fun oppoMatchesExplainRuntimeGatesWithoutDeclaringWorkingEmulation() {

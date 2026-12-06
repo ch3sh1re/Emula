@@ -20,6 +20,7 @@ final class OemOperationReport {
         MOTOROLA_ST_VENDOR_HCE,
         HONOR_ST_VENDOR_HCE,
         ST_VENDOR_HCE,
+        POCO_TMS_HCE,
         XIAOMI_NXP_TRANSIT
     }
 

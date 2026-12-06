@@ -35,6 +35,37 @@ class NfcActivationPolicyTest {
     }
 
     @Test
+    fun pocoF8ProUsesRawAcrossStockAndroid17RegionsAndRetainsFirmwareConsent() {
+        val global = "POCO/annibale_global/annibale:17/CP2A.260605.016/17OS4.0.261112.101621176.QCPEGL.S:user/release-keys"
+        for (fingerprint in listOf(global, global.replace("annibale_global", "annibale_eea"),
+                global.replace("annibale_global", "annibale_ru"))) {
+            val rawOnly = NfcActivationPolicy.requiresRawTrial("Xiaomi", "2510DPC44G", fingerprint)
+            assertTrue(rawOnly)
+            assertTrue(NfcActivationPolicy.requiresRawTrial("POCO", "POCO F8 Pro", fingerprint))
+            assertFalse(NfcActivationPolicy.shouldRestoreOemAtStartup(false, true, rawOnly))
+            assertEquals(NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW,
+                NfcActivationPolicy.choose(true, !rawOnly, true, false, false, false))
+            assertEquals(NfcActivationPolicy.Path.EXPERIMENTAL_RAW,
+                NfcActivationPolicy.choose(true, !rawOnly, true, false, false, true))
+            assertEquals(NfcActivationPolicy.Path.UNSUPPORTED,
+                NfcActivationPolicy.choose(true, !rawOnly, false, false, false, true))
+        }
+        for (other in listOf(global.replace(":17/", ":16/"), global.replace(":17/", ":18/"),
+                global.replace("/annibale:", "/other:"), global.replace("POCO/", "Redmi/"),
+                global.replace("user/release-keys", "userdebug/test-keys"))) {
+            assertFalse(NfcActivationPolicy.requiresRawTrial("Xiaomi", "2510DPC44G", other))
+        }
+    }
+
+    @Test
+    fun experimentalRecoveryKeepsItsFirmwareOwnerAndReadsOlderRecords() {
+        assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(true, "first", "first"))
+        assertFalse(NfcActivationPolicy.canWriteWithSavedSnapshot(true, "first", "second"))
+        assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(true, null, "second"))
+        assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(false, "first", "second"))
+    }
+
+    @Test
     fun oemRemainsPrimaryForCataloguedDevicesUnlessRawIsForced() {
         assertEquals(
             NfcActivationPolicy.Path.OEM,

@@ -20,6 +20,7 @@ final class PhoneNfcRuntime {
     private static PhoneNfcRuntime instance;
     final Context context;
     final PhoneNfcSession session;
+    final PocoTmsController pocoTms;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayDeque<Job<?>> queue = new ArrayDeque<>();
@@ -39,12 +40,15 @@ final class PhoneNfcRuntime {
 
     PhoneNfcRuntime(Context context, PhoneNfcSession.Backend backend) {
         this.context = context.getApplicationContext();
+        pocoTms = null;
         session = new PhoneNfcSession(backend);
     }
 
     private PhoneNfcRuntime(Context context) {
         this.context = context.getApplicationContext();
-        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi));
+        pocoTms = PocoTmsClient.targets(android.os.Build.MANUFACTURER, android.os.Build.DEVICE)
+                ? new PocoTmsController(this.context, PocoTmsClient::connect) : null;
+        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms));
     }
 
     static synchronized PhoneNfcRuntime installForTest(Context context, PhoneNfcSession.Backend backend) {
@@ -268,9 +272,10 @@ final class PhoneNfcRuntime {
             int resource;
             switch (failure.reason) {
                 case NO_NFC: case UNSUPPORTED: resource = R.string.no_compatible_nfc_interface; break;
+                case RAW_SERVICE_UNSUPPORTED: resource = R.string.raw_commands_unsupported; break;
                 case DISABLED: resource = R.string.enable_nfc_first; break;
                 case PERMISSION: resource = R.string.permission_required; break;
-                case CONSENT: resource = R.string.background_approve_in_app; break;
+                case CONSENT: case POCO_TRIAL_CONSENT: resource = R.string.background_approve_in_app; break;
                 case FOREGROUND_REQUIRED: resource = R.string.raw_foreground_required; break;
                 case MISSING: resource = R.string.quick_card_removed; break;
                 case CHOOSE: resource = R.string.quick_choose_card; break;
