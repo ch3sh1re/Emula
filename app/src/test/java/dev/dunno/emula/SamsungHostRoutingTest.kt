@@ -322,6 +322,26 @@ class SamsungHostRoutingTest {
     }
 
     @Test
+    fun clearsStaleFirmwareRecordWithoutWritingWhenRoutesAlreadyMatchBaseline() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1))
+        val store = MemoryStore().apply {
+            saveBaseline(SamsungHostRouting.Routes(1, 1, 1), FINGERPRINT)
+        }
+        val report = RawOperationReport(RawOperationReport.Operation.STARTUP_PENDING_RESTORE)
+        var controllerRan = false
+
+        SamsungHostRouting.restore(gateway, store, "$FINGERPRINT-ota", report) {
+            controllerRan = true
+        }
+
+        assertTrue(controllerRan)
+        assertEquals(0, gateway.writes)
+        assertEquals(0, gateway.commits)
+        assertFalse(store.isPending())
+        assertNull(store.saved)
+    }
+
+    @Test
     fun skipsWriteAndKeepsRecordWhenSavedFingerprintDiffers() {
         val gateway = FakeGateway(SamsungHostRouting.Routes(0, 0, 0))
         val store = MemoryStore().apply {

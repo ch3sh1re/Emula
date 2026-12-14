@@ -282,7 +282,23 @@ final class SamsungHostRouting {
             ReportSink sink, Callable<T> restoreController) throws Exception {
         if (!store.isPending()) return restoreController.call();
         if (sink != null) sink.setStage("CHECK_SAVED_SAMSUNG_ROUTES");
-        Routes baseline = validateRecord(store.loadRecord(), currentFingerprint, sink, "restore");
+        SavedRecord record = store.loadRecord();
+        if (record != null && record.hasAllRoutes()
+                && (currentFingerprint == null || currentFingerprint.isEmpty()
+                        || !currentFingerprint.equals(record.fingerprint))) {
+            Routes current = gateway.readRoutes();
+            Routes baseline = record.toRoutes();
+            if (baseline.equals(current)) {
+                T result = restoreController.call();
+                if (sink != null) {
+                    sink.addNote("Samsung host routing: cleared stale firmware record"
+                            + " (routes already match saved baseline " + current + ")");
+                }
+                store.clear();
+                return result;
+            }
+        }
+        Routes baseline = validateRecord(record, currentFingerprint, sink, "restore");
         T result = restoreController.call();
         String controllerResult = sink == null ? null : sink.getResult();
         if (sink != null) {
