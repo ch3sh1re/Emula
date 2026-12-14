@@ -1,5 +1,12 @@
 # Changelog
 
+## Phone 1.0.63 (83), changes since build 82
+
+- Edit SAK on every phone and verify the requested value on compatible Android OEM and Raw paths.
+- Keep existing cards in Auto after updating. Clear a manual SAK to return to the current phone profile.
+- Prefer the Android NFC service on Xiaomi 15T Pro and 17T Pro when available. Skip known implementations that report success without applying the change.
+- Extend NFC trials across regional firmware builds on selected Xiaomi, Redmi and OPPO models.
+
 ## Phone 1.0.53 (73)
 
 - Improved Raw mode compatibility with MIFARE readers on the Galaxy S24+ (SM-S926U1) running One UI 8. Emula verifies that Stop restores the original NFC routing.

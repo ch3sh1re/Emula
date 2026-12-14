@@ -11,6 +11,7 @@ import android.os.Build;
 import java.io.File;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 /** Read-only firmware identity, method inspection and separately bounded OPlus getters. */
 @SuppressLint("PrivateApi")
@@ -18,15 +19,61 @@ final class NfcStackDiagnostics {
     private NfcStackDiagnostics() {}
 
     record Details(String text, boolean rawCommandsUnsupported) {}
+    private record ReviewedService(String path, long modified, boolean oemNoOp) {}
+    private static volatile ReviewedService reviewedService;
+
+    static boolean targetsVivoX200ProTrial() {
+        return NfcFirmwareProfiles.targetsVivoX200ProTrial(
+                Build.MANUFACTURER, Build.MODEL, Build.DEVICE, Build.VERSION.SDK_INT);
+    }
+
+    static boolean xiaomiRawCandidate() {
+        return xiaomiServiceBytes() > 0;
+    }
+
+    private static long xiaomiServiceBytes() {
+        return NfcFirmwareProfiles.xiaomiServiceBytes(Build.MANUFACTURER, Build.MODEL,
+                Build.DEVICE, Build.VERSION.SDK_INT);
+    }
+
+    static boolean reviewedOemIsNoOp(Context context) {
+        boolean vivo = targetsVivoX200ProTrial();
+        long size = vivo ? NfcFirmwareProfiles.VIVO_X200_PRO_NFC_APK_BYTES : xiaomiServiceBytes();
+        if (size == 0) return false;
+        try {
+            ApplicationInfo app = context.getPackageManager().getApplicationInfo("com.android.nfc", 0);
+            if (app.sourceDir == null || (app.splitSourceDirs != null && app.splitSourceDirs.length > 0)) return false;
+            File apk = new File(app.sourceDir);
+            if (apk.length() != size) return false;
+            long modified = apk.lastModified();
+            ReviewedService cached = reviewedService;
+            if (cached != null && cached.path.equals(app.sourceDir) && cached.modified == modified) {
+                return cached.oemNoOp;
+            }
+            // UI and quick-action preflight may run before initialization. The NFC worker
+            // checks again before startup reset, activation or firmware consent.
+            if (!vivo && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false;
+            String hash = new NfcFileEvidence(size, size, TimeUnit.MILLISECONDS.toNanos(200),
+                    System::nanoTime).inspect(apk).sha256;
+            if (hash == null) return false;
+            boolean noOp = vivo ? NfcFirmwareProfiles.vivoX200ProOemIsNoOp(hash)
+                    : NfcFirmwareProfiles.xiaomiOemIsNoOp(Build.DEVICE, hash);
+            reviewedService = new ReviewedService(app.sourceDir, modified, noOp);
+            return noOp;
+        } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+    }
 
     /** Called on the NFC worker before a new raw trial. Other services keep their normal probe. */
     static boolean rawCommandsUnsupported(Context context) {
-        if (!NfcFirmwareProfiles.checkRawService(Build.DEVICE)) return false;
+        long expectedBytes = NfcFirmwareProfiles.rawServiceApkBytes(Build.DEVICE);
+        if (expectedBytes == 0) return false;
         try {
             ApplicationInfo app = context.getPackageManager().getApplicationInfo("com.android.nfc", 0);
             if (app.sourceDir == null) return false;
             File apk = new File(app.sourceDir);
-            if (apk.length() != NfcFirmwareProfiles.ZIYI_NFC_APK_BYTES) return false;
+            if (apk.length() != expectedBytes) return false;
             return NfcFirmwareProfiles.rawCommandsUnsupported(Build.DEVICE,
                     new NfcFileEvidence().inspect(apk).sha256, app.splitSourceDirs);
         } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {

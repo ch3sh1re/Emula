@@ -39,7 +39,8 @@ final class OppoNxpRawController {
         if (!"OPPO".equalsIgnoreCase(manufacturer)) return false;
         // CPH2865 uses runtime API/stack checks across regions and subsequent builds.
         if ("CPH2865".equalsIgnoreCase(model)) return sdk >= 36;
-        return sdk == 36 && "PLE110".equalsIgnoreCase(model) && PLE_FIRMWARE.equals(firmware);
+        return sdk == 36 && "PLE110".equalsIgnoreCase(model)
+                && firmware != null && firmware.matches("OPPO/[^/:]+/OP5E03L1:16/[^/:]+/[^/:]+:user/release-keys");
     }
 
     static boolean targets() {

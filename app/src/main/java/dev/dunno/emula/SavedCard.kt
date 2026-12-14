@@ -5,8 +5,9 @@ internal class SavedCard @JvmOverloads constructor(
     @JvmField val name: String,
     uid: ByteArray,
     @JvmField val colorHue: Float? = null,
-    // Retained for backups made by versions with a per-card SAK setting.
     @JvmField val sak: Int? = null,
+    // Older backups could contain a SAK even when the phone always used Auto.
+    @JvmField val archivedSak: Int? = null,
 ) {
     @JvmField
     val uid: ByteArray = uid.copyOf()
@@ -17,6 +18,7 @@ internal class SavedCard @JvmOverloads constructor(
         }
         require(colorHue == null || CardPalette.valid(colorHue)) { "Color hue must be in [0, 360)" }
         require(sak == null || CardSak.isByte(sak)) { "SAK must fit in one byte" }
+        require(archivedSak == null || (sak == null && CardSak.isByte(archivedSak)))
     }
 
     fun hasSameUid(other: ByteArray?): Boolean = other != null && uid.contentEquals(other)

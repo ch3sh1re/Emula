@@ -3,14 +3,14 @@
 Read, save, and emulate NFC-A card UIDs on compatible Android devices, without root.
 
 Emula is free, with no ads, accounts, analytics, subscriptions, or cloud storage.
-Cards stay on the device. It reproduces the UID only: card memory, cryptographic
-keys, authentication, and protected application data are not copied.
+Cards stay on the device. Emula reproduces the UID and can request a specific NFC-A SAK.
+Card memory, cryptographic keys, authentication and protected application data are not copied.
 
 [Google Play](https://play.google.com/store/apps/details?id=dev.dunno.emula) ·
 [Compatibility](docs/compatibility.md) · [Wear OS](wear/README.md) ·
 [Changelog](CHANGELOG.md) · [GPLv3](LICENSE)
 
-**Current sources** — Android phones 1.0.53 (73) and Wear OS 1.0.7 (10008). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
+**Current sources** — Android phones 1.0.63 (83) and Wear OS 1.0.7 (10008). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
 
 ## Background
 
@@ -24,6 +24,12 @@ feedback.
 
 - Read an NFC-A card or enter a 4-, 7-, or 10-byte UID manually.
 - Save, name, edit, and search multiple cards locally.
+- On phones, enter two hexadecimal digits for SAK or leave the field blank for Auto.
+  Existing cards start in Auto after the update, even if an earlier version stored a SAK.
+  Auto follows the current NFC mode and phone profile. Clearing a manual value restores Auto.
+  An explicit value entered in the editor or imported from CSV requires a compatible
+  Android OEM or full Raw profile.
+  Clear the field if the current mode only changes the UID or uses a fixed profile.
 - Tap a card to activate it; tap again to restore ordinary NFC operation.
 - Use launcher shortcuts, home screen widgets, and a Quick Settings tile on phones.
 - Start or stop a saved card from the Emula cards tile on Wear OS, with an optional auto-stop timer.

@@ -49,7 +49,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         runTest("hardwareDeleteRepeats", this::hardwareDeleteRepeats);
         runTest("cursorRendersWithinScrolledByte", this::cursorRendersWithinScrolledByte);
         runTest("oldFourByteCardsSurviveNewSaves", this::oldFourByteCardsSurviveNewSaves);
-        runTest("restoreProfileFromPreviousVersion", () -> LegacyCardProfileRecoveryChecks.run(getTargetContext()), false);
+        runTest("restoreProfileFromPreviousVersion", () -> CardSakSessionChecks.run(getTargetContext()), false);
         runTest("csvStorageIsAtomicAndPreservesExistingCards",
                 () -> CardTransferChecks.storage(getTargetContext()));
         runTest("watchTransferAppendsWithoutChangingActiveCard", () -> {
@@ -371,8 +371,18 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
             check(reloaded.size() == 3, "New long card must coexist with old cards");
             check(reloaded.get(2).sak == null && Arrays.equals(added.uid, reloaded.get(2).uid),
                     "New cards use the device profile and preserve their UID");
-            check(Integer.valueOf(8).equals(reloaded.get(0).sak) && reloaded.get(1).sak == null,
-                    "Renaming a card preserves its archived backup metadata");
+            SavedCard migrated = reloaded.get(0);
+            check(old.get(0).sak == null && migrated.sak == null && reloaded.get(1).sak == null
+                    && Integer.valueOf(8).equals(migrated.archivedSak), "Build 73 metadata stays inactive");
+            check(!CardCsv.encode(reloaded).contains(",sak"), "Archived values must not become manual on export");
+            CardStore.save(context, migrated, migrated.name, migrated.uid, 8);
+            SavedCard manual = CardStore.getCards(context).get(0);
+            check(Integer.valueOf(8).equals(manual.sak) && manual.archivedSak == null,
+                    "Explicit 08 replaces the old 08");
+            CardStore.save(context, manual, manual.name, manual.uid, null);
+            SavedCard automatic = CardStore.getCards(context).get(0);
+            check(automatic.sak == null && automatic.archivedSak == null,
+                    "Clearing 08 restores Auto with no fallback");
             check(reloaded.get(0).id.equals("legacy-1") && reloaded.get(0).name.equals("Renamed"),
                     "Editing an old card must retain its ID");
             check(Arrays.equals(reloaded.get(0).uid, old.get(0).uid)

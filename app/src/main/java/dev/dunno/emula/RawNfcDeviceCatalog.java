@@ -5,7 +5,8 @@ final class RawNfcDeviceCatalog {
     enum Profile {
         PIXEL,
         CTS_TYPE_4A,
-        MIFARE_ISO_DEP
+        MIFARE_ISO_DEP,
+        UID_SNAPSHOT
     }
 
     private enum DiscoveryFallback {
@@ -20,10 +21,13 @@ final class RawNfcDeviceCatalog {
             family("google", Profile.PIXEL, DiscoveryFallback.NEVER),
             device("samsung", "SM-S926U1", Profile.MIFARE_ISO_DEP,
                     DiscoveryFallback.ANDROID_15_ONLY),
+            device("samsung", "SM-S9310", Profile.MIFARE_ISO_DEP,
+                    DiscoveryFallback.ANDROID_15_ONLY),
             family("samsung", Profile.CTS_TYPE_4A, DiscoveryFallback.ANDROID_15_ONLY),
             family("oneplus", Profile.CTS_TYPE_4A, DiscoveryFallback.ANDROID_15_PLUS),
             device("sony", "XQ-EC72", Profile.CTS_TYPE_4A,
-                    DiscoveryFallback.ANDROID_15_PLUS)
+                    DiscoveryFallback.ANDROID_15_PLUS),
+            device("realme", "RMX3852", Profile.UID_SNAPSHOT, DiscoveryFallback.NEVER)
     };
 
     private RawNfcDeviceCatalog() {}
@@ -58,8 +62,19 @@ final class RawNfcDeviceCatalog {
                 && model.equalsIgnoreCase("CPH2747");
     }
 
+    static boolean supportsUidSnapshotTrial(int sdkInt, String manufacturer, String model) {
+        DeviceSpec device = find(manufacturer, model);
+        return sdkInt >= 35 && device != null && device.profile == Profile.UID_SNAPSHOT;
+    }
+
+    static boolean useUidSnapshotTrial(int sdkInt, String manufacturer, String model,
+            boolean pending, boolean savedUidOnly) {
+        return supportsUidSnapshotTrial(sdkInt, manufacturer, model) && (!pending || savedUidOnly);
+    }
+
     static String profileDescription(String manufacturer, String model) {
         DeviceSpec device = find(manufacturer, model);
+        if (device != null && device.profile == Profile.UID_SNAPSHOT) return "trial (UID_SNAPSHOT)";
         return device == null ? "unknown" : "known (" + device.profile + ")";
     }
 

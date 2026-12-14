@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneNfcSessionTest {
+
+    @Test fun clearingAnActiveCustomSakRestoresNfcBeforeSaving() {
+        val custom = SavedCard(first.id, first.name, first.uid, sak = 0x08)
+        val backend = Backend(listOf(custom))
+        val session = PhoneNfcSession(backend)
+        session.toggle(custom.id)
+        session.beforeSave(custom.id, custom.uid, custom.sak, true)
+        assertEquals(custom.id, backend.active)
+        session.beforeSave(custom.id, custom.uid, null, true)
+        assertNull(backend.active)
+    }
+
     private val first = SavedCard("first", "Home", byteArrayOf(1, 2, 3, 4))
     private val second = SavedCard("second", "Home", byteArrayOf(1, 2, 3, 4))
 

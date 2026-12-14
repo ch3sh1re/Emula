@@ -66,9 +66,12 @@ class OppoNxpRawControllerTest {
         throw AssertionError("Expected failure")
     }
 
-    @Test fun ple110KeepsExactAndroid16Scope() {
+    @Test fun ple110AcceptsRegionalAndroid16BuildsOnTheSameHardware() {
         val firmware = OppoNxpRawController.PLE_FIRMWARE
         assertTrue(OppoNxpRawController.targets(36, "OPPO", "PLE110", firmware))
+        assertTrue(OppoNxpRawController.targets(36, "OPPO", "PLE110",
+            firmware.replace("PLE110/", "PLE110EEA/").replace("V.567a4f5", "new")))
+        assertFalse(OppoNxpRawController.targets(36, "OPPO", "PLE110", firmware.replace("OP5E03L1", "other")))
         for (sdk in listOf(35, 37)) assertFalse(OppoNxpRawController.targets(sdk, "OPPO", "PLE110", firmware))
         assertFalse(OppoNxpRawController.targets(36, "OnePlus", "PLE110", firmware))
         assertFalse(OppoNxpRawController.targets(36, "OPPO", "PLE110", firmware + "-updated"))

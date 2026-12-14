@@ -6,14 +6,54 @@ final class NfcFirmwareProfiles {
 
     private static final String ZIYI_NFC_APK =
             "f95e9cd1be48f3089bfad4f30694b0c54f0ccdccbc5020582b22f4c6cf36191c";
-    static final long ZIYI_NFC_APK_BYTES = 33_875_268L;
+    private static final String MARBLE_NFC_APK =
+            "7d836b3c3577a61fa16766247e854a8dc6f08502fa63c1653c7ed5796e34d3b4";
+    private static final String WARHOL_NFC_APK =
+            "397f86a5ef335355cd7d4b7bd0725599b3751f4c030810b5c81d45adeca196e6";
+    private static final String WARHOL_RU_NFC_APK =
+            "c676a8ff66607498e3d64a76044e8f482484048c3aeb6ef66675988fabff16b5";
+    private static final String KLIMT_NFC_APK =
+            "76fe9301e5d6bb35e4a4cef31804c27a4fa473fe0ff89951e21ebb196a300ced";
+    private static final String VIVO_X200_PRO_NFC_APK =
+            "219808a699ff84e51ff347eaa4795d1533c42df5556daea1c68290e91b11d315";
+    static final long VIVO_X200_PRO_NFC_APK_BYTES = 26_337_300L;
 
-    static boolean checkRawService(String device) { return "ziyi".equals(device); }
+    static long rawServiceApkBytes(String device) {
+        if ("ziyi".equals(device)) return 33_875_268L;
+        if ("marble".equals(device)) return 33_994_626L;
+        return 0;
+    }
 
     static boolean rawCommandsUnsupported(String device, String hash, String[] splitPaths) {
-        return checkRawService(device) && ZIYI_NFC_APK.equals(hash)
-                && (splitPaths == null || splitPaths.length == 0);
+        return (splitPaths == null || splitPaths.length == 0)
+                && (("ziyi".equals(device) && ZIYI_NFC_APK.equals(hash))
+                    || ("marble".equals(device) && MARBLE_NFC_APK.equals(hash)));
     }
+
+    static boolean warholOemIsNoOp(String hash) {
+        return WARHOL_NFC_APK.equals(hash) || WARHOL_RU_NFC_APK.equals(hash);
+    }
+
+    // Identify known no-op implementations only. Other service builds keep OEM priority.
+    static long xiaomiServiceBytes(String manufacturer, String model, String device, int api) {
+        if (api < 35 || !"Xiaomi".equalsIgnoreCase(manufacturer)) return 0;
+        if ("2506BPN68G".equalsIgnoreCase(model) && "klimt".equals(device)) return 21_619_330L;
+        if ("2602EPTC0G".equalsIgnoreCase(model) && "warhol".equals(device)) return 12_312_790L;
+        return 0;
+    }
+
+    static boolean xiaomiOemIsNoOp(String device, String hash) {
+        return ("warhol".equals(device) && warholOemIsNoOp(hash))
+                || ("klimt".equals(device) && KLIMT_NFC_APK.equals(hash));
+    }
+
+    static boolean targetsVivoX200ProTrial(String manufacturer, String model, String device, int api) {
+        return api >= 35 && "vivo".equalsIgnoreCase(manufacturer)
+                && ("V2405A".equalsIgnoreCase(model) || "V2413".equalsIgnoreCase(model)
+                    || "PD2405".equalsIgnoreCase(device) || "PD2405F".equalsIgnoreCase(device));
+    }
+
+    static boolean vivoX200ProOemIsNoOp(String hash) { return VIVO_X200_PRO_NFC_APK.equals(hash); }
 
     static String describe(String sha256) {
         String source;
@@ -21,7 +61,23 @@ final class NfcFirmwareProfiles {
         if (ZIYI_NFC_APK.equals(sha256)) {
             source = "Xiaomi 13 Lite (ziyi) OS3.0.8.0.VLLEUXM / NQNfcNci-v1";
             finding = "The raw NFC service returns 0 without sending the command. Callback registration is empty.";
-        } else if ("76fe9301e5d6bb35e4a4cef31804c27a4fa473fe0ff89951e21ebb196a300ced".equals(sha256)) {
+        } else if (MARBLE_NFC_APK.equals(sha256)) {
+            source = "POCO F5 (marble) OS3.0.3.0.VMRIDXM / NQNfcNci";
+            finding = "The raw NFC service returns 0 without sending the command. Callback registration is empty.";
+        } else if (warholOemIsNoOp(sha256)) {
+            source = "Xiaomi 17T Pro (warhol) OS4.0.1.0."
+                    + (WARHOL_RU_NFC_APK.equals(sha256) ? "XPSRUXM" : "XPSEUXM") + " / XMNfcNci";
+            finding = "ANDROID_OEM_NO_OP: emulateNfcATag returns 0 without applying the UID. "
+                    + "The reported controller accepted GET_CONFIG. Raw writes and reader behavior are unverified.";
+        } else if (vivoX200ProOemIsNoOp(sha256)) {
+            source = "vivo X200 Pro (PD2405) 17.2.12.5.W10.V000L1 / NfcNci";
+            finding = "ANDROID_OEM_NO_OP: emulateNfcATag returns 0 without applying the UID. "
+                    + "The raw transport queues callback delivery. Controller and reader behavior are unverified.";
+        } else if ("c149f57ce81415adc81df7775555fb7454d147ce7c308830e83efb7f374580a8".equals(sha256)) {
+            source = "vivo X200 Pro (PD2405) 16.0.4.2.W10.V000L1 Preview / NfcNci";
+            finding = "The raw transport can time out after 3000 ms while callback delivery waits for its lock. "
+                    + "A response delivered after framework FAILED remains diagnostic evidence only.";
+        } else if (KLIMT_NFC_APK.equals(sha256)) {
             source = "Xiaomi klimt OS3.0.336.0.XOSEUXM / NQNfcNci";
             finding = "ANDROID_OEM_NO_OP: emulateNfcATag logs, checks admin permission and returns 0 without configuring NFC. "
                     + "The legacy NXP vendor interface returns null. "

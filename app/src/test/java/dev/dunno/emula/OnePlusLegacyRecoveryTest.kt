@@ -14,6 +14,19 @@ class OnePlusLegacyRecoveryTest {
         0x59 to byteArrayOf(), 0x85 to byteArrayOf(1))
     private val unexpected = OnePlusLegacyRecovery.SnapshotReader { error("Unexpected snapshot read") }
 
+    @Test fun manualSakOnCatalogDevicesNeedsAFirmwareBoundBaseline() {
+        val model = "Pixel 9"
+        val first = OnePlusLegacyRecovery.baseline(model, "build", null, false, true, true, unexpected) { values }
+        assertSame(values, first)
+        assertSame(first, OnePlusLegacyRecovery.baseline(model, "build", "build", true, false, true, { first }, unexpected))
+        for (saved in listOf(null, "older")) {
+            assertThrows(IllegalStateException::class.java) {
+                OnePlusLegacyRecovery.baseline(model, "build", saved, true, false, true, unexpected, unexpected)
+            }
+        }
+        assertNull(OnePlusLegacyRecovery.baseline(model, "build", null, false, true, false, unexpected, unexpected))
+    }
+
     @Test fun onePlus12KeepsTheSessionBitFrameForActivationAndReadback() {
         val eea = "OnePlus/CPH2581EEA/OP595DL1:16/BP2A.250605.015/U.test:user/release-keys"
         val catalog = RawNfcDeviceCatalog.Profile.CTS_TYPE_4A
@@ -126,6 +139,47 @@ class OnePlusLegacyRecoveryTest {
         assertThrows(IllegalStateException::class.java) {
             OnePlusLegacyRecovery.baseline("CPH2447", "updated firmware", firmware, true, false, false, unexpected, unexpected)
         }
+    }
+
+    @Test fun nord5RequiresALaterBootAndFullIdleReadbackToArchiveAnOldFlag() {
+        val firmware = "OnePlus/CPH2709/OP6131L1:16/UKQ1.231108.001/" +
+            "V.R4T2.430cd91-1c01564-1c1392c:user/release-keys"
+        val report = RawOperationReport(RawOperationReport.Operation.STARTUP_PENDING_RESTORE)
+        for ((model, product) in listOf("CPH2709" to "CPH2709", "CPH2709" to "CPH2709EEA",
+                "CPH2707" to "CPH2707IN")) {
+            val phone = firmware.replace("/CPH2709/", "/$product/")
+            val profile = requireNotNull(OnePlusLegacyRecovery.forDevice(model, phone))
+            assertEquals(phone, profile.fingerprint)
+            assertTrue(profile.checkpointKey.contains(phone))
+            assertTrue(OnePlusLegacyRecovery.oldRecord(model, phone, true, false, false))
+            assertFalse(OnePlusLegacyRecovery.oldRecord(model, phone, true, false, true))
+            assertFalse(OnePlusLegacyRecovery.oldRecord(model, phone, true, true, false))
+        }
+        assertNull(OnePlusLegacyRecovery.forDevice("CPH2709", firmware.replace("OP6131L1", "OP6131L2")))
+        assertNull(OnePlusLegacyRecovery.forDevice("CPH2709", firmware.replace("release-keys", "test-keys")))
+        assertThrows(IllegalStateException::class.java) {
+            OnePlusLegacyRecovery.checkAfterRestart(8, 8, report, unexpected)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            OnePlusLegacyRecovery.checkAfterRestart(8, 9, report) { values - 0x59 }
+        }
+        OnePlusLegacyRecovery.checkAfterRestart(8, 9, report) { values }
+    }
+
+    @Test fun nord5UidTrialUsesItsStockBoardAndKeepsExistingRecoveryMode() {
+        val firmware = "OnePlus/CPH2709/OP6131L1:16/UKQ1.231108.001/" +
+            "V.R4T2.430cd91-1c01564-1c1392c:user/release-keys"
+        for (api in 35..37) {
+            val regional = firmware.replace("/CPH2709/", "/CPH2707IN/")
+            for (phone in listOf(firmware, regional)) {
+                assertTrue(OnePlusLegacyRecovery.useUidSnapshot(api, phone, false, false))
+                assertTrue(OnePlusLegacyRecovery.useUidSnapshot(api, phone, true, true))
+                assertFalse(OnePlusLegacyRecovery.useUidSnapshot(api, phone, true, false))
+            }
+        }
+        assertFalse(OnePlusLegacyRecovery.supportsUidSnapshot(34, firmware))
+        assertFalse(OnePlusLegacyRecovery.supportsUidSnapshot(36, firmware.replace("OP6131L1", "OP6131L2")))
+        assertFalse(OnePlusLegacyRecovery.supportsUidSnapshot(36, firmware.replace("release-keys", "test-keys")))
     }
 
     @Test fun onlyFlagOnlyCataloguedRecordsOnTheReportedBuildUseRestartRecovery() {

@@ -22,6 +22,8 @@ The watch app selects a dedicated NFC-A profile on Google watches. Pixel Watch 5
 
 The Xiaomi 13 Lite (`ziyi`) on HyperOS OS3.0.8.0.VLLEUXM (Android 15) has no working UID activation path identified for Emula. Its active NFC service returns success for raw commands without forwarding them to the controller. The Android NFC-A OEM method is absent. Emula recognizes the reviewed service by its APK hash and retries the normal checks if Xiaomi changes it. [Firmware](https://xmfirmwareupdater.com/hyperos/ziyi/stable/OS3.0.8.0.VLLEUXM/)
 
+The POCO F5 (`marble`) on HyperOS OS3.0.3.0.VMRIDXM (Android 15) has the same Raw transport symptom. The reviewed NFC service returns zero without sending the command and leaves vendor callback registration empty. Emula recognizes the reviewed APK before a fresh Raw activation or diagnostic probe. [Firmware](https://bn.d.miui.com/OS3.0.3.0.VMRIDXM/marble_id_global-ota_full-OS3.0.3.0.VMRIDXM-user-15.0-ac8646cee6.zip)
+
 ## Checking your device
 
 Activate a saved card, keep Emula open and check the UID with an independent reader. Tap the active card again to stop, then check ordinary NFC operation. Emula can store 4-, 7- and 10-byte UIDs. A result for one UID length applies to that length on the tested firmware.

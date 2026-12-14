@@ -30,29 +30,26 @@ final class XiaomiNfcController {
 
     static boolean isTargetDevice() {
         return isTargetDevice(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL,
-                Build.DEVICE, Build.PRODUCT);
+                Build.DEVICE);
     }
 
     static boolean isTargetDevice(int sdk, String manufacturer, String model,
-            String device, String product) {
+            String device) {
         if (sdk < 35 || !"Xiaomi".equalsIgnoreCase(manufacturer)) return false;
-        return ("2312DRA50G".equals(model) && "garnet".equals(device)
-                && "garnet_global".equals(product))
-                || ("22081212UG".equals(model) && "diting".equals(device)
-                && "ditingp_global".equals(product))
-                || isTanzaniteDevice(sdk, manufacturer, model, device, product);
+        return ("2312DRA50G".equals(model) && "garnet".equals(device))
+                || ("22081212UG".equals(model) && "diting".equals(device))
+                || isTanzaniteDevice(sdk, manufacturer, model, device);
     }
 
     static boolean isTanzaniteDevice(int sdk, String manufacturer, String model,
-            String device, String product) {
+            String device) {
         return sdk >= 35 && "Xiaomi".equalsIgnoreCase(manufacturer)
-                && "24117RN76E".equals(model) && "tanzanite".equals(device)
-                && "tanzanite_eea".equals(product);
+                && "24117RN76E".equals(model) && "tanzanite".equals(device);
     }
 
     private static boolean isTanzaniteDevice() {
         return isTanzaniteDevice(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL,
-                Build.DEVICE, Build.PRODUCT);
+                Build.DEVICE);
     }
 
     static boolean permitsRawFallback(boolean tanzanite, boolean activating, boolean pending,
