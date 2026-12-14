@@ -24,15 +24,15 @@ The debug build uses the separate package `dev.dunno.emula.watchtest`. Grant tha
 
 ## Galaxy Watch7
 
-If a reader ignores a card, try **Settings → Use Watch7 NFC-A**. This optional profile is based on [xangin’s Watch7 experiment](https://github.com/ch3sh1re/Emula/issues/25). The default is **Standard**, which uses the OEM interface when available. Switching in Settings stops the current card first. Use **Use standard mode** to switch back.
+The app and tile automatically use a profile based on [xangin’s Watch7 experiment](https://github.com/ch3sh1re/Emula/issues/25) when raw NFC and background polling control are available. Emula requests approval for experimental raw NFC once per firmware. If the tile asks you to open Emula, start the card in the app first.
 
-The watch asks for approval before using experimental raw NFC on a new firmware. The profile needs raw NFC access and background polling control. It preserves the watch’s NFC-A response settings when the saved card and the watch use the same UID length (4, 7 or 10 bytes). An empty controller UID counts as 4 bytes. A different length uses standard mode. An incomplete snapshot stops activation. If recovery is pending, use **Restore NFC** before using other NFC apps.
+The selected card supplies the full 4-, 7- or 10-byte UID, even if the watch starts with a different UID length or an empty field. Emula saves the original settings, checks the controller after activation and restores the saved values on Stop. An incomplete snapshot stops activation. If recovery is pending, use **Restore NFC** before using other NFC apps.
+
+The watch cannot tell whether a reader accepted the card. Check the transmitted UID with an independent reader. Changing UID length while preserving the other NFC-A settings still needs device testing.
 
 ## Wear OS tile
 
 Add **Emula → Emula cards** to the watch’s tile carousel. Tap **Next** to choose a saved card. Tap the colored card to start, then tap it again to stop. A light outline marks the active card. The tile and the watch app control the same active card. Watches that require foreground NFC control or first-time experimental consent will direct you to Emula.
-
-On Galaxy Watch7, tap **NFC-A** while idle to change the profile for the app and all tiles. A highlighted button means Watch7 NFC-A is selected. If approval is missing, the button opens Settings. After a firmware change the watch starts in Standard again.
 
 Successful taps give a short vibration when touch feedback is enabled on the watch. Once the timer stops an active card and restores NFC, the watch gives one light tick, even from the watch face. The tick uses the watch’s timer vibration settings and stays silent when touch feedback is off or Do Not Disturb is on.
 

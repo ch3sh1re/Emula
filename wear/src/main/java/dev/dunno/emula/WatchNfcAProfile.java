@@ -25,24 +25,12 @@ final class WatchNfcAProfile {
 
     String snapshot() throws Exception {
         Map<Integer, byte[]> saved = read("SNAPSHOT");
-        validate(saved, null);
+        validateSnapshot(saved);
         report.result = "WATCH_NFC_A_CAPTURED";
         return RawNciCodec.encodeConfiguration(saved);
     }
 
-    static int originalUidLength(String snapshot) {
-        Map<Integer, byte[]> saved = RawNciCodec.decodeConfiguration(snapshot);
-        validate(saved, null);
-        return originalUidLength(saved);
-    }
-
-    private static int originalUidLength(Map<Integer, byte[]> saved) {
-        // An empty NFCID1 delegates the single-size UID to the controller.
-        int length = saved.get(UID).length;
-        return length == 0 ? UidCodec.DEFAULT_UID_LENGTH : length;
-    }
-
-    private static void validate(Map<Integer, byte[]> saved, byte[] uid) {
+    private static void validateSnapshot(Map<Integer, byte[]> saved) {
         if (saved.size() != IDS.length) throw new IllegalStateException("Incomplete NFC-A snapshot");
         for (int id : IDS) {
             byte[] value = saved.get(id);
@@ -51,15 +39,16 @@ final class WatchNfcAProfile {
                 throw new IllegalStateException("Invalid NFC-A snapshot parameter " + id);
             }
         }
-        if (uid != null && uid.length != originalUidLength(saved)) {
-            throw new IllegalArgumentException("Watch7 NFC-A requires the original UID length");
-        }
     }
 
     // A null UID restores the persisted baseline, including an empty controller-generated UID.
     void apply(String snapshot, byte[] uid) throws Exception {
         Map<Integer, byte[]> saved = RawNciCodec.decodeConfiguration(snapshot);
-        validate(saved, uid);
+        validateSnapshot(saved);
+        // The card determines the active length. The saved UID is only the recovery baseline.
+        if (uid != null && !UidCodec.isSupportedLength(uid.length)) {
+            throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
+        }
         boolean activating = uid != null;
         Map<Integer, byte[]> expected = new LinkedHashMap<>(saved);
         if (activating) {

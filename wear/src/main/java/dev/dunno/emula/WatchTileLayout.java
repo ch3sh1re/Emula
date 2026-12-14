@@ -36,17 +36,14 @@ import static androidx.wear.protolayout.ModifiersBuilders.SEMANTICS_ROLE_BUTTON;
 import static dev.dunno.emula.WatchTileAction.Kind;
 
 final class WatchTileLayout {
-    static final String OPEN_SETTINGS = "dev.dunno.emula.OPEN_WATCH_SETTINGS";
     static final String VERSION = "3";
     private static final int SURFACE = 0xff30343c, WHITE = 0xfff4f6fa, MUTED = 0xffadb4bf;
     private final Context context;
-    private final boolean watch7;
     private final float width;
     private final VersionInfo schema;
 
-    WatchTileLayout(Context context, DeviceParameters device, boolean watch7) {
+    WatchTileLayout(Context context, DeviceParameters device) {
         this.context = context;
-        this.watch7 = watch7;
         int screenWidth = device.getScreenWidthDp();
         width = Math.min(188, (screenWidth > 0 ? screenWidth : 192) * .81f);
         schema = device.getRendererSchemaVersion();
@@ -166,50 +163,24 @@ final class WatchTileLayout {
         column.addContent(cardFace.build()).addContent(gap(5));
         if (!error.isEmpty()) return column.addContent(openApp()).build();
         String timer = seconds == 0 ? context.getString(R.string.tile_off) : context.getString(R.string.tile_seconds, seconds);
-        boolean compact = watch7 && next != null;
-        int spacing = compact ? 3 : 6;
-        float buttonWidth = compact ? Math.max(48, (width - 2 * spacing) / 3)
-                : next == null && !watch7 ? width * .68f : (width - spacing) / 2;
+        float buttonWidth = next == null ? width * .68f : (width - 6) / 2;
         Row.Builder options = new Row.Builder().setVerticalAlignment(VERTICAL_ALIGN_CENTER);
-        if (next != null) options.addContent(chip("next", compact ? null : context.getString(R.string.tile_next),
+        if (next != null) options.addContent(chip("next", context.getString(R.string.tile_next),
                 context.getString(R.string.tile_next_card), buttonWidth,
-                active ? null : new WatchTileAction(Kind.SELECT, revision, next))).addContent(space(spacing));
-        if (watch7) options.addContent(profileButton(active, revision, target, buttonWidth)).addContent(space(spacing));
+                active ? null : new WatchTileAction(Kind.SELECT, revision, next))).addContent(space(6));
         options.addContent(chip("timer", timer, context.getString(R.string.tile_change_timer, timer), buttonWidth,
                 active ? null : new WatchTileAction(Kind.TIMER, revision, target)));
         return column.addContent(options.build()).build();
     }
 
-    private Box profileButton(boolean active, long revision, String target, float size) {
-        boolean selected = WatchNfcRuntime.watchProfileSelected(context);
-        Modifiers.Builder modifiers = new Modifiers.Builder();
-        if (!active && !WatchNfcRuntime.hasRawConsent(context)) {
-            ActionBuilders.AndroidActivity settings = new ActionBuilders.AndroidActivity.Builder()
-                    .setPackageName(context.getPackageName()).setClassName(WatchActivity.class.getName())
-                    .addKeyToExtraMapping(OPEN_SETTINGS, ActionBuilders.booleanExtra(true)).build();
-            modifiers = action(context.getString(R.string.tile_profile_setup), "profile-settings",
-                    new ActionBuilders.LaunchAction.Builder().setAndroidActivity(settings).build());
-        } else if (!active) {
-            modifiers = action(context.getString(selected ? R.string.use_standard : R.string.use_watch_profile),
-                    new WatchTileAction(Kind.PROFILE, revision, target));
-        }
-        int fill = selected ? (active ? 0xff244d48 : 0xff83e5cd) : (active ? 0xff202329 : SURFACE);
-        int ink = active ? MUTED : selected ? 0xff00261e : WHITE;
-        return new Box.Builder().setWidth(dp(size)).setHeight(dp(48))
-                .setModifiers(modifiers.setBackground(background(fill, 24).build()).build())
-                .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(VERTICAL_ALIGN_CENTER)
-                .addContent(text(context.getString(R.string.tile_profile), 12, ink, 1)).build();
-    }
-
     private Box chip(String icon, String label, String description, float size, WatchTileAction tap) {
         Modifiers.Builder modifiers = tap == null ? new Modifiers.Builder() : action(description, tap);
         modifiers.setBackground(background(tap == null ? 0xff202329 : SURFACE, 24).build());
-        Row.Builder row = new Row.Builder().setVerticalAlignment(VERTICAL_ALIGN_CENTER)
-                .addContent(icon(icon, label == null ? 21 : 16));
-        if (label != null) row.addContent(space(4)).addContent(text(label, 13, tap == null ? MUTED : WHITE, 1));
+        Row row = new Row.Builder().setVerticalAlignment(VERTICAL_ALIGN_CENTER).addContent(icon(icon, 16))
+                .addContent(space(4)).addContent(text(label, 13, tap == null ? MUTED : WHITE, 1)).build();
         return new Box.Builder().setWidth(dp(size)).setHeight(dp(48)).setModifiers(modifiers.build())
                 .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(VERTICAL_ALIGN_CENTER)
-                .addContent(row.build()).build();
+                .addContent(row).build();
     }
 
     private Box openApp() {

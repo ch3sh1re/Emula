@@ -97,9 +97,7 @@ public final class WatchActivity extends Activity {
     private boolean coldStart;
     private boolean recovery;
     private final SharedPreferences.OnSharedPreferenceChangeListener sessionChanged = (prefs, key) -> {
-        if (!resumed || busy) return;
-        if (screen == Screen.CARDS && WatchSessionStore.REVISION.equals(key)) render(!recovery);
-        if (screen == Screen.SETTINGS && prefs == WatchNfcRuntime.experiments(this)) render();
+        if (WatchSessionStore.REVISION.equals(key) && resumed && !busy && screen == Screen.CARDS) render(!recovery);
     };
     private LinearLayout content;
     private ScrollView scroll;
@@ -142,8 +140,6 @@ public final class WatchActivity extends Activity {
         session = new WatchNfcSession(store, new WatchHardwareBackend(this, evidence), Build.FINGERPRINT);
         try { adapter = NfcAdapter.getDefaultAdapter(this); }
         catch (Throwable failure) { adapterEvidence = android.util.Log.getStackTraceString(failure); }
-        if (state == null && getIntent().getBooleanExtra(WatchTileLayout.OPEN_SETTINGS, false)
-                && WatchNfcRuntime.isGalaxyWatch7(this)) screen = Screen.SETTINGS;
         if (state != null) {
             try { screen = Screen.valueOf(state.getString("screen", Screen.CARDS.name())); }
             catch (IllegalArgumentException ignored) { screen = Screen.CARDS; }
@@ -182,7 +178,6 @@ public final class WatchActivity extends Activity {
         super.onResume();
         resumed = true;
         store.preferences.registerOnSharedPreferenceChangeListener(sessionChanged);
-        WatchNfcRuntime.experiments(this).registerOnSharedPreferenceChangeListener(sessionChanged);
         clearResolvedPrerequisite();
         if (coldStart) {
             coldStart = false;
@@ -212,7 +207,6 @@ public final class WatchActivity extends Activity {
     @Override protected void onPause() {
         resumed = false;
         store.preferences.unregisterOnSharedPreferenceChangeListener(sessionChanged);
-        WatchNfcRuntime.experiments(this).unregisterOnSharedPreferenceChangeListener(sessionChanged);
         cancelReceive();
         cancelReport();
         handler.removeCallbacks(permissionRefresh);
@@ -561,12 +555,8 @@ public final class WatchActivity extends Activity {
             if (current != null && current.active && current.cardId.equals(card.id)) return null;
             if (!UidCodec.isSupportedLength(card.uid.length)) throw new IllegalArgumentException(getString(R.string.uid_error));
             requireNfc();
-            WatchNfcSession.Path path = WatchNfcRuntime.path(this);
+            WatchNfcSession.Path path = activationPath();
             if (path == null) {
-                if (WatchNfcRuntime.watchProfileSelected(this)) {
-                    throw new WatchUiError.Condition(WatchUiError.PROFILE_UNAVAILABLE,
-                            getString(R.string.watch_profile_unavailable));
-                }
                 throw new WatchUiError.Condition(WatchUiError.OEM_UNAVAILABLE,
                         getString(R.string.emulation_unavailable));
             }
@@ -578,25 +568,31 @@ public final class WatchActivity extends Activity {
             if (current != null) session.restore();
             session.activate(card.id, card.uid, path, rawConsent);
             return getString(R.string.active);
-        }, () -> {
-            if (consentRequired[0]) confirmExperimentalRaw(() -> runTask(() -> {
-                WatchNfcRuntime.saveExperiments(this, true, WatchNfcRuntime.watchProfileSelected(this));
-                return null;
-            }, () -> toggleCard(card)));
-        }, requested);
+        }, () -> { if (consentRequired[0]) confirmExperimentalRaw(card); }, requested);
+    }
+
+    private WatchNfcSession.Path activationPath() {
+        return WatchNfcRuntime.path(this);
     }
 
     private boolean hasRawConsent() {
         return WatchNfcRuntime.hasRawConsent(this);
     }
 
-    private void confirmExperimentalRaw(Runnable approve) {
+    private void confirmExperimentalRaw(SavedCard card) {
         if (rawConsentDialog != null || !resumed || isFinishing() || isDestroyed()) return;
         Dialog dialog = watchDialog(R.string.experimental_nfc, body -> {
             addText(body, getString(R.string.experimental_nfc_note), 14, Color.WHITE);
             button(body, getString(R.string.try_experimental), () -> {
                 rawConsentDialog.dismiss();
-                approve.run();
+                runTask(() -> {
+                    if (!WatchActivationPolicy.hasConsent(Build.FINGERPRINT, Build.FINGERPRINT)
+                            || !getSharedPreferences("watch_experiments", MODE_PRIVATE).edit()
+                            .putString("rawFirmware", Build.FINGERPRINT).commit()) {
+                        throw new IllegalStateException("Could not save experimental NFC consent");
+                    }
+                    return null;
+                }, () -> toggleCard(card));
             });
             button(body, getString(R.string.cancel), () -> rawConsentDialog.dismiss());
         });
@@ -617,49 +613,22 @@ public final class WatchActivity extends Activity {
                 null, Operation.RESTORE);
     }
 
-    private void changeWatchProfile(boolean enable) {
-        Runnable change = () -> runTask(() -> {
-            if (enable) {
-                requireNfc();
-                if (WatchNfcRuntime.path(this, true) != WatchNfcSession.Path.WATCH_NFC_A) {
-                    throw new WatchUiError.Condition(WatchUiError.PROFILE_UNAVAILABLE,
-                            getString(R.string.watch_profile_unavailable));
-                }
-            }
-            if (store.load() != null) {
-                requireNfc();
-                session.restore();
-            }
-            // Invalidate queued tile taps that were rendered for the previous profile.
-            store.invalidateTile();
-            WatchNfcRuntime.saveExperiments(this, enable || hasRawConsent(), enable);
-            return null;
-        }, null);
-        if (enable && !hasRawConsent()) confirmExperimentalRaw(change);
-        else change.run();
-    }
-
     private void renderSettings() {
         addText(getString(R.string.settings), 18, Color.WHITE);
         button(getString(R.string.setup), () -> navigate(Screen.SETUP));
         button(getString(R.string.diagnostics), this::openDiagnostics);
-        if (WatchNfcRuntime.isGalaxyWatch7(this)) {
-            boolean selected = WatchNfcRuntime.watchProfileSelected(this);
-            addText(getString(selected ? R.string.watch_profile_on : R.string.watch_profile_off), 16, ACCENT);
-            button(getString(selected ? R.string.use_standard : R.string.use_watch_profile),
-                    () -> changeWatchProfile(!selected));
-            addText(getString(R.string.watch_profile_help), 13, Color.LTGRAY);
+        if (!WatchNfcRuntime.isGalaxyWatch7() && hasRawConsent()) {
+            button(getString(R.string.disable_experimental), () -> runTask(() -> {
+                WatchNfcSession.Pending current = store.load();
+                if (current != null && current.path.isRaw()) {
+                    requireNfc();
+                    session.restore();
+                }
+                if (!getSharedPreferences("watch_experiments", MODE_PRIVATE).edit()
+                        .remove("rawFirmware").commit()) throw new IllegalStateException("Could not save preference");
+                return getString(R.string.experimental_disabled);
+            }, null));
         }
-        if (hasRawConsent()) button(getString(R.string.disable_experimental), () -> runTask(() -> {
-            WatchNfcSession.Pending current = store.load();
-            if (current != null && current.path.isRaw()) {
-                requireNfc();
-                session.restore();
-            }
-            store.invalidateTile();
-            WatchNfcRuntime.saveExperiments(this, false, false);
-            return getString(R.string.experimental_disabled);
-        }, null));
         addText(getString(R.string.controls), 13, Color.LTGRAY);
         addText(getString(R.string.support_scope), 12, Color.LTGRAY);
         addText(BuildConfig.VERSION_NAME, 11, Color.GRAY);
@@ -783,7 +752,6 @@ public final class WatchActivity extends Activity {
             switch (uiError) {
                 case NFC_UNAVAILABLE: reason = R.string.error_no_nfc; break;
                 case OEM_UNAVAILABLE: reason = R.string.error_no_oem; break;
-                case PROFILE_UNAVAILABLE: reason = R.string.watch_profile_unavailable; break;
                 case RECOVERY: reason = R.string.error_recovery; break;
                 default: reason = R.string.error_generic;
             }
@@ -1190,10 +1158,9 @@ public final class WatchActivity extends Activity {
                 .append("\nNFC adapter: ").append(adapter != null).append('\n').append(adapterEvidence)
                 .append("\nNFC enabled: ").append(adapter != null && adapter.isEnabled())
                 .append("\nExperimental raw consent for current firmware: ").append(hasRawConsent())
-                .append("\nWatch7 NFC-A selected: ").append(WatchNfcRuntime.watchProfileSelected(this))
                 .append("\nRaw NCI API: ").append(LegacyNfcDiagnostics.isRawNciApiAvailable(this))
                 .append("\nPolling method (foreground): ").append(LegacyNfcController.pollingMethod(this))
-                .append("\nPreferred activation path: ").append(WatchNfcRuntime.path(this))
+                .append("\nAvailable activation path: ").append(activationPath())
                 .append("\n\n").append(OemNfcController.inspectCapabilities(this).format(true));
         for (String feature : new String[] {"android.hardware.type.watch", "android.hardware.nfc",
                 "android.hardware.nfc.hce", "android.hardware.nfc.hcef", "android.hardware.nfc.ese"}) {

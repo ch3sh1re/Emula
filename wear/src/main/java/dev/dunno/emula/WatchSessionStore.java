@@ -24,10 +24,6 @@ final class WatchSessionStore implements WatchNfcSession.Store {
                 && preferences.edit().putLong(REVISION, expectedRevision + 1).commit();
     }
 
-    void invalidateTile() {
-        if (!consumeTap(revision())) throw new IllegalStateException("Could not update tile revision");
-    }
-
     boolean needsStartupRestore() {
         return load() != null && !activeInThisProcess;
     }

@@ -7,7 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Arrays;
 
-/** OEM first, with explicit experimental raw activation and exact snapshot restoration. */
+/** Executes the chosen watch path and restores the configuration saved for that session. */
 final class WatchHardwareBackend implements WatchNfcSession.Backend {
     private static final int[] MODIFIED_PARAMETERS = {0x85, 0x30, 0x31, 0x32, 0x33, 0x58};
     private final Context context;
@@ -19,21 +19,11 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
     }
 
     @Override
-    public WatchNfcSession.Path standardPath(int originalLength, int cardLength) {
-        WatchNfcSession.Path standard = WatchNfcRuntime.path(context, false);
-        evidence.append("\nWatch7 NFC-A skipped. Original UID size: ").append(originalLength)
-                .append(", card UID size: ").append(cardLength).append(", standard path: ").append(standard).append('\n');
-        return standard;
-    }
-
-    @Override
     public String snapshot(WatchNfcSession.Path path) throws Exception {
-        boolean watchProfile = path == WatchNfcSession.Path.WATCH_NFC_A;
-        if (!path.isRaw() || (watchProfile && !WatchNfcRuntime.watchProfileSelected(context))
-                || WatchNfcRuntime.path(context, watchProfile) != path) {
-            throw new IllegalStateException("Selected raw NFC profile unavailable");
+        if (!path.isRaw() || WatchNfcRuntime.path(context) != path) {
+            throw new IllegalStateException("Raw NFC profile unavailable");
         }
-        if (watchProfile) {
+        if (path == WatchNfcSession.Path.WATCH_NFC_A) {
             return watchProfile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG, null, null);
         }
         LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context);

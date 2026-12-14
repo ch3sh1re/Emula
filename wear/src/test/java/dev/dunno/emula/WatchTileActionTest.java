@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 
 public class WatchTileActionTest {
     @Test public void passiveRefreshAndInvalidIdsHaveNoAction() {
-        for (String id : new String[]{"", "open", "START:invalid:a", "START:0:", "OTHER:2:a"}) {
+        for (String id : new String[]{"", "open", "START:invalid:a", "START:0:", "OTHER:2:a", "PROFILE:12:card", "profile-settings"}) {
             assertNull(WatchTileAction.parse(id));
         }
     }
@@ -23,21 +23,6 @@ public class WatchTileActionTest {
         assertTrue(stop.applies(7, "", active)); // An active, deleted card can still be stopped.
         assertFalse(stop.applies(7, "card:a", null));
         assertFalse(stop.applies(8, "card:a", active));
-    }
-
-    @Test public void profileChangeRequiresCurrentIdleTileUnlockedWatch7AndFirmwareConsent() {
-        WatchTileAction tap = WatchTileAction.parse("PROFILE:12:card");
-        WatchNfcSession.Pending pending = new WatchNfcSession.Pending(
-                WatchNfcSession.Path.WATCH_NFC_A, "fw", "snapshot", "card", false);
-        assertTrue(tap.applies(12, "card", null));
-        assertFalse(tap.applies(13, "card", null));
-        assertFalse(tap.applies(12, "other", null));
-        assertFalse(tap.applies(12, "card", pending));
-        assertTrue(WatchTileAction.canChangeProfile(true, true, false, null));
-        assertFalse(WatchTileAction.canChangeProfile(false, true, false, null));
-        assertFalse(WatchTileAction.canChangeProfile(true, false, false, null));
-        assertFalse(WatchTileAction.canChangeProfile(true, true, true, null));
-        assertFalse(WatchTileAction.canChangeProfile(true, true, false, pending));
     }
 
     @Test public void timerIsOptionalAndOnlyChangesWhileIdle() {

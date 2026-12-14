@@ -49,7 +49,6 @@ final class WatchNfcSession {
 
     interface Backend {
         String snapshot(Path path) throws Exception;
-        Path standardPath(int originalLength, int cardLength);
         void activate(Path path, byte[] uid, String snapshot) throws Exception;
         void restore(Pending pending) throws Exception;
     }
@@ -78,18 +77,6 @@ final class WatchNfcSession {
             throw new IllegalStateException("Allow raw on the current firmware first");
         }
         String snapshot = path.isRaw() ? backend.snapshot(path) : "";
-        if (path == Path.WATCH_NFC_A) {
-            int originalLength = WatchNfcAProfile.originalUidLength(snapshot);
-            if (originalLength != uid.length) {
-                // Changing the cascade size would invalidate the preserved NFC-A profile.
-                // Resolve the normal path before creating a recovery record or writing.
-                path = backend.standardPath(originalLength, uid.length);
-                if (path != Path.OEM && path != Path.RAW) {
-                    throw new IllegalStateException("Standard NFC mode unavailable for this UID length");
-                }
-                snapshot = path.isRaw() ? backend.snapshot(path) : "";
-            }
-        }
         if (path.isRaw() && (snapshot == null || snapshot.isEmpty())) {
             throw new IllegalStateException("Could not save the original NFC configuration");
         }

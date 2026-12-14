@@ -18,7 +18,7 @@ public class WatchNfcSessionTest {
         boolean failActivate;
         boolean failRestore;
         String snapshot = "30=06;31=0C;32=20;33=;58=40;59=;5B=01;5C=01;85=01";
-        WatchNfcSession.Path standard;
+        byte[] activatedUid;
 
         WatchNfcSession session(String firmware) {
             return new WatchNfcSession(this, this, firmware);
@@ -31,10 +31,6 @@ public class WatchNfcSessionTest {
             pending = value;
         }
         @Override public void clear() { events.add("clear"); pending = null; }
-        @Override public WatchNfcSession.Path standardPath(int originalLength, int cardLength) {
-            events.add("mismatch:" + originalLength + "/" + cardLength);
-            return standard;
-        }
         @Override public String snapshot(WatchNfcSession.Path path) {
             events.add("snapshot");
             if (snapshot == null) throw new IllegalStateException("GET failed");
@@ -43,6 +39,7 @@ public class WatchNfcSessionTest {
         @Override public void activate(WatchNfcSession.Path path, byte[] uid, String original)
                 throws Exception {
             events.add("activate:" + path);
+            activatedUid = uid;
             assertNotNull(pending);
             assertFalse(pending.active);
             if (path.isRaw()) assertEquals(snapshot, original);
@@ -55,7 +52,7 @@ public class WatchNfcSessionTest {
         }
     }
 
-    @Test public void selectedProfileNeverSilentlySwitchesToOemOnFailedRead() {
+    @Test public void automaticProfileDoesNotWriteAfterFailedSnapshot() {
         Fixture f = new Fixture();
         f.snapshot = null;
         assertThrows(IllegalStateException.class,
@@ -64,25 +61,23 @@ public class WatchNfcSessionTest {
         assertEquals(List.of("snapshot"), f.events);
     }
 
-    @Test public void watch7ChoosesByOriginalSizeAndPersistsActualPathForTimedRecovery() throws Exception {
+    @Test public void watch7KeepsTheCardUidAndProfileAcrossAllBaselineSizesAndTimers() throws Exception {
         for (int original : new int[]{0, 4, 7, 10}) {
             for (int size : new int[]{4, 7, 10}) {
-                for (WatchNfcSession.Path standard : List.of(WatchNfcSession.Path.OEM, WatchNfcSession.Path.RAW)) {
-                    Fixture f = new Fixture();
-                    f.standard = standard;
-                    f.snapshot = f.snapshot.replace("33=;", "33=" + "01".repeat(original) + ";");
-                    int effective = original == 0 ? 4 : original;
-                    WatchNfcSession.Path expected = size == effective ? WatchNfcSession.Path.WATCH_NFC_A : standard;
-                    f.session("fw").activate("c", new byte[size], WatchNfcSession.Path.WATCH_NFC_A,
-                            true, "tile", 5000);
-                    assertEquals(expected, f.pending.path);
-                    assertEquals(expected.isRaw() ? f.snapshot : "", f.pending.snapshot);
-                    assertTrue(f.pending.isDue("tile", 5000));
-                    assertEquals(size != effective, f.events.contains("mismatch:" + effective + "/" + size));
-                    f.session("fw").restore();
-                    assertTrue(f.events.contains("restore:" + expected));
-                    assertNull(f.pending);
-                }
+                Fixture f = new Fixture();
+                f.snapshot = f.snapshot.replace("33=;", "33=" + "01".repeat(original) + ";");
+                byte[] uid = new byte[size];
+                uid[size - 1] = 0x42;
+                WatchNfcSession.Path path = WatchActivationPolicy.select(36, true, true, true, true, true);
+                f.session("fw").activate("c", uid, path, true, "tile", 5000);
+                assertEquals(WatchNfcSession.Path.WATCH_NFC_A, f.pending.path);
+                assertArrayEquals(uid, f.activatedUid);
+                assertEquals(f.snapshot, f.pending.snapshot);
+                assertTrue(f.pending.isDue("tile", 5000));
+                f.session("fw").restore();
+                assertEquals(List.of("snapshot", "save:false", "activate:WATCH_NFC_A", "save:true",
+                        "restore:WATCH_NFC_A", "clear"), f.events);
+                assertNull(f.pending);
             }
         }
     }

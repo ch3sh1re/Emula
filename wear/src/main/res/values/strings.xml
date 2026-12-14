@@ -20,8 +20,6 @@
     <string name="tile_off">Off</string>
     <string name="tile_seconds">%1$d s</string>
     <string name="tile_change_timer">Auto-stop: %1$s. Tap to change.</string>
-    <string name="tile_profile">NFC-A</string>
-    <string name="tile_profile_setup">Open settings to enable Watch7 NFC-A</string>
     <string name="tile_foreground">Open Emula to use NFC on this watch.</string>
     <string name="tile_unlock">Unlock the watch to start.</string>
     <string name="add_card">Add card</string>
@@ -71,16 +69,10 @@
     <string name="open_debugging">Open developer options</string>
     <string name="open_settings_manually">Open Settings from the watch’s app list.</string>
     <string name="controls">Tap a card to emulate or stop. Hold to edit. Swipe left and release after the vibration to open the delete confirmation.</string>
-    <string name="support_scope">Experimental on Android 15+ watches. Without the OEM UID API, Emula can try raw NFC with your approval. External readers confirmed a 4-byte UID via the OEM API on Samsung SM-L355F and Pixel Watch 3 (luna).</string>
+    <string name="support_scope">Experimental on Android 15+ watches. Emula asks for approval before using raw NFC on a new firmware. External readers confirmed a 4-byte UID via the OEM API on Samsung SM-L355F and Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Diagnostics</string>
     <string name="prepare_report">Prepare report</string>
     <string name="experimental_nfc">Experimental NFC</string>
-    <string name="watch_profile_off">Mode · Standard</string>
-    <string name="watch_profile_on">Mode · Watch7 NFC-A</string>
-    <string name="use_watch_profile">Use Watch7 NFC-A</string>
-    <string name="use_standard">Use standard mode</string>
-    <string name="watch_profile_help">Try Watch7 NFC-A if a reader misses your card. It keeps the watch’s NFC-A settings when UID lengths match. Other cards use standard mode. Switching stops the active card.</string>
-    <string name="watch_profile_unavailable">Watch7 NFC-A requires raw NFC and background polling control. Use standard mode on this firmware.</string>
     <string name="experimental_nfc_note">Try another emulation method on this firmware? Compatibility is unverified. Emula saves the original NFC settings and restores them when you stop. If restoration fails, use Restore NFC before using other NFC apps. Approval resets after a firmware update.</string>
     <string name="try_experimental">Try experimental NFC</string>
     <string name="disable_experimental">Disable experimental NFC</string>

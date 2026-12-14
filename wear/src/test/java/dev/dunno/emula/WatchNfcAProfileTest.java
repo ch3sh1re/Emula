@@ -144,27 +144,53 @@ public class WatchNfcAProfileTest {
         assertFalse(c.paused);
     }
 
-    @Test public void preserveUidSizeAndRestoreEverySupportedBaseline() throws Exception {
+    @Test public void cardDeterminesUidLengthAndStopRestoresEveryBaseline() throws Exception {
         for (int original : new int[]{0, 4, 7, 10}) {
             for (int requested : new int[]{4, 7, 10}) {
-                Controller c = new Controller();
-                c.values.put(0x33, new byte[original]);
-                String saved = c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).snapshot();
-                byte[] uid = new byte[requested];
-                Arrays.fill(uid, (byte) 0x13);
-                WatchNfcAProfile profile = c.profile(RawOperationReport.Operation.ACTIVATE);
-                if ((original == 0 ? 4 : original) != requested) {
-                    assertThrows(IllegalArgumentException.class, () -> profile.apply(saved, uid));
-                    assertNull(c.sent);
+                for (int control : new int[]{0xA4, 0xA5}) {
+                    Controller c = new Controller();
+                    byte[] baseline = new byte[original];
+                    Arrays.fill(baseline, (byte) 0x21);
+                    c.values.put(0x33, baseline);
+                    c.values.put(0x85, new byte[]{(byte) control});
+                    String saved = c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).snapshot();
+                    byte[] uid = new byte[requested];
+                    Arrays.fill(uid, (byte) 0x13);
+                    c.profile(RawOperationReport.Operation.ACTIVATE).apply(saved, uid);
+                    assertArrayEquals(uid, c.values.get(0x33));
+                    assertArrayEquals(new byte[]{(byte) 0xA4}, c.values.get(0x85));
+                    assertEquals(control == 0xA5 ? 2 : 1, c.sent[0]);
                     assertFalse(c.paused);
-                    continue;
+                    c.profile(RawOperationReport.Operation.DEACTIVATE).apply(saved, null);
+                    assertEquals(saved, RawNciCodec.encodeConfiguration(c.values));
+                    assertFalse(c.paused);
                 }
-                profile.apply(saved, uid);
-                assertArrayEquals(uid, c.values.get(0x33));
-                c.profile(RawOperationReport.Operation.DEACTIVATE).apply(saved, null);
-                assertEquals(saved, RawNciCodec.encodeConfiguration(c.values));
             }
         }
+    }
+
+    @Test public void unsupportedCardSizeIsRejectedBeforeIo() {
+        Controller c = new Controller();
+        for (int size : new int[]{0, 3, 5, 6, 8, 9, 11}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, new byte[size]));
+        }
+        assertEquals(0, c.reads);
+        assertNull(c.sent);
+    }
+
+    @Test public void truncatedLongUidFailsVerificationAndRollbackRestoresEmptyBaseline() throws Exception {
+        Controller c = new Controller() {
+            @Override void resume() {
+                super.resume();
+                if (values.get(0x33).length == 10) values.put(0x33, new byte[4]);
+            }
+        };
+        assertThrows(IllegalStateException.class,
+                () -> c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, new byte[10]));
+        c.profile(RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE).apply(ORIGINAL, null);
+        assertEquals(ORIGINAL, RawNciCodec.encodeConfiguration(c.values));
+        assertFalse(c.paused);
     }
 
     @Test public void invalidBaselineLengthNeverFallsBackOrWrites() {
