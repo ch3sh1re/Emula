@@ -69,7 +69,8 @@ public final class WatchCardTileService extends TileService {
         SavedCard card = cards.isEmpty() ? null : cards.get(selected);
         String cardId = card == null ? "" : card.id;
         int seconds = prefs.getInt("seconds." + tileId, 0);
-        WatchTileLayout layout = new WatchTileLayout(this, request.getDeviceConfiguration());
+        WatchTileLayout layout = new WatchTileLayout(this, request.getDeviceConfiguration(),
+                WatchNfcRuntime.isGalaxyWatch7(this));
         WatchTileAction tap = WatchTileAction.parse(request.getCurrentState().getLastClickableId());
         boolean operated = false;
         if (tap != null && tap.applies(store.revision(), cardId, pending) && store.consumeTap(tap.revision)) {
@@ -87,6 +88,10 @@ public final class WatchCardTileService extends TileService {
                 case TIMER -> {
                     seconds = WatchTileAction.nextDuration(seconds);
                     prefs.edit().putInt("seconds." + tileId, seconds).apply();
+                }
+                case PROFILE -> {
+                    changeProfile(pending);
+                    refresh(this);
                 }
                 case START, STOP -> {
                     operated = true;
@@ -128,6 +133,21 @@ public final class WatchCardTileService extends TileService {
         if (operated) refresh(this, tileId);
     }
 
+    private void changeProfile(WatchNfcSession.Pending pending) {
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        boolean locked = keyguard != null && keyguard.isDeviceLocked();
+        if (!WatchTileAction.canChangeProfile(WatchNfcRuntime.isGalaxyWatch7(this),
+                WatchNfcRuntime.hasRawConsent(this), locked, pending)) return;
+        boolean enable = !WatchNfcRuntime.watchProfileSelected(this);
+        if (enable && WatchNfcRuntime.path(this, true) != WatchNfcSession.Path.WATCH_NFC_A) {
+            WatchNfcRuntime.tilePreferences(this).edit()
+                    .putString("error", getString(R.string.tile_foreground)).apply();
+            return;
+        }
+        WatchNfcRuntime.saveExperiments(this, true, enable);
+        TouchFeedback.play(this, VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+    }
+
     private void operate(WatchTileAction tap, SavedCard card, int seconds, WatchSessionStore store,
             WatchNfcSession.Pending pending) {
         Context context = getApplicationContext();
@@ -149,9 +169,9 @@ public final class WatchCardTileService extends TileService {
                 if (keyguard != null && keyguard.isDeviceLocked()) {
                     throw new IllegalStateException(getString(R.string.tile_unlock));
                 }
-                WatchNfcSession.Path path = WatchNfcRuntime.path(context, card.uid.length);
+                WatchNfcSession.Path path = WatchNfcRuntime.path(context);
                 boolean consent = WatchNfcRuntime.hasRawConsent(context);
-                if (path == null || (path == WatchNfcSession.Path.RAW && !consent)) {
+                if (path == null || (path.isRaw() && !consent)) {
                     throw new IllegalStateException(getString(R.string.tile_foreground));
                 }
                 timerId = seconds == 0 ? "" : UUID.randomUUID().toString();

@@ -26,9 +26,10 @@
 | --- | --- |
 | `wear/…/WatchActivity`, `WatchCardSwipe` | Card list, gestures, editor, setup and diagnostics. |
 | `WatchActivationPolicy`, `WatchHardwareBackend` | Watch capabilities, activation, readback and recovery. |
-| `WatchNfcAProfile`, `WatchNfcAProfileTest` | Galaxy Watch7 automatic 4-byte path for app and tile. Save all nine parameters, change NFCID1 and only bit 0 of NFCC_CONFIG_CONTROL as needed, verify after polling resumes and restore the snapshot. |
-| `WatchCardTileService`, `WatchTileLayout`, `WatchTileAction` | Wear tile, saved-card selection and replay-safe actions. |
+| `WatchNfcAProfile`, `WatchNfcAProfileTest` | Optional Galaxy Watch7 profile. Save nine parameters, change NFCID1 and only bit 0 of NFCC_CONFIG_CONTROL as needed, verify after polling resumes and restore the snapshot. Keep recovery pending if the initial restore read failed. |
+| `WatchCardTileService`, `WatchTileLayout`, `WatchTileAction` | Wear tile, card selection and replay-safe actions. The idle Watch7 profile button shares the firmware preference with Settings. See `WatchTileActionTest` and `WatchFlowInstrumentation`. |
 | `WatchNfcRuntime`, `WatchNfcSession`, `WatchSessionStore`, `WatchStopAlarm` | Shared watch NFC queue, durable session and optional timed restoration. |
+| `WatchActivationPolicyTest`, `WatchNfcSessionTest` | Standard OEM priority, explicit Watch7 selection and consent, matching 4/7/10-byte sizes, fallback before writes on a size mismatch, recovery using the actual path. |
 | `app/…/WatchCardSender`, `WatchCardPacket`, `LocalWatchLink` | Paired Bluetooth card transfer, acknowledgements and optional color exchange. |
 | `WatchReportPacket`, `WatchReportLink`, `WatchReportReceiver` | A separate paired transfer for a user-selected diagnostic report. |
 | `wear/build.gradle.kts` | Selects shared phone sources and launcher resources for the watch build. |

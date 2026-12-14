@@ -2,7 +2,7 @@ package dev.dunno.emula;
 
 /** User-facing error categories; detailed exceptions remain in the diagnostic report. */
 enum WatchUiError {
-    PERMISSION, NFC_OFF, NFC_UNAVAILABLE, OEM_UNAVAILABLE, RECOVERY, OTHER;
+    PERMISSION, NFC_OFF, NFC_UNAVAILABLE, OEM_UNAVAILABLE, PROFILE_UNAVAILABLE, RECOVERY, OTHER;
 
     static final class Condition extends IllegalStateException {
         final WatchUiError kind;

@@ -22,9 +22,17 @@ The debug build uses the separate package `dev.dunno.emula.watchtest`. Grant tha
 - Hold a card to edit it. To delete, swipe the card left until you feel a vibration, then release and confirm. A shorter swipe returns the card to its original position.
 - Open the **gear** for Setup and Diagnostics. If activation fails, prepare a report on the watch and send it to the paired phone for review. [Watch diagnostics](../docs/watch-diagnostics.md)
 
+## Galaxy Watch7
+
+If a reader ignores a card, try **Settings → Use Watch7 NFC-A**. This optional profile is based on [xangin’s Watch7 experiment](https://github.com/ch3sh1re/Emula/issues/25). The default is **Standard**, which uses the OEM interface when available. Switching in Settings stops the current card first. Use **Use standard mode** to switch back.
+
+The watch asks for approval before using experimental raw NFC on a new firmware. The profile needs raw NFC access and background polling control. It preserves the watch’s NFC-A response settings when the saved card and the watch use the same UID length (4, 7 or 10 bytes). An empty controller UID counts as 4 bytes. A different length uses standard mode. An incomplete snapshot stops activation. If recovery is pending, use **Restore NFC** before using other NFC apps.
+
 ## Wear OS tile
 
 Add **Emula → Emula cards** to the watch’s tile carousel. Tap **Next** to choose a saved card. Tap the colored card to start, then tap it again to stop. A light outline marks the active card. The tile and the watch app control the same active card. Watches that require foreground NFC control or first-time experimental consent will direct you to Emula.
+
+On Galaxy Watch7, tap **NFC-A** while idle to change the profile for the app and all tiles. A highlighted button means Watch7 NFC-A is selected. If approval is missing, the button opens Settings. After a firmware change the watch starts in Standard again.
 
 Successful taps give a short vibration when touch feedback is enabled on the watch. Once the timer stops an active card and restores NFC, the watch gives one light tick, even from the watch face. The tick uses the watch’s timer vibration settings and stays silent when touch feedback is off or Do Not Disturb is on.
 

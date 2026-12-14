@@ -48,8 +48,8 @@ final class WatchNfcSession {
     }
 
     interface Backend {
-        boolean hasOem();
-        String snapshot(Path path, byte[] uid) throws Exception;
+        String snapshot(Path path) throws Exception;
+        Path standardPath(int originalLength, int cardLength);
         void activate(Path path, byte[] uid, String snapshot) throws Exception;
         void restore(Pending pending) throws Exception;
     }
@@ -74,18 +74,20 @@ final class WatchNfcSession {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
         }
         if (store.load() != null) throw new IllegalStateException("Restore NFC first");
-        if (path == Path.RAW && !rawConsent) {
+        if (path.isRaw() && !rawConsent) {
             throw new IllegalStateException("Allow raw on the current firmware first");
         }
-        String snapshot = "";
-        if (path.isRaw()) {
-            try {
-                snapshot = backend.snapshot(path, uid);
-            } catch (Exception failure) {
-                // Only a read-only failure can safely switch paths before creating the recovery record.
-                if (path != Path.WATCH_NFC_A || failure instanceof InterruptedException
-                        || Thread.currentThread().isInterrupted() || !backend.hasOem()) throw failure;
-                path = Path.OEM;
+        String snapshot = path.isRaw() ? backend.snapshot(path) : "";
+        if (path == Path.WATCH_NFC_A) {
+            int originalLength = WatchNfcAProfile.originalUidLength(snapshot);
+            if (originalLength != uid.length) {
+                // Changing the cascade size would invalidate the preserved NFC-A profile.
+                // Resolve the normal path before creating a recovery record or writing.
+                path = backend.standardPath(originalLength, uid.length);
+                if (path != Path.OEM && path != Path.RAW) {
+                    throw new IllegalStateException("Standard NFC mode unavailable for this UID length");
+                }
+                snapshot = path.isRaw() ? backend.snapshot(path) : "";
             }
         }
         if (path.isRaw() && (snapshot == null || snapshot.isEmpty())) {

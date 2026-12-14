@@ -19,6 +19,12 @@ import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters;
+import androidx.wear.protolayout.LayoutElementBuilders.Box;
+import androidx.wear.protolayout.LayoutElementBuilders.Column;
+import androidx.wear.protolayout.LayoutElementBuilders.Row;
+import androidx.wear.protolayout.expression.VersionBuilders.VersionInfo;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -140,8 +146,8 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                 click(getTargetContext().getString(R.string.back));
                 click(getTargetContext().getString(R.string.back));
             });
-            runOnMainSync(() -> invoke("confirmExperimentalRaw", new Class<?>[]{SavedCard.class},
-                    CardStore.getCards(getTargetContext()).get(0)));
+            runOnMainSync(() -> invoke("confirmExperimentalRaw", new Class<?>[]{Runnable.class},
+                    (Runnable) () -> { throw new AssertionError("Approval must require a tap"); }));
             capture("experimental-consent.png");
             runOnMainSync(() -> {
                 Dialog consent = (Dialog) value("rawConsentDialog");
@@ -153,6 +159,7 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                         .getBoolean("pending", false), "Cancelling does not start a write transaction");
                 feedbackChecks++;
             });
+            checkProfileTile(CardStore.getCards(getTargetContext()).get(0));
             runOnMainSync(() -> findCard(activity.getWindow().getDecorView()).performAccessibilityAction(
                     R.id.action_delete_card, null));
             runOnMainSync(() -> click(getTargetContext().getString(R.string.delete_card)));
@@ -168,6 +175,45 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             if (activity != null) runOnMainSync(() -> activity.finish());
         }
         finish(resultCode, result);
+    }
+
+    private void checkProfileTile(SavedCard card) {
+        Context context = getTargetContext();
+        DeviceParameters device = new DeviceParameters.Builder().setScreenWidthDp(192)
+                .setRendererSchemaVersion(new VersionInfo.Builder().setMajor(1).setMinor(500).build()).build();
+        WatchTileLayout layout = new WatchTileLayout(context, device, true);
+        check(profileChip(layout, card, null).getModifiers().getClickable().getId().equals("profile-settings"),
+                "Unapproved profile button opens settings");
+        try {
+            WatchNfcRuntime.saveExperiments(context, true, false);
+            Box standard = profileChip(layout, card, null);
+            check(standard.getModifiers().getClickable().getId().equals("PROFILE:42:" + card.id),
+                    "Approved tile action targets the visible card and revision");
+            WatchNfcRuntime.saveExperiments(context, true, true);
+            Box selected = profileChip(layout, card, null);
+            check(WatchNfcRuntime.watchProfileSelected(context)
+                    && selected.getModifiers().getBackground().getColor().getArgb()
+                    != standard.getModifiers().getBackground().getColor().getArgb(),
+                    "Settings selection changes tile highlight");
+            WatchNfcSession.Pending pending = new WatchNfcSession.Pending(
+                    WatchNfcSession.Path.WATCH_NFC_A, "test", "test", card.id, true);
+            check(profileChip(layout, card, pending).getModifiers().getClickable() == null,
+                    "An active card disables the profile action");
+            feedbackChecks += 4;
+        } finally {
+            WatchNfcRuntime.saveExperiments(context, false, false);
+        }
+        check(!WatchNfcRuntime.watchProfileSelected(context) && !WatchNfcRuntime.hasRawConsent(context),
+                "Disabling experimental NFC clears the selection and approval");
+        feedbackChecks++;
+    }
+
+    private Box profileChip(WatchTileLayout layout, SavedCard card, WatchNfcSession.Pending pending) {
+        Box root = (Box) layout.cards(card, card, "next", pending, 42, 0, "")
+                .getTileTimeline().getTimelineEntries().get(0).getLayout().getRoot();
+        Column body = (Column) root.getContents().get(0);
+        Row controls = (Row) body.getContents().get(2);
+        return (Box) controls.getContents().get(2);
     }
 
     private void launch() throws Exception {

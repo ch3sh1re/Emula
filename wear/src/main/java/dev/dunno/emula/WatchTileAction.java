@@ -2,7 +2,7 @@ package dev.dunno.emula;
 
 /** The target of each displayed button is explicit, even if Wear delivers an old tap. */
 final class WatchTileAction {
-    enum Kind { START, STOP, SELECT, TIMER }
+    enum Kind { START, STOP, SELECT, TIMER, PROFILE }
     final Kind kind;
     final long revision;
     final String target;
@@ -33,6 +33,11 @@ final class WatchTileAction {
         if (kind == Kind.STOP) return pending != null && pending.cardId.equals(target);
         if (pending != null) return false;
         return kind == Kind.SELECT || target.equals(selected);
+    }
+
+    static boolean canChangeProfile(boolean watch7, boolean consent, boolean locked,
+            WatchNfcSession.Pending pending) {
+        return watch7 && consent && !locked && pending == null;
     }
 
     static int nextDuration(int seconds) {

@@ -13,12 +13,12 @@ public class WatchNfcSessionTest {
     private static final class Fixture implements WatchNfcSession.Store, WatchNfcSession.Backend {
         final List<String> events = new ArrayList<>();
         WatchNfcSession.Pending pending;
-        boolean oem;
         boolean stale;
         boolean failSave;
         boolean failActivate;
         boolean failRestore;
-        String snapshot = "30=06;31=0C;32=20;33=;58=40;85=01";
+        String snapshot = "30=06;31=0C;32=20;33=;58=40;59=;5B=01;5C=01;85=01";
+        WatchNfcSession.Path standard;
 
         WatchNfcSession session(String firmware) {
             return new WatchNfcSession(this, this, firmware);
@@ -31,8 +31,11 @@ public class WatchNfcSessionTest {
             pending = value;
         }
         @Override public void clear() { events.add("clear"); pending = null; }
-        @Override public boolean hasOem() { return oem; }
-        @Override public String snapshot(WatchNfcSession.Path path, byte[] uid) {
+        @Override public WatchNfcSession.Path standardPath(int originalLength, int cardLength) {
+            events.add("mismatch:" + originalLength + "/" + cardLength);
+            return standard;
+        }
+        @Override public String snapshot(WatchNfcSession.Path path) {
             events.add("snapshot");
             if (snapshot == null) throw new IllegalStateException("GET failed");
             return snapshot;
@@ -52,28 +55,50 @@ public class WatchNfcSessionTest {
         }
     }
 
-    @Test public void watch7UsesOemWhenSnapshotReadFailsBeforeAnyWrite() throws Exception {
+    @Test public void selectedProfileNeverSilentlySwitchesToOemOnFailedRead() {
         Fixture f = new Fixture();
         f.snapshot = null;
-        f.oem = true;
-        f.session("fw1").activate("c", UID, WatchNfcSession.Path.WATCH_NFC_A, false);
-        assertEquals(WatchNfcSession.Path.OEM, f.pending.path);
-        assertEquals("", f.pending.snapshot);
-        assertEquals(List.of("snapshot", "save:false", "activate:OEM", "save:true"), f.events);
+        assertThrows(IllegalStateException.class,
+                () -> f.session("fw1").activate("c", UID, WatchNfcSession.Path.WATCH_NFC_A, true));
+        assertNull(f.pending);
+        assertEquals(List.of("snapshot"), f.events);
+    }
+
+    @Test public void watch7ChoosesByOriginalSizeAndPersistsActualPathForTimedRecovery() throws Exception {
+        for (int original : new int[]{0, 4, 7, 10}) {
+            for (int size : new int[]{4, 7, 10}) {
+                for (WatchNfcSession.Path standard : List.of(WatchNfcSession.Path.OEM, WatchNfcSession.Path.RAW)) {
+                    Fixture f = new Fixture();
+                    f.standard = standard;
+                    f.snapshot = f.snapshot.replace("33=;", "33=" + "01".repeat(original) + ";");
+                    int effective = original == 0 ? 4 : original;
+                    WatchNfcSession.Path expected = size == effective ? WatchNfcSession.Path.WATCH_NFC_A : standard;
+                    f.session("fw").activate("c", new byte[size], WatchNfcSession.Path.WATCH_NFC_A,
+                            true, "tile", 5000);
+                    assertEquals(expected, f.pending.path);
+                    assertEquals(expected.isRaw() ? f.snapshot : "", f.pending.snapshot);
+                    assertTrue(f.pending.isDue("tile", 5000));
+                    assertEquals(size != effective, f.events.contains("mismatch:" + effective + "/" + size));
+                    f.session("fw").restore();
+                    assertTrue(f.events.contains("restore:" + expected));
+                    assertNull(f.pending);
+                }
+            }
+        }
     }
 
     @Test public void staleWatchSnapshotIsDiscardedWithoutRollbackWrites() {
         Fixture f = new Fixture();
         f.stale = true;
         assertThrows(WatchNfcSession.BeforeWriteFailure.class,
-                () -> f.session("fw1").activate("c", UID, WatchNfcSession.Path.WATCH_NFC_A, false));
+                () -> f.session("fw1").activate("c", UID, WatchNfcSession.Path.WATCH_NFC_A, true));
         assertNull(f.pending);
         assertEquals(List.of("snapshot", "save:false", "activate:WATCH_NFC_A", "clear"), f.events);
     }
 
-    @Test public void watch7SavesBeforeAutomaticActivationAndRecoversAfterRestart() throws Exception {
+    @Test public void watch7SavesBeforeApprovedActivationAndRecoversAfterRestart() throws Exception {
         Fixture f = new Fixture();
-        f.session("fw1").activate("c", UID, WatchNfcSession.Path.WATCH_NFC_A, false);
+        f.session("fw1").activate("c", UID, WatchNfcSession.Path.WATCH_NFC_A, true);
         assertEquals(List.of("snapshot", "save:false", "activate:WATCH_NFC_A", "save:true"), f.events);
         assertThrows(IllegalStateException.class, () -> f.session("fw2").restore());
         f.session("fw1").restore();
@@ -124,8 +149,13 @@ public class WatchNfcSessionTest {
 
     @Test public void rawRequiresConsentBeforeAnyProbeOrWrite() {
         Fixture f = new Fixture();
-        assertThrows(IllegalStateException.class,
-                () -> f.session("fw1").activate("c", UID, WatchNfcSession.Path.RAW, false));
+        for (WatchNfcSession.Path path : List.of(WatchNfcSession.Path.RAW, WatchNfcSession.Path.WATCH_NFC_A)) {
+            assertThrows(IllegalStateException.class,
+                    () -> f.session("fw1").activate("c", UID, path, false));
+            assertThrows(IllegalStateException.class,
+                    () -> f.session("fw2").activate("c", UID, path,
+                            WatchActivationPolicy.hasConsent("fw2", "fw1"), "tile", 5000));
+        }
         assertTrue(f.events.isEmpty());
     }
 

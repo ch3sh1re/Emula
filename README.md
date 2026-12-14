@@ -10,7 +10,7 @@ Card memory, cryptographic keys, authentication and protected application data a
 [Compatibility](docs/compatibility.md) · [Wear OS](wear/README.md) ·
 [Changelog](CHANGELOG.md) · [GPLv3](LICENSE)
 
-**Current sources** — Android phones 1.0.63 (83) and Wear OS 1.0.7 (10008). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
+**Current sources** — Android phones 1.0.63 (83) and Wear OS 1.0.8 (10009). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
 
 ## Background
 

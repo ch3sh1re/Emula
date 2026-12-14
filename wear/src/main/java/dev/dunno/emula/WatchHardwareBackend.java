@@ -19,23 +19,22 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
     }
 
     @Override
-    public boolean hasOem() {
-        return OemNfcController.inspectCapabilities(context).androidOemExtension;
+    public WatchNfcSession.Path standardPath(int originalLength, int cardLength) {
+        WatchNfcSession.Path standard = WatchNfcRuntime.path(context, false);
+        evidence.append("\nWatch7 NFC-A skipped. Original UID size: ").append(originalLength)
+                .append(", card UID size: ").append(cardLength).append(", standard path: ").append(standard).append('\n');
+        return standard;
     }
 
     @Override
-    public String snapshot(WatchNfcSession.Path path, byte[] uid) throws Exception {
-        if (WatchActivationPolicy.select(android.os.Build.VERSION.SDK_INT,
-                context.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
-                false, LegacyNfcDiagnostics.isRawNciApiAvailable(context),
-                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context))) == null) {
-            throw new IllegalStateException("Experimental NFC requires an Android 15+ watch with raw NFC and polling control");
+    public String snapshot(WatchNfcSession.Path path) throws Exception {
+        boolean watchProfile = path == WatchNfcSession.Path.WATCH_NFC_A;
+        if (!path.isRaw() || (watchProfile && !WatchNfcRuntime.watchProfileSelected(context))
+                || WatchNfcRuntime.path(context, watchProfile) != path) {
+            throw new IllegalStateException("Selected raw NFC profile unavailable");
         }
-        if (path == WatchNfcSession.Path.WATCH_NFC_A) {
-            if (WatchNfcRuntime.path(context, uid.length) != path) {
-                throw new IllegalStateException("Galaxy Watch7 profile unavailable");
-            }
-            return watchProfile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG, uid, null);
+        if (watchProfile) {
+            return watchProfile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG, null, null);
         }
         LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context);
         evidence.append("\nBEFORE RAW WRITE\n").append(probe.detailedSummary).append('\n');
@@ -144,13 +143,13 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
             report.pollingMethod = polling.method;
             try (LegacyNfcController.RawNciSession io = LegacyNfcController.RawNciSession.open(adapter)) {
                 WatchNfcAProfile profile = new WatchNfcAProfile(io, polling, report, () -> Thread.sleep(500));
-                if (snapshot == null) return profile.snapshot(uid);
+                if (snapshot == null) return profile.snapshot();
                 profile.apply(snapshot, uid);
                 return null;
             }
         } catch (Exception failure) {
             report.primaryFailure = failure.toString();
-            report.result = "WATCH_NFC_A_FAILED";
+            if (report.result == null) report.result = "WATCH_NFC_A_FAILED";
             if (operation == RawOperationReport.Operation.ACTIVATE
                     && report.requests.stream().noneMatch(r -> "SET_CONFIG".equals(r.command))) {
                 if (failure instanceof InterruptedException) Thread.currentThread().interrupt();

@@ -16,20 +16,53 @@ final class WatchNfcRuntime {
 
     private WatchNfcRuntime() {}
 
-    static WatchNfcSession.Path path(Context context, int uidLength) {
-        boolean watch7 = RawNfcDeviceCatalog.isGalaxyWatch7(Build.MANUFACTURER, Build.MODEL);
+    static boolean isGalaxyWatch7(Context context) {
+        return RawNfcDeviceCatalog.isGalaxyWatch7(Build.MANUFACTURER, Build.MODEL)
+                && context.getPackageManager().hasSystemFeature("android.hardware.type.watch");
+    }
+
+    static boolean watchProfileSelected(Context context) {
+        return WatchActivationPolicy.hasConsent(Build.FINGERPRINT, experiments(context)
+                .getString("watch7NfcAFirmware", ""));
+    }
+
+    static WatchNfcSession.Path path(Context context) {
+        return path(context, watchProfileSelected(context));
+    }
+
+    static WatchNfcSession.Path path(Context context, boolean selected) {
+        boolean watch7 = isGalaxyWatch7(context);
+        boolean useProfile = watch7 && selected;
         return WatchActivationPolicy.select(Build.VERSION.SDK_INT,
                 context.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
-                OemNfcController.inspectCapabilities(context).androidOemExtension,
+                !useProfile && OemNfcController.inspectCapabilities(context).androidOemExtension,
                 LegacyNfcDiagnostics.isRawNciApiAvailable(context),
                 !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(
-                        watch7 ? context.getApplicationContext() : context)), watch7, uidLength);
+                        useProfile ? context.getApplicationContext() : context)), watch7, selected);
+    }
+
+    static SharedPreferences experiments(Context context) {
+        return context.getSharedPreferences("watch_experiments", Context.MODE_PRIVATE);
     }
 
     static boolean hasRawConsent(Context context) {
-        return WatchActivationPolicy.hasConsent(Build.FINGERPRINT, context
-                .getSharedPreferences("watch_experiments", Context.MODE_PRIVATE)
+        return WatchActivationPolicy.hasConsent(Build.FINGERPRINT, experiments(context)
                 .getString("rawFirmware", ""));
+    }
+
+    static void saveExperiments(Context context, boolean consent, boolean watchProfile) {
+        SharedPreferences.Editor editor = experiments(context).edit();
+        if (consent) {
+            if (!WatchActivationPolicy.hasConsent(Build.FINGERPRINT, Build.FINGERPRINT)) {
+                throw new IllegalStateException("Cannot identify the current firmware");
+            }
+            editor.putString("rawFirmware", Build.FINGERPRINT);
+        } else {
+            editor.remove("rawFirmware");
+        }
+        if (watchProfile && consent) editor.putString("watch7NfcAFirmware", Build.FINGERPRINT);
+        else editor.remove("watch7NfcAFirmware");
+        if (!editor.commit()) throw new IllegalStateException("Could not save experimental NFC settings");
     }
 
     static void requireNfc(Context context, NfcAdapter adapter) {

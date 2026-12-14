@@ -1,5 +1,10 @@
 # Changelog
 
+## Wear OS 1.0.8 (10009)
+
+- On Galaxy Watch7, try the optional Watch7 NFC-A profile if a reader misses your card. It keeps the watch’s NFC-A settings when UID lengths match. Other cards use standard mode.
+- Switch profiles in Settings or from the Emula cards tile while idle. The app and all tiles share your choice. Approve experimental NFC once per firmware.
+
 ## Phone 1.0.63 (83), changes since 1.0.53 (73)
 
 - Edit SAK for each card on any phone. Existing cards stay on Auto after the update. Clear the field to return to Auto. Compatible NFC modes verify the requested value.
