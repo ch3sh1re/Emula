@@ -11,12 +11,12 @@ import java.util.concurrent.Callable;
 
 /**
  * Samsung One UI 8.0 on SM-S926U1 configures default NFC-A / ISO-DEP listen routes to eSE in
- * vendor config. On the raw NCI path, route listen traffic
- * to Device Host (DH) during an active card session and restore the saved routing baseline on
- * stop, rollback, or startup recovery.
+ * vendor config. On the raw NCI path, route listen traffic to Device Host (DH) during an active
+ * card session and restore the saved routing baseline on stop, rollback, or startup recovery.
  */
 final class SamsungHostRouting {
     static final String PREFS = "samsung_host_routing";
+    static final String TARGET_MODEL = "SM-S926U1";
     static final int ROUTE_UNCHANGED = -1;
     static final int ROUTE_DH = 0;
     static final int COMMIT_STATUS_OK = 0;
@@ -25,7 +25,7 @@ final class SamsungHostRouting {
 
     static boolean targets(String manufacturer, String model) {
         return "samsung".equalsIgnoreCase(manufacturer)
-                && "SM-S926U1".equalsIgnoreCase(model);
+                && TARGET_MODEL.equalsIgnoreCase(model);
     }
 
     static boolean targets(Context context) {

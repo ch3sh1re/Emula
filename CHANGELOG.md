@@ -1,11 +1,12 @@
 # Changelog
 
-## Phone 1.0.63 (83), changes since build 82
+## Phone 1.0.63 (83), changes since 1.0.53 (73)
 
-- Edit SAK on every phone and verify the requested value on compatible Android OEM and Raw paths.
-- Keep existing cards in Auto after updating. Clear a manual SAK to return to the current phone profile.
-- Prefer the Android NFC service on Xiaomi 15T Pro and 17T Pro when available. Skip known implementations that report success without applying the change.
-- Extend NFC trials across regional firmware builds on selected Xiaomi, Redmi and OPPO models.
+- Edit SAK for each card on any phone. Existing cards stay on Auto after the update. Clear the field to return to Auto. Compatible NFC modes verify the requested value.
+- Emula checks NFC readiness in the background and keeps the last activation in diagnostics after you tap Stop.
+- Try new NFC modes on Xiaomi 17T Pro, vivo X200 Pro, Galaxy S25 (SM-S9310), realme GT Neo6 and OnePlus Nord 5.
+- On Xiaomi 15T Pro and 17T Pro, Emula skips known NFC services that report success without applying changes. More firmware versions on selected Xiaomi, Redmi and OPPO phones are eligible for NFC trials.
+- Improved NFC recovery on OnePlus Nord 5 and diagnostics on POCO F5 and Redmi Note 13 NFC.
 
 ## Phone 1.0.53 (73)
 
