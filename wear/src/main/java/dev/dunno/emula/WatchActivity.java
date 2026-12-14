@@ -561,7 +561,7 @@ public final class WatchActivity extends Activity {
                         getString(R.string.emulation_unavailable));
             }
             boolean rawConsent = hasRawConsent();
-            if (path.isRaw() && !rawConsent) {
+            if (path.requiresRawConsent() && !rawConsent) {
                 consentRequired[0] = true;
                 return null;
             }
@@ -1157,7 +1157,8 @@ public final class WatchActivity extends Activity {
                 .append("\nWRITE_SECURE_SETTINGS: ").append(hasPermission())
                 .append("\nNFC adapter: ").append(adapter != null).append('\n').append(adapterEvidence)
                 .append("\nNFC enabled: ").append(adapter != null && adapter.isEnabled())
-                .append("\nExperimental raw consent for current firmware: ").append(hasRawConsent())
+                .append("\nExperimental raw consent for current firmware: ")
+                .append(WatchNfcRuntime.isGalaxyWatch7() ? "not required for Watch7" : String.valueOf(hasRawConsent()))
                 .append("\nRaw NCI API: ").append(LegacyNfcDiagnostics.isRawNciApiAvailable(this))
                 .append("\nPolling method (foreground): ").append(LegacyNfcController.pollingMethod(this))
                 .append("\nAvailable activation path: ").append(activationPath())

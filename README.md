@@ -41,8 +41,10 @@ feedback.
 - Prepare read-only NFC diagnostics and explicitly transfer watch reports to the
   paired phone for review, copying or sharing. See [diagnostics](docs/watch-diagnostics.md).
 - Use the standalone Wear OS app on Android 15+ watches with the required NFC
-  capabilities. OEM emulation is primary; experimental raw fallback requires
-  firmware-specific approval and a complete saved configuration for restoration.
+  capabilities. The [Galaxy Watch7 profile](wear/README.md#galaxy-watch7) and its
+  Raw retry run automatically. Other watches prefer OEM emulation and require
+  firmware-specific approval for experimental Raw. Both Raw paths save the
+  original settings before writing.
 
 Long UIDs can be stored and passed to the controller, but external-reader
 confirmation currently covers four-byte UIDs. Support depends on the device,

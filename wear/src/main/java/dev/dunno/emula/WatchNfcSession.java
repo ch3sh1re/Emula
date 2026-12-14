@@ -6,6 +6,10 @@ final class WatchNfcSession {
         OEM, RAW, WATCH_NFC_A;
 
         boolean isRaw() { return this != OEM; }
+
+        // Only a direct experimental Raw start asks for approval. WATCH_NFC_A is
+        // restricted to catalogued Watch7 models, including its single Raw retry.
+        boolean requiresRawConsent() { return this == RAW; }
     }
 
     static final class Pending {
@@ -47,8 +51,16 @@ final class WatchNfcSession {
         BeforeWriteFailure(Exception cause) { super(cause); }
     }
 
+    /** A definite incompatibility with the Watch7 profile, never a transport or storage error. */
+    static final class ProfileFailure extends IllegalStateException {
+        ProfileFailure(String reason) { super(reason); }
+        ProfileFailure(String reason, Exception cause) { super(reason, cause); }
+    }
+
     interface Backend {
         String snapshot(Path path) throws Exception;
+        String fallbackSnapshot(ProfileFailure reason, String restored) throws Exception;
+        long elapsedRealtime();
         void activate(Path path, byte[] uid, String snapshot) throws Exception;
         void restore(Pending pending) throws Exception;
     }
@@ -73,18 +85,45 @@ final class WatchNfcSession {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
         }
         if (store.load() != null) throw new IllegalStateException("Restore NFC first");
-        if (path.isRaw() && !rawConsent) {
+        if (path.requiresRawConsent() && !rawConsent) {
             throw new IllegalStateException("Allow raw on the current firmware first");
         }
-        String snapshot = path.isRaw() ? backend.snapshot(path) : "";
-        if (path.isRaw() && (snapshot == null || snapshot.isEmpty())) {
+        if (path == Path.WATCH_NFC_A && !WatchActivationPolicy.knownFirmware(firmware)) {
+            throw new IllegalStateException("Cannot save recovery state for unknown firmware");
+        }
+        String snapshot = null;
+        try {
+            snapshot = path.isRaw() ? backend.snapshot(path) : "";
+            activateOnce(new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed),
+                    uid, false);
+        } catch (ProfileFailure failure) {
+            // Either the initial GET failed or activateOnce verified rollback and cleared recovery.
+            if (path != Path.WATCH_NFC_A || failure.getSuppressed().length != 0
+                    || store.load() != null || !canRetry(timerId, stopAtElapsed)) throw failure;
+            String legacy = backend.fallbackSnapshot(failure, snapshot);
+            if (!canRetry(timerId, stopAtElapsed)) throw failure;
+            activateOnce(new Pending(Path.RAW, firmware, legacy, cardId, false, timerId, stopAtElapsed),
+                    uid, true);
+        }
+    }
+
+    private boolean canRetry(String timerId, long stopAtElapsed) {
+        return !Thread.currentThread().isInterrupted()
+                && (timerId.isEmpty() || backend.elapsedRealtime() < stopAtElapsed);
+    }
+
+    private void activateOnce(Pending pending, byte[] uid, boolean fallback) throws Exception {
+        if (pending.path.isRaw() && (pending.snapshot == null || pending.snapshot.isEmpty())) {
             throw new IllegalStateException("Could not save the original NFC configuration");
         }
-        Pending pending = new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed);
         store.save(pending); // Must reach durable storage before the first configuration write.
         try {
-            backend.activate(path, uid.clone(), snapshot);
-            store.save(new Pending(path, firmware, snapshot, cardId, true, timerId, stopAtElapsed));
+            if (fallback && !canRetry(pending.timerId, pending.stopAtElapsed)) {
+                throw new BeforeWriteFailure(new IllegalStateException("Raw retry cancelled before activation"));
+            }
+            backend.activate(pending.path, uid.clone(), pending.snapshot);
+            store.save(new Pending(pending.path, firmware, pending.snapshot, pending.cardId, true,
+                    pending.timerId, pending.stopAtElapsed));
         } catch (Throwable failure) {
             boolean interrupted = Thread.interrupted();
             try {

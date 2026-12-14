@@ -24,9 +24,13 @@ The debug build uses the separate package `dev.dunno.emula.watchtest`. Grant tha
 
 ## Galaxy Watch7
 
-The app and tile automatically use a profile based on [xangin’s Watch7 experiment](https://github.com/ch3sh1re/Emula/issues/25) when raw NFC and background polling control are available. Emula requests approval for experimental raw NFC once per firmware. If the tile asks you to open Emula, start the card in the app first.
+The app and tile automatically use a profile based on [xangin’s Watch7 experiment](https://github.com/ch3sh1re/Emula/issues/25) when raw NFC and background polling control are available. After the usual one-time ADB setup, tap a card to start. Neither the Watch7 profile nor its automatic retry asks for another confirmation.
 
-The selected card supplies the full 4-, 7- or 10-byte UID, even if the watch starts with a different UID length or an empty field. Emula saves the original settings, checks the controller after activation and restores the saved values on Stop. An incomplete snapshot stops activation. If recovery is pending, use **Restore NFC** before using other NFC apps.
+The selected card supplies the full 4-, 7- or 10-byte UID, even if the watch starts with a different UID length or an empty field. Emula saves the original settings, checks the controller after activation and restores the saved values on Stop.
+
+If the controller rejects the full snapshot request, returns an incomplete snapshot, rejects activation or reports different settings after activation, Emula can try the previous Raw mode once. It first verifies recovery after any write and saves a fresh copy of the six settings that Raw can change. The original tile timer still applies. Diagnostics show the reason for the retry.
+
+A timeout, a storage error or an unverified recovery stops activation. If recovery is pending, use **Restore NFC** before using other NFC apps.
 
 The watch cannot tell whether a reader accepted the card. Check the transmitted UID with an independent reader. Changing UID length while preserving the other NFC-A settings still needs device testing.
 

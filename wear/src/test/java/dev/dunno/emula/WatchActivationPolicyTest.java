@@ -7,11 +7,18 @@ import static org.junit.Assert.*;
 public class WatchActivationPolicyTest {
     @Test public void watch7EligibilityIsIndependentOfRegion() {
         for (String model : new String[] {"SM-L300", "SM-L305F", "SM-L310", "SM-L315U", "SM-L315Z"}) {
-            assertTrue(RawNfcDeviceCatalog.isGalaxyWatch7("Samsung", model));
+            assertTrue(WatchActivationPolicy.cataloguedWatch7("Samsung", model));
         }
-        assertFalse(RawNfcDeviceCatalog.isGalaxyWatch7("Samsung", "SM-L355F"));
-        assertFalse(RawNfcDeviceCatalog.isGalaxyWatch7("Samsung", "SM-L3100"));
-        assertFalse(RawNfcDeviceCatalog.isGalaxyWatch7("Google", "SM-L310"));
+        assertFalse(WatchActivationPolicy.cataloguedWatch7("Samsung", "SM-L355F"));
+        assertFalse(WatchActivationPolicy.cataloguedWatch7("Samsung", "SM-L3100"));
+        assertFalse(WatchActivationPolicy.cataloguedWatch7("Google", "SM-L310"));
+    }
+
+    @Test public void onlyDirectExperimentalRawRequiresAPrompt() {
+        assertFalse(WatchNfcSession.Path.WATCH_NFC_A.requiresRawConsent());
+        assertFalse(WatchNfcSession.Path.OEM.requiresRawConsent());
+        assertTrue(WatchNfcSession.Path.RAW.requiresRawConsent());
+        assertTrue(WatchNfcSession.Path.WATCH_NFC_A.isRaw());
     }
 
     @Test public void watch7UsesTheAutomaticProfileWithOrWithoutOem() {

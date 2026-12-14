@@ -2,8 +2,9 @@
 
 ## Wear OS 1.0.8 (10009)
 
-- On Samsung Galaxy Watch7, Emula now automatically tries to keep the watch’s NFC-A settings when you activate a card from the app or tile.
-- You can try 4-, 7- and 10-byte UIDs regardless of the watch’s original UID length. Reader compatibility may vary.
+- On Samsung Galaxy Watch7, tap a card in the app or tile to use the watch’s NFC-A settings automatically. No extra confirmation is needed.
+- Try 4-, 7- and 10-byte UIDs regardless of the watch’s original UID length. Reader compatibility may vary.
+- If the controller can’t provide or keep the requested settings, Emula can try Raw mode once. It checks recovery first if any settings were changed.
 
 ## Phone 1.0.63 (83), changes since 1.0.53 (73)
 

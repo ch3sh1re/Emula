@@ -2,6 +2,7 @@ package dev.dunno.emula;
 
 import org.junit.Test;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.Assert.*;
@@ -15,6 +16,9 @@ public class WatchNfcAProfileTest {
         Map<Integer, byte[]> values = RawNciCodec.decodeConfiguration(ORIGINAL);
         boolean paused;
         boolean reject;
+        Integer getStatus;
+        Integer setStatus;
+        int[] requested;
         byte[] sent;
         Exception readFailure;
         int reads;
@@ -28,8 +32,16 @@ public class WatchNfcAProfileTest {
                 RawOperationReport.Operation op, RawOperationReport.Candidate candidate, String stage)
                 throws Exception {
             reads++;
+            requested = ids;
+            RawOperationReport.RequestRecord request = report.addRequest(op, candidate, stage,
+                    "GET_CONFIG", new byte[0]);
+            request.frameworkStatus = 0;
+            request.controllerStatus = getStatus;
+            if (getStatus != null && getStatus != 0) throw new IllegalStateException("GET rejected");
             if (readFailure != null) throw readFailure;
-            return values;
+            Map<Integer, byte[]> response = new LinkedHashMap<>();
+            for (int id : ids) if (values.containsKey(id)) response.put(id, values.get(id));
+            return response;
         }
 
         @Override public void setConfig(byte[] payload, RawOperationReport report,
@@ -39,7 +51,11 @@ public class WatchNfcAProfileTest {
             assertEquals(report.operation, op);
             assertEquals(report.stage, stage);
             sent = payload;
-            if (reject) throw new IllegalStateException("rejected");
+            RawOperationReport.RequestRecord request = report.addRequest(op, candidate, stage,
+                    "SET_CONFIG", payload);
+            request.frameworkStatus = 0;
+            request.controllerStatus = setStatus;
+            if (reject || setStatus != null && setStatus != 0) throw new IllegalStateException("rejected");
             for (int i = 1; i < payload.length;) {
                 int id = payload[i++] & 255;
                 int size = payload[i++];
@@ -78,6 +94,70 @@ public class WatchNfcAProfileTest {
         assertFalse(c.paused);
     }
 
+    @Test public void rejectedOrIncompleteSnapshotAllowsOnlyAFreshSixParameterRead() throws Exception {
+        for (boolean rejected : new boolean[]{true, false}) {
+            Controller c = new Controller();
+            if (rejected) c.getStatus = 9;
+            else c.values.remove(0x5C);
+            assertThrows(WatchNfcSession.ProfileFailure.class,
+                    () -> c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).snapshot());
+            c.getStatus = null;
+            String saved = c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).fallbackSnapshot(null);
+            assertArrayEquals(new int[]{0x85, 0x30, 0x31, 0x32, 0x33, 0x58}, c.requested);
+            assertEquals("85=A5;30=06;31=0C;32=20;33=;58=40", saved);
+            assertEquals("RAW_FALLBACK_CAPTURED", c.report.result);
+            assertNull(c.sent);
+        }
+    }
+
+    @Test public void fallbackRequiresCompleteValidAndUnchangedOriginalValues() throws Exception {
+        Controller c = new Controller();
+        WatchNfcAProfile profile = c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG);
+        assertEquals(profile.fallbackSnapshot(null), profile.fallbackSnapshot(ORIGINAL));
+        c.values.put(0x30, new byte[]{4});
+        assertThrows(IllegalStateException.class, () -> profile.fallbackSnapshot(ORIGINAL));
+        c.values.put(0x30, new byte[0]);
+        assertThrows(IllegalStateException.class, () -> profile.fallbackSnapshot(null));
+        c.values.remove(0x30);
+        assertThrows(IllegalStateException.class, () -> profile.fallbackSnapshot(null));
+        assertNull(c.sent);
+    }
+
+    @Test public void controllerSetRejectionIsDistinctFromMissingResponse() {
+        Controller c = new Controller();
+        c.setStatus = 9;
+        assertThrows(WatchNfcSession.ProfileFailure.class,
+                () -> c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, UID));
+        assertFalse(c.paused);
+        c.setStatus = null;
+        c.reject = true;
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, UID));
+        assertFalse(failure instanceof WatchNfcSession.ProfileFailure);
+        c.readFailure = new IllegalStateException("GET timeout");
+        assertSame(c.readFailure, assertThrows(IllegalStateException.class,
+                () -> c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).snapshot()));
+    }
+
+    @Test public void mismatchIsRetryableOnlyAfterActivation() {
+        Controller c = new Controller() {
+            @Override public void setConfig(byte[] payload, RawOperationReport report,
+                    RawOperationReport.Operation op, RawOperationReport.Candidate candidate, String stage) {
+                super.setConfig(payload, report, op, candidate, stage);
+                values.put(0x31, new byte[]{1});
+            }
+        };
+        assertThrows(WatchNfcSession.ProfileFailure.class,
+                () -> c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, UID));
+        assertFalse(c.paused);
+        for (RawOperationReport.Operation op : new RawOperationReport.Operation[]{
+                RawOperationReport.Operation.ACTIVATE, RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE}) {
+            IllegalStateException failure = assertThrows(IllegalStateException.class, () -> c.profile(op)
+                    .apply(ORIGINAL, op == RawOperationReport.Operation.ACTIVATE ? UID : null));
+            assertFalse(failure instanceof WatchNfcSession.ProfileFailure);
+        }
+    }
+
     @Test public void incompleteOrStaleSnapshotNeverWrites() {
         Controller c = new Controller();
         c.values.remove(0x5C);
@@ -92,7 +172,7 @@ public class WatchNfcAProfileTest {
         Controller c = new Controller() {
             @Override void resume() { super.resume(); values.put(0x33, new byte[0]); }
         };
-        assertThrows(IllegalStateException.class,
+        assertThrows(WatchNfcSession.ProfileFailure.class,
                 () -> c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, UID));
         assertFalse(c.paused);
     }
@@ -196,8 +276,9 @@ public class WatchNfcAProfileTest {
     @Test public void invalidBaselineLengthNeverFallsBackOrWrites() {
         Controller c = new Controller();
         c.values.put(0x33, new byte[6]);
-        assertThrows(IllegalStateException.class,
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
                 () -> c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).snapshot());
+        assertFalse(failure instanceof WatchNfcSession.ProfileFailure);
         assertNull(c.sent);
     }
 

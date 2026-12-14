@@ -151,7 +151,7 @@ public final class WatchCardTileService extends TileService {
                 }
                 WatchNfcSession.Path path = WatchNfcRuntime.path(context);
                 boolean consent = WatchNfcRuntime.hasRawConsent(context);
-                if (path == null || (path.isRaw() && !consent)) {
+                if (path == null || (path.requiresRawConsent() && !consent)) {
                     throw new IllegalStateException(getString(R.string.tile_foreground));
                 }
                 timerId = seconds == 0 ? "" : UUID.randomUUID().toString();

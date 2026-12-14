@@ -2,6 +2,7 @@ package dev.dunno.emula;
 
 import android.content.Context;
 import android.nfc.NfcAdapter;
+import android.os.SystemClock;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -9,7 +10,6 @@ import java.util.Arrays;
 
 /** Executes the chosen watch path and restores the configuration saved for that session. */
 final class WatchHardwareBackend implements WatchNfcSession.Backend {
-    private static final int[] MODIFIED_PARAMETERS = {0x85, 0x30, 0x31, 0x32, 0x33, 0x58};
     private final Context context;
     private final StringBuilder evidence;
 
@@ -24,7 +24,7 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
             throw new IllegalStateException("Raw NFC profile unavailable");
         }
         if (path == WatchNfcSession.Path.WATCH_NFC_A) {
-            return watchProfile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG, null, null);
+            return watchProfile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG, WatchNfcAProfile::snapshot);
         }
         LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context);
         evidence.append("\nBEFORE RAW WRITE\n").append(probe.detailedSummary).append('\n');
@@ -32,8 +32,21 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
             throw new IllegalStateException("Original NFC configuration is incomplete; raw write cancelled");
         }
         Map<Integer, byte[]> modified = new LinkedHashMap<>();
-        for (int id : MODIFIED_PARAMETERS) modified.put(id, probe.configuration.get(id));
+        for (int id : WatchNfcAProfile.legacyParameters()) modified.put(id, probe.configuration.get(id));
         return RawNciCodec.encodeConfiguration(modified);
+    }
+
+    @Override public long elapsedRealtime() { return SystemClock.elapsedRealtime(); }
+
+    @Override
+    public String fallbackSnapshot(WatchNfcSession.ProfileFailure reason, String restored) throws Exception {
+        evidence.append("\nWATCH NFC-A → RAW fallback: ").append(reason.getMessage()).append('\n');
+        WatchNfcRuntime.requireNfc(context, NfcAdapter.getDefaultAdapter(context));
+        if (WatchNfcRuntime.path(context) != WatchNfcSession.Path.WATCH_NFC_A) {
+            throw new IllegalStateException("Watch7 raw fallback unavailable");
+        }
+        return watchProfile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG,
+                profile -> profile.fallbackSnapshot(restored));
     }
 
     @Override
@@ -42,7 +55,10 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
         }
         if (path == WatchNfcSession.Path.WATCH_NFC_A) {
-            watchProfile(RawOperationReport.Operation.ACTIVATE, uid, snapshot);
+            watchProfile(RawOperationReport.Operation.ACTIVATE, profile -> {
+                profile.apply(snapshot, uid);
+                return null;
+            });
             return;
         }
         if (path == WatchNfcSession.Path.RAW) {
@@ -85,9 +101,13 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
 
     @Override
     public void restore(WatchNfcSession.Pending pending) throws Exception {
+        RawOperationReport.Operation operation = pending.active ? RawOperationReport.Operation.DEACTIVATE
+                : RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE;
         if (pending.path == WatchNfcSession.Path.WATCH_NFC_A) {
-            watchProfile(pending.active ? RawOperationReport.Operation.DEACTIVATE
-                    : RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE, null, pending.snapshot);
+            watchProfile(operation, profile -> {
+                profile.apply(pending.snapshot, null);
+                return null;
+            });
             return;
         }
         if (pending.path == WatchNfcSession.Path.OEM) {
@@ -108,19 +128,22 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
                 LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context);
                 evidence.append("\nBEFORE RESTORE\n").append(probe.detailedSummary);
                 alreadyRestored = LegacyNfcController.configurationEquals(original, probe.configuration);
-                if (alreadyRestored) LegacyNfcController.recordAlreadyRestored(
-                        RawOperationReport.Operation.DEACTIVATE, probe);
+                if (alreadyRestored) LegacyNfcController.recordAlreadyRestored(operation, probe);
             } catch (Exception readFailure) {
                 evidence.append("\nRestore pre-read failed: ").append(readFailure);
             }
             if (!alreadyRestored) LegacyNfcController.setCardEnabled(context, new byte[4], false,
-                    RawOperationReport.Operation.DEACTIVATE, true, original);
+                    operation, true, original);
         } finally {
             evidence.append("\nRAW RESTORE\n").append(LegacyNfcController.lastOperationDetailed());
         }
     }
 
-    private String watchProfile(RawOperationReport.Operation operation, byte[] uid, String snapshot)
+    private interface ProfileAction {
+        String run(WatchNfcAProfile profile) throws Exception;
+    }
+
+    private String watchProfile(RawOperationReport.Operation operation, ProfileAction action)
             throws Exception {
         RawOperationReport report = new RawOperationReport(operation);
         report.candidate = RawOperationReport.Candidate.WATCH_NFC_A;
@@ -132,10 +155,7 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
             if (polling == null) throw new IllegalStateException("Polling control unavailable");
             report.pollingMethod = polling.method;
             try (LegacyNfcController.RawNciSession io = LegacyNfcController.RawNciSession.open(adapter)) {
-                WatchNfcAProfile profile = new WatchNfcAProfile(io, polling, report, () -> Thread.sleep(500));
-                if (snapshot == null) return profile.snapshot();
-                profile.apply(snapshot, uid);
-                return null;
+                return action.run(new WatchNfcAProfile(io, polling, report, () -> Thread.sleep(500)));
             }
         } catch (Exception failure) {
             report.primaryFailure = failure.toString();

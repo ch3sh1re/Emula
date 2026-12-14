@@ -17,7 +17,7 @@ final class WatchNfcRuntime {
     private WatchNfcRuntime() {}
 
     static boolean isGalaxyWatch7() {
-        return RawNfcDeviceCatalog.isGalaxyWatch7(Build.MANUFACTURER, Build.MODEL);
+        return WatchActivationPolicy.cataloguedWatch7(Build.MANUFACTURER, Build.MODEL);
     }
 
     static WatchNfcSession.Path path(Context context) {
