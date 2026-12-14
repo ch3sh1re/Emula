@@ -617,6 +617,22 @@ public final class WatchActivity extends Activity {
         addText(getString(R.string.settings), 18, Color.WHITE);
         button(getString(R.string.setup), () -> navigate(Screen.SETUP));
         button(getString(R.string.diagnostics), this::openDiagnostics);
+        String currentProfile = NfcProfileOverride.read(this);
+        Button profileButton = button(
+                getString(R.string.nfc_profile_button, NfcProfileOverride.describe(currentProfile)),
+                () -> {
+                    String next;
+                    if (NfcProfileOverride.DEFAULT.equals(currentProfile)) {
+                        next = NfcProfileOverride.MIFARE_ISO_DEP;
+                    } else if (NfcProfileOverride.MIFARE_ISO_DEP.equals(currentProfile)) {
+                        next = NfcProfileOverride.CTS_TYPE_4A;
+                    } else {
+                        next = NfcProfileOverride.DEFAULT;
+                    }
+                    NfcProfileOverride.write(this, next);
+                    render();
+                });
+        profileButton.setEnabled(!busy && store.load() == null);
         if (hasRawConsent()) button(getString(R.string.disable_experimental), () -> runTask(() -> {
             WatchNfcSession.Pending current = store.load();
             if (current != null && current.path == WatchNfcSession.Path.RAW) {

@@ -71,6 +71,7 @@
     <string name="controls">Tap a card to emulate or stop. Hold to edit. Swipe left and release after the vibration to open the delete confirmation.</string>
     <string name="support_scope">Experimental on Android 15+ watches. Without the OEM UID API, Emula can try raw NFC with your approval. External readers confirmed a 4-byte UID via the OEM API on Samsung SM-L355F and Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Diagnostics</string>
+    <string name="nfc_profile_button">Profile: %1$s</string>
     <string name="prepare_report">Prepare report</string>
     <string name="experimental_nfc">Experimental NFC</string>
     <string name="experimental_nfc_note">Try another emulation method on this firmware? Compatibility is unverified. Emula saves the original NFC settings and restores them when you stop. If restoration fails, use Restore NFC before using other NFC apps. Approval resets after a firmware update.</string>
