@@ -84,14 +84,16 @@ final class RawOperationReport {
     }
 
     String formatForDisplay() {
-        StringBuilder text = new StringBuilder("LAST NFC OPERATION\n\n");
-        appendSection(text, "", false);
-        return text.toString();
+        return format(false, "LAST NFC OPERATION");
     }
 
     String formatDetailed() {
-        StringBuilder text = new StringBuilder("LAST NFC OPERATION\n\n");
-        appendSection(text, "", true);
+        return format(true, "LAST NFC OPERATION");
+    }
+
+    String format(boolean detailed, String heading) {
+        StringBuilder text = new StringBuilder(heading).append("\n\n");
+        appendSection(text, "", detailed);
         return text.toString();
     }
 

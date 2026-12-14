@@ -4,7 +4,7 @@ import java.util.List;
 
 /** Worker-owned phone session. Resolve IDs and toggle decisions only inside the shared queue. */
 final class PhoneNfcSession {
-    enum Reason { NO_NFC, DISABLED, PERMISSION, UNSUPPORTED, RAW_SERVICE_UNSUPPORTED, CONSENT, POCO_TRIAL_CONSENT, FOREGROUND_REQUIRED, MISSING, CHOOSE, BUSY, LOCKED, FAILED }
+    enum Reason { NO_NFC, DISABLED, PERMISSION, UNSUPPORTED, RAW_SERVICE_UNSUPPORTED, SAK_UNAVAILABLE, CONSENT, POCO_TRIAL_CONSENT, FOREGROUND_REQUIRED, MISSING, CHOOSE, BUSY, LOCKED, FAILED }
 
     static final class Failure extends Exception {
         final Reason reason;
@@ -101,9 +101,16 @@ final class PhoneNfcSession {
     }
 
     void beforeSave(String id, byte[] uid) throws Exception {
+        beforeSave(id, uid, null, false);
+    }
+
+    void beforeSave(String id, byte[] uid, Integer sak, boolean editSak) throws Exception {
         if (id == null) return;
         SavedCard current = selected(id);
-        if (id.equals(backend.activeId()) && !current.hasSameUid(uid)) backend.change(null, false);
+        if (id.equals(backend.activeId())
+                && (!current.hasSameUid(uid) || (editSak && !java.util.Objects.equals(current.sak, sak)))) {
+            backend.change(null, false);
+        }
     }
 
     void beforeReplace() throws Exception {

@@ -1,10 +1,54 @@
 package dev.dunno.emula
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LegacyNfcControllerTest {
+
+    @Test
+    fun customSakReplacesOnlyTheSelInfoByteAndChecksItsReadback() {
+        val catalog = RawNfcDeviceCatalog.profileForExperimental("Xiaomi", "2602EPTC0G")
+        val auto = LegacyNfcController.resolveProfile(catalog, "", null)
+        assertFalse(auto.customSak)
+        assertEquals(0x20.toByte(), auto.selInfo)
+        for (size in listOf(4, 7, 10)) {
+            val uid = ByteArray(size) { it.toByte() }
+            val custom = auto.withSak(0x08)
+            val arguments = auto.enabledConfig(uid).also {
+                val sakIndex = it.indices.first { index -> it[index] == 0x32.toByte() }
+                it[sakIndex + 2] = 0x08
+            }
+            org.junit.Assert.assertArrayEquals(arguments, custom.enabledConfig(uid))
+            assertTrue(custom.matchesSak(mapOf(0x32 to byteArrayOf(0x08))))
+            assertFalse(custom.matchesSak(mapOf(0x32 to byteArrayOf(0x20))))
+            assertFalse(custom.matchesSak(emptyMap()))
+        }
+        assertTrue(auto.withSak(0).matchesSak(mapOf(0x32 to byteArrayOf(0))))
+        assertThrows(IllegalArgumentException::class.java) { auto.withSak(256) }
+    }
+
+    @Test
+    fun realmeGtNeo6UsesUidSnapshotAndKeepsOlderRecoveryOnItsOriginalPath() {
+        val profile = RawNfcDeviceCatalog.profileFor("realme", "RMX3852")
+        assertEquals(RawNfcDeviceCatalog.Profile.UID_SNAPSHOT, profile)
+        assertEquals("trial (UID_SNAPSHOT)", RawNfcDeviceCatalog.profileDescription("realme", "RMX3852"))
+        for (sdk in 35..37) {
+            assertTrue(RawNfcDeviceCatalog.useUidSnapshotTrial(sdk, "realme", "RMX3852", false, false))
+            assertTrue(RawNfcDeviceCatalog.useUidSnapshotTrial(sdk, "realme", "RMX3852", true, true))
+            assertFalse(RawNfcDeviceCatalog.useUidSnapshotTrial(sdk, "realme", "RMX3852", true, false))
+        }
+        assertFalse(RawNfcDeviceCatalog.supportsUidSnapshotTrial(34, "realme", "RMX3852"))
+        assertFalse(RawNfcDeviceCatalog.supportsUidSnapshotTrial(36, "realme", "RMX3850"))
+        assertFalse(RawNfcDeviceCatalog.supportsUidSnapshotTrial(36, "oneplus", "RMX3852"))
+        assertFalse(RawNfcDeviceCatalog.isSupported("realme", "RMX3850"))
+        assertThrows(IllegalStateException::class.java) {
+            LegacyNfcController.resolveProfile(profile, "", null)
+        }
+    }
+
     @Test
     fun phy110UsesForegroundDiscoveryFromAndroid15AndRemainsExperimental() {
         for (sdk in listOf(35, 36, 37)) {
@@ -50,6 +94,10 @@ class LegacyNfcControllerTest {
             RawNfcDeviceCatalog.Profile.PIXEL)
         assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "SM-S926U1") ==
             RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP)
+        assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "sm-s9310") ==
+            RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP)
+        assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "SM-S931B") ==
+            RawNfcDeviceCatalog.Profile.CTS_TYPE_4A)
         val s24PlusProfile = LegacyNfcController.resolveProfile(
             RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP, "samsung/e2quew/e2q:16", null)
         assertTrue(s24PlusProfile.bitFrameSdd == 0x04.toByte()

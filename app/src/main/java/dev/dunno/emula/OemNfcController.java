@@ -207,11 +207,11 @@ final class OemNfcController {
         }
     }
 
-    static void restoreAndroidProfile(Context context, byte[] uid,
+    static void applyAndroidProfile(Context context, byte[] uid, boolean enable,
             EmulationProfile profile, byte[] historicalBytes, OemOperationReport report) throws Exception {
         report.path = OemOperationReport.Path.ANDROID_OEM_EXTENSION;
         report.stage = "RESOLVE_ANDROID_OEM_EXTENSION";
-        applyAndroidProfile(resolveAndroidApi(context), uid, false, profile, historicalBytes, report);
+        applyAndroidProfile(resolveAndroidApi(context), uid, enable, profile, historicalBytes, report);
     }
 
     private static void applyAndroidProfile(EmulationApi api, byte[] uid, boolean enable,
@@ -387,13 +387,18 @@ final class OemNfcController {
                     || phoneSt.available || (includeHonor && honorSt.available);
         }
 
-        String preferredPath() {
+        String preferredPath() { return preferredPath(false, false); }
+
+        private String preferredPath(boolean automaticRawTrial, boolean rawTrialRequired) {
             if (pendingPhoneStRestore) return "ST_VENDOR_RESTORE_REQUIRED";
             if (pendingHonorStRestore) return "HONOR_ST_RESTORE_REQUIRED";
             if (pendingOnePlusRestore) return "ONEPLUS_VENDOR_RESTORE_REQUIRED";
             if (pendingMotorolaStRestore) return "MOTOROLA_ST_RESTORE_REQUIRED";
-            if (NfcActivationPolicy.requiresRawTrial(Build.MANUFACTURER, Build.MODEL, Build.FINGERPRINT)) {
-                return "EXPERIMENTAL_RAW_TRIAL (OEM UID mismatch reported; consent required)";
+            if (automaticRawTrial) {
+                return "EXPERIMENTAL_RAW_TRIAL (automatic; requires raw transport and a complete NFC snapshot)";
+            }
+            if (rawTrialRequired) {
+                return "EXPERIMENTAL_RAW_TRIAL (firmware-specific consent required)";
             }
             if (motorolaSt.available) return "MOTOROLA_ST_VENDOR_HCE";
             if (onePlusVendor.isAvailable()) return "ONEPLUS_VENDOR_HCE";
@@ -403,10 +408,10 @@ final class OemNfcController {
             return "UNAVAILABLE";
         }
 
-        String format(boolean detailed) { return format(detailed, null); }
+        String format(boolean detailed) { return format(detailed, null, false, false); }
 
-        String format(boolean detailed, String phoneRoute) {
-            String preferred = preferredPath();
+        String format(boolean detailed, String phoneRoute, boolean automaticRawTrial, boolean rawTrialRequired) {
+            String preferred = preferredPath(automaticRawTrial, rawTrialRequired);
             boolean extraRoute = phoneRoute != null && "UNAVAILABLE".equals(preferred);
             StringBuilder text = new StringBuilder()
                     .append("OEM UID API: ")

@@ -103,7 +103,7 @@ final class PhoneNfcRuntime {
         android.app.Activity activity = pollingUi.attached();
         String recovery = "";
         android.content.SharedPreferences legacy = context.getSharedPreferences("legacy_nfc", Context.MODE_PRIVATE);
-        boolean uidOnly = PhoneNfcBackend.useOnePlus12UidSnapshot(legacy);
+        boolean uidOnly = PhoneNfcBackend.useOnePlusUidSnapshot(legacy);
         OnePlusLegacyRecovery profile = OnePlusLegacyRecovery.forDevice(android.os.Build.MODEL, android.os.Build.FINGERPRINT);
         if (profile != null) {
             int firstBoot = legacy.getInt(profile.checkpointKey, -1);
@@ -117,6 +117,9 @@ final class PhoneNfcRuntime {
                     + "\n" + profile.displayName + " old recovery record archived after reboot: "
                     + (profile.fingerprint.equals(legacy.getString(profile.archiveKey, null))
                     ? "yes" : "no");
+        }
+        if (rawApi && uidOnly && OnePlusLegacyRecovery.isNord5Stock(android.os.Build.FINGERPRINT)) {
+            recovery += "\nOnePlus Nord 5 Raw activation candidate: UID_ONLY";
         }
         return "Polling method (foreground): " + (!rawApi || activity == null ? "UNAVAILABLE"
                 : uidOnly ? "DISCOVERY_TECHNOLOGY" : LegacyNfcController.pollingMethod(activity))
@@ -272,6 +275,7 @@ final class PhoneNfcRuntime {
             int resource;
             switch (failure.reason) {
                 case NO_NFC: case UNSUPPORTED: resource = R.string.no_compatible_nfc_interface; break;
+                case SAK_UNAVAILABLE: resource = R.string.card_sak_requires_raw; break;
                 case RAW_SERVICE_UNSUPPORTED: resource = R.string.raw_commands_unsupported; break;
                 case DISABLED: resource = R.string.enable_nfc_first; break;
                 case PERMISSION: resource = R.string.permission_required; break;

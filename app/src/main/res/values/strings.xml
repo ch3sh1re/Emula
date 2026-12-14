@@ -208,4 +208,9 @@
     <string name="background_approve_in_app">Open Emula to approve the NFC mode.</string>
     <string name="background_busy">Finish the current card operation, then try again.</string>
     <string name="background_unlock">Unlock the phone to activate a card.</string>
+    <string name="editor_sak_label">SAK (HEX) · leave empty for Auto</string>
+    <string name="editor_sak_auto">Auto</string>
+    <string name="editor_sak_invalid">Enter two HEX digits for SAK, or leave it empty for Auto.</string>
+    <string name="card_sak_requires_raw">This NFC mode cannot apply a custom SAK. Clear the SAK field to use Auto.</string>
+    <string name="diagnostics_sapphiren_st_hint">Raw mode bypasses the ST activation service on this phone. Turn off Raw mode and tap the card to try ST.</string>
 </resources>

@@ -63,6 +63,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -81,6 +82,7 @@ public final class MainActivity extends Activity {
     private static final String STATE_SEARCH_QUERY = "search.query";
     private static final String STATE_EDITOR_CARD_ID = "editor.card_id";
     private static final String STATE_EDITOR_NAME = "editor.name";
+    private static final String STATE_EDITOR_SAK = "editor.sak";
     private static final String STATE_EDITOR_UID = "editor.uid";
     private static final String STATE_EDITOR_UID_LENGTH = "editor.uid_length";
     private static final String STATE_EDITOR_MESSAGE = "editor.message";
@@ -89,6 +91,7 @@ public final class MainActivity extends Activity {
     private static final String STATE_EDITOR_READER = "editor.reader";
     private static final int EDITOR_FOCUS_NONE = -2;
     private static final int EDITOR_FOCUS_NAME = -1;
+    private static final int EDITOR_FOCUS_SAK = -3;
     private static final String APP_PREFS = "app_settings";
     private static final String PREF_FORCE_RAW_MODE = "force_raw_mode";
     private static final int MENU_RAW_MODE = 1;
@@ -153,6 +156,7 @@ public final class MainActivity extends Activity {
     private Dialog editorDialog;
     private SavedCard editorCard;
     private EditText editorName;
+    private EditText editorSak;
     private UidByteEditText[] editorUid = new UidByteEditText[0];
     private int editorUidLength;
     private UidByteGrid editorUidGrid;
@@ -321,6 +325,7 @@ public final class MainActivity extends Activity {
             outState.putBoolean(STATE_EDITOR_OPEN, true);
             if (editorCard != null) outState.putString(STATE_EDITOR_CARD_ID, editorCard.id);
             outState.putString(STATE_EDITOR_NAME, editorName.getText().toString());
+            if (editorSak != null) outState.putString(STATE_EDITOR_SAK, editorSak.getText().toString());
 
             outState.putStringArray(STATE_EDITOR_UID, readEditorUidParts());
             outState.putInt(STATE_EDITOR_UID_LENGTH, editorUidLength);
@@ -333,6 +338,8 @@ public final class MainActivity extends Activity {
             int focusedField = EDITOR_FOCUS_NONE;
             if (editorName.hasFocus()) {
                 focusedField = EDITOR_FOCUS_NAME;
+            } else if (editorSak != null && editorSak.hasFocus()) {
+                focusedField = EDITOR_FOCUS_SAK;
             } else if (editorUidGrid.hasFocus()) {
                 focusedField = editorUidGrid.getActiveByte();
             }
@@ -1052,23 +1059,25 @@ public final class MainActivity extends Activity {
     private void showAppMenu(View anchor) {
         if (busy || readerMode) return;
         PopupMenu popup = new PopupMenu(this, anchor);
-        boolean rawTrial = PhoneNfcBackend.requiresRawTrial();
+        boolean rawTrial = PhoneNfcBackend.requiresRawTrial(this);
         boolean modernApi = !rawTrial && OemNfcController.isUidEmulationSupported(this);
         boolean rawAvailable = rawTrial || LegacyNfcController.isExperimentalAvailable(this)
                 || XiaomiNfcController.isTargetDevice() || XiaomiNfcController.hasPendingRestore(this);
-        if (MotorolaStNfcController.isTargetDevice() || MotorolaStNfcController.isRawModeTarget()
+        if (NfcStackDiagnostics.xiaomiRawCandidate()
+                || MotorolaStNfcController.isTargetDevice() || MotorolaStNfcController.isRawModeTarget()
                 || MotorolaStNfcController.hasPendingRestore(this) || HonorStNfcController.isTargetDevice()
                 || HonorStNfcController.hasPendingRestore(this) || StPhoneNfcController.targets()) {
             rawAvailable = LegacyNfcDiagnostics.isRawNciApiAvailable(this);
         }
-        if (rawAvailable) {
+        if (NfcActivationPolicy.showRawModeControl(rawAvailable, usesAutomaticRawTrial(modernApi))) {
             boolean rawOnly = rawTrial || (!modernApi && !StPhoneNfcController.targets() && nfc.pocoTms == null);
             MenuItem rawMode = popup.getMenu().add(
                     Menu.NONE, MENU_RAW_MODE, Menu.NONE, R.string.menu_raw_mode);
             rawMode.setCheckable(true);
             rawMode.setChecked(rawOnly || isRawModeForced());
             rawMode.setEnabled(!rawOnly);
-            if ((nfc.pocoTms != null && (nfc.pocoTms.hasOriginal() || nfc.activeOrRecovery()))
+            if ((NfcStackDiagnostics.xiaomiRawCandidate() && nfc.activeOrRecovery())
+                    || (nfc.pocoTms != null && (nfc.pocoTms.hasOriginal() || nfc.activeOrRecovery()))
                     || StPhoneNfcController.hasPendingRestore(this) || HonorStNfcController.hasPendingRestore(this)
                     || OppoNxpRawController.hasPendingRestore(this)
                     || (OnePlusRawRecovery.isTarget() && CardSession.getActiveCardId() != null)
@@ -1256,25 +1265,39 @@ public final class MainActivity extends Activity {
                         catch (Exception | LinkageError error) { probeFailure = safeMessage(error); }
                     }
                 }
-                boolean usableOem = !PhoneNfcBackend.requiresRawTrial()
+                boolean usableOem = !PhoneNfcBackend.requiresRawTrial(app)
                         && (oemCapabilities.isSupported() || pocoTmsRoute() != null);
+                boolean active = state.backend.activeId() != null;
+                RawOperationReport lastRaw = LegacyNfcController.getLastOperationReport();
+                PhoneActivationEvidence activation = state.backend instanceof PhoneNfcBackend backend
+                        ? backend.lastActivation() : null;
                 String assessment = NfcDiagnosticAssessment.format(enabled, permission, usableOem,
                         rawApi && !stack.rawCommandsUnsupported(),
-                        state.backend.activeId() == null && state.backend.recoveryPending(),
-                        OemNfcController.getLastOperationReport(), LegacyNfcController.getLastOperationReport(),
-                        probe == null ? null : probe.report, probeFailure);
+                        !active && state.backend.recoveryPending(), lastOem, lastRaw,
+                        probe == null ? null : probe.report, probeFailure)
+                        + "\nEmula shows a card active: " + (active ? "yes" : "no");
+                if (activation != null) {
+                    String uidFinding = activation.currentOemUidFinding(
+                            active, lastOem, probe == null ? Map.of() : probe.configuration);
+                    if (uidFinding != null) assessment += "\nActive OEM UID readback: " + uidFinding;
+                }
                 String skipped = tmsOperation ? "READ-ONLY PROBE\nSee the TMS operation for controller observations."
                         : probeFailure == null ? "READ-ONLY PROBE\nNot run"
                         : getString(R.string.diagnostics_failed, probeFailure);
-                return new String[] {(probe == null ? skipped : probe.userSummary)
-                        + "\n\n" + vendorDetails,
-                        (probe == null ? skipped : probe.detailedSummary)
-                        + "\n\n" + vendorDetails, assessment};
+                String retained = activation == null ? "" : activation.formatRetained(lastOem, lastRaw, false);
+                String retainedDetails = activation == null ? "" : activation.formatRetained(lastOem, lastRaw, true);
+                String probeText = (probe == null ? skipped : probe.userSummary) + "\n\n" + vendorDetails;
+                String probeDetails = (probe == null ? skipped : probe.detailedSummary) + "\n\n" + vendorDetails;
+                return new String[] {
+                        diagnosticSummary(oemCapabilities, rawApi, permission, probeText, assessment) + retained,
+                        diagnosticDetailedSummary(oemCapabilities, rawApi, permission, probeDetails, assessment)
+                                + retainedDetails
+                };
             }, (result, failure) -> {
                 if (isDestroyed() || !dialog.isShowing()) return;
                 if (failure == null) {
-                    diagnosticsText.setText(diagnosticSummary(oemCapabilities, rawApi, permission, result[0], result[2]));
-                    detailedSummary[0] = diagnosticDetailedSummary(oemCapabilities, rawApi, permission, result[1], result[2]);
+                    diagnosticsText.setText(result[0]);
+                    detailedSummary[0] = result[1];
                 } else {
                     String message = getString(R.string.diagnostics_failed, safeMessage(failure));
                     diagnosticsText.setText(diagnosticSummary(oemCapabilities, rawApi, permission, message, null));
@@ -1318,6 +1341,11 @@ public final class MainActivity extends Activity {
         return Math.max(1, Math.min(availableHeight - dp(36), dp(720)));
     }
 
+    private boolean usesAutomaticRawTrial(boolean modernApi) {
+        return NfcActivationPolicy.usesAutomaticRawTrial(NfcStackDiagnostics.reviewedOemIsNoOp(this),
+                NfcStackDiagnostics.targetsVivoX200ProTrial(), modernApi);
+    }
+
     private String pocoTmsRoute() {
         if (nfc.pocoTms == null) return null;
         if (nfc.pocoTms.hasOriginal()) return "POCO_TMS_HCE (session owns restoration)";
@@ -1336,7 +1364,9 @@ public final class MainActivity extends Activity {
                 .append(" / API ").append(Build.VERSION.SDK_INT)
                 .append(assessment == null ? "" : "\n\n" + assessment)
                 .append("\n\nCAPABILITIES\n")
-                .append(oemCapabilities.format(false, pocoTmsRoute()))
+                .append(oemCapabilities.format(false, pocoTmsRoute(),
+                        usesAutomaticRawTrial(oemCapabilities.isSupported()), PhoneNfcBackend.requiresRawTrial(this)))
+                .append(sapphirenStHint(oemCapabilities))
                 .append(OnePlusRecoveryGuidance.describe(this, true))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1364,6 +1394,14 @@ public final class MainActivity extends Activity {
         return summary.toString();
     }
 
+    private String sapphirenStHint(OemNfcController.Capabilities capabilities) {
+        if (isRawModeForced() && "sapphiren".equalsIgnoreCase(Build.DEVICE)
+                && capabilities.phoneSt.available) {
+            return "\n" + getString(R.string.diagnostics_sapphiren_st_hint);
+        }
+        return "";
+    }
+
     private String diagnosticDetailedSummary(
             OemNfcController.Capabilities oemCapabilities, boolean rawApi,
             boolean permission, String result, String assessment) {
@@ -1384,7 +1422,9 @@ public final class MainActivity extends Activity {
                 .append(" / API ").append(Build.VERSION.SDK_INT)
                 .append(assessment == null ? "" : "\n\n" + assessment)
                 .append("\n\nCAPABILITIES\n")
-                .append(oemCapabilities.format(true, pocoTmsRoute()))
+                .append(oemCapabilities.format(true, pocoTmsRoute(),
+                        usesAutomaticRawTrial(oemCapabilities.isSupported()), PhoneNfcBackend.requiresRawTrial(this)))
+                .append(sapphirenStHint(oemCapabilities))
                 .append(OnePlusRecoveryGuidance.describe(this, false))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1525,6 +1565,8 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         nameParams.topMargin = dp(8);
         form.addView(editorName, nameParams);
+
+        addSakEditor(form, card);
 
         TextView uidLabel = editorLabel(R.string.editor_uid_label);
         uidLabel.setPadding(0, dp(20), 0, dp(8));
@@ -1733,6 +1775,8 @@ public final class MainActivity extends Activity {
 
         String restoredName = state.getString(STATE_EDITOR_NAME);
         if (restoredName != null) editorName.setText(restoredName);
+        String restoredSak = state.getString(STATE_EDITOR_SAK);
+        if (editorSak != null && restoredSak != null) editorSak.setText(restoredSak);
         String[] uidParts = state.getStringArray(STATE_EDITOR_UID);
         if (uidParts != null) {
             int length = state.getInt(STATE_EDITOR_UID_LENGTH, UidCodec.DEFAULT_UID_LENGTH);
@@ -1751,6 +1795,8 @@ public final class MainActivity extends Activity {
         EditText focusTarget = null;
         if (focusedField == EDITOR_FOCUS_NAME) {
             focusTarget = editorName;
+        } else if (focusedField == EDITOR_FOCUS_SAK) {
+            focusTarget = editorSak;
         } else if (focusedField >= 0 && focusedField < editorUidLength) {
             editorUidGrid.selectByte(focusedField, true);
         }
@@ -1763,12 +1809,66 @@ public final class MainActivity extends Activity {
         restoreEditorReaderModeOnResume = state.getBoolean(STATE_EDITOR_READER, false);
     }
 
+    private void addSakEditor(LinearLayout form, SavedCard card) {
+        TextView label = editorLabel(R.string.editor_sak_label);
+        label.setPadding(0, dp(16), 0, dp(8));
+        form.addView(label);
+
+        editorSak = new EditText(this);
+        editorSak.setId(View.generateViewId());
+        label.setLabelFor(editorSak.getId());
+        editorSak.setSingleLine(true);
+        editorSak.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        editorSak.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        editorSak.setFilters(editorByteFilters());
+        editorSak.setHighlightColor(Color.argb(110, 113, 164, 255));
+        editorSak.setSelectAllOnFocus(true);
+        editorSak.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_FORCE_ASCII
+                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        editorSak.setHint(R.string.editor_sak_auto);
+        editorSak.setHintTextColor(TEXT_SECONDARY);
+        editorSak.setTextColor(Color.WHITE);
+        editorSak.setTextSize(20);
+        editorSak.setTypeface(Typeface.MONOSPACE);
+        editorSak.setGravity(Gravity.CENTER);
+        editorSak.setBackgroundTintList(null);
+        editorSak.setBackground(editorFieldBackground(android.R.attr.state_focused));
+        editorSak.setPadding(dp(8), 0, dp(8), 0);
+        if (card != null && card.sak != null) editorSak.setText(CardSak.hex(card.sak));
+        form.addView(editorSak, new LinearLayout.LayoutParams(dp(96), dp(48)));
+    }
+
     private TextView editorLabel(int textResource) {
         TextView label = new TextView(this);
         label.setText(textResource);
         label.setTextColor(TEXT_SECONDARY);
         label.setTextSize(13);
         return label;
+    }
+
+    private static InputFilter[] editorByteFilters() {
+        return new InputFilter[] {
+                (source, start, end, destination, destinationStart, destinationEnd) -> {
+                    StringBuilder filtered = new StringBuilder(end - start);
+                    boolean changed = false;
+                    for (int i = start; i < end; i++) {
+                        char value = source.charAt(i);
+                        boolean hex = (value >= '0' && value <= '9')
+                                || (value >= 'a' && value <= 'f')
+                                || (value >= 'A' && value <= 'F');
+                        if (hex) {
+                            filtered.append(value);
+                        } else {
+                            changed = true;
+                        }
+                    }
+                    return changed ? filtered.toString() : null;
+                },
+                new InputFilter.AllCaps(),
+                new InputFilter.LengthFilter(2)
+        };
     }
 
     private UidByteEditText createUidField(int index) {
@@ -1807,26 +1907,7 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 24) {
             field.setImeHintLocales(new LocaleList(Locale.US));
         }
-        field.setFilters(new InputFilter[] {
-                (source, start, end, destination, destinationStart, destinationEnd) -> {
-                    StringBuilder filtered = new StringBuilder(end - start);
-                    boolean changed = false;
-                    for (int i = start; i < end; i++) {
-                        char value = source.charAt(i);
-                        boolean hex = (value >= '0' && value <= '9')
-                                || (value >= 'a' && value <= 'f')
-                                || (value >= 'A' && value <= 'F');
-                        if (hex) {
-                            filtered.append(value);
-                        } else {
-                            changed = true;
-                        }
-                    }
-                    return changed ? filtered.toString() : null;
-                },
-                new InputFilter.AllCaps(),
-                new InputFilter.LengthFilter(2)
-        });
+        field.setFilters(editorByteFilters());
         field.setBackgroundTintList(null);
         field.setBackground(editorFieldBackground(android.R.attr.state_activated));
         field.addTextChangedListener(new TextWatcher() {
@@ -1874,12 +1955,22 @@ public final class MainActivity extends Activity {
             return;
         }
 
+        boolean editSak = editorSak != null;
+        String sakText = editSak ? editorSak.getText().toString().trim() : "";
+        Integer sak = CardSak.parse(sakText);
+        if (!sakText.isEmpty() && sak == null) {
+            setEditorMessage(R.string.editor_sak_invalid, true);
+            editorSak.requestFocus();
+            return;
+        }
+
         String existingId = editorCard == null ? null : editorCard.id;
         Context app = getApplicationContext();
         runNfcWork(false, getString(R.string.progress_disable_edited_card), state -> {
-            state.beforeSave(existingId, uid);
+            state.beforeSave(existingId, uid, sak, editSak);
             SavedCard current = QuickCardPolicy.find(state.backend.cards(), existingId);
-            return CardStore.save(app, current, name, uid);
+            return editSak ? CardStore.save(app, current, name, uid, sak)
+                    : CardStore.save(app, current, name, uid);
         }, (saved, failure) -> {
             if (failure != null) showNfcFailure(failure, true);
             else {
@@ -2025,17 +2116,16 @@ public final class MainActivity extends Activity {
 
     private void setActiveCard(SavedCard card, Runnable onSuccess, String progressText, boolean confirmed) {
         if (pocoProfileApproval != null) setStatus("");
-        PhoneNfcSession.Reason problem = nfc.session.backend.preflight(card);
-        if (problem == PhoneNfcSession.Reason.CONSENT && !confirmed) {
-            confirmExperimentalRawMode(card, onSuccess, progressText);
-            return;
-        }
-        if (problem != null && !(confirmed && problem == PhoneNfcSession.Reason.CONSENT)) {
-            showNfcFailure(new PhoneNfcSession.Failure(problem), card == null);
-            return;
-        }
         String id = card == null ? null : card.id;
-        runNfcWork(true, progressText, state -> { state.change(id, confirmed); return null; }, (v, failure) -> {
+        runNfcWork(true, progressText, state -> {
+            SavedCard current = id == null ? null : state.selected(id);
+            PhoneNfcSession.Reason problem = state.backend.preflight(current);
+            if (problem != null && !(confirmed && problem == PhoneNfcSession.Reason.CONSENT)) {
+                throw new PhoneNfcSession.Failure(problem);
+            }
+            state.change(id, confirmed);
+            return null;
+        }, (v, failure) -> {
             if (failure instanceof PhoneNfcSession.Failure
                     && ((PhoneNfcSession.Failure) failure).reason == PhoneNfcSession.Reason.CONSENT) {
                 confirmExperimentalRawMode(card, onSuccess, progressText);
@@ -2192,6 +2282,7 @@ public final class MainActivity extends Activity {
         editorDialog = null;
         editorCard = null;
         editorName = null;
+        editorSak = null;
         editorMessage = null;
         editorReadButton = null;
         editorMessageIsError = false;
@@ -2258,7 +2349,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean isRawModeForced() {
-        return PhoneNfcBackend.requiresRawTrial() || getSharedPreferences(APP_PREFS, MODE_PRIVATE)
+        return PhoneNfcBackend.requiresRawTrial(this) || getSharedPreferences(APP_PREFS, MODE_PRIVATE)
                 .getBoolean(PREF_FORCE_RAW_MODE, false);
     }
 

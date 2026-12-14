@@ -144,11 +144,22 @@ final class LegacyNfcController {
     static ActivationResult setCardEnabled(Context context, byte[] uid, boolean enable,
             RawOperationReport.Operation operation, boolean allowUnverified,
             Map<Integer, byte[]> originalConfiguration, boolean uidSnapshot) throws Exception {
+        return setCardEnabled(context, uid, enable, operation, allowUnverified, originalConfiguration,
+                uidSnapshot, null);
+    }
+
+    static ActivationResult setCardEnabled(Context context, byte[] uid, boolean enable,
+            RawOperationReport.Operation operation, boolean allowUnverified,
+            Map<Integer, byte[]> originalConfiguration, boolean uidSnapshot, Integer sak) throws Exception {
         RawOperationReport report = new RawOperationReport(operation);
         lastOperationReport = report;
         try {
             if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
                 throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
+            }
+            if (sak != null && (!enable || uidSnapshot || !isCompleteExperimentalSnapshot(originalConfiguration)
+                    || RawNfcDeviceCatalog.prefersUidOnly(Build.MANUFACTURER, Build.MODEL))) {
+                throw new IllegalStateException("Custom SAK requires a full Raw profile and a recovery snapshot");
             }
             NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
             if (adapter == null) throw new IllegalStateException("NFC is unavailable");
@@ -163,15 +174,19 @@ final class LegacyNfcController {
                 throw new IllegalStateException(
                         "Original NFC configuration snapshot is incomplete");
             }
-            boolean onePlus12Uid = uidSnapshot && OnePlusLegacyRecovery.supportsUidSnapshot(
+            boolean onePlusUid = uidSnapshot && OnePlusLegacyRecovery.supportsUidSnapshot(
                     Build.VERSION.SDK_INT, Build.FINGERPRINT);
+            boolean catalogUidTrial = RawNfcDeviceCatalog.supportsUidSnapshotTrial(
+                    Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL);
             if (uidSnapshot) report.candidate = RawOperationReport.Candidate.UID_ONLY;
-            if (uidSnapshot && ((!onePlus12Uid && !RawNfcDeviceCatalog.prefersUidOnly(Build.MANUFACTURER, Build.MODEL))
+            if (uidSnapshot && ((!onePlusUid && !catalogUidTrial
+                    && !RawNfcDeviceCatalog.prefersUidOnly(Build.MANUFACTURER, Build.MODEL))
                     || !isCompleteExperimentalSnapshot(originalConfiguration)
                     || originalConfiguration.get(0x59) == null || !(context instanceof Activity))) {
-                throw new IllegalStateException("UID snapshot trial requires a foreground OnePlus and full baseline");
+                throw new IllegalStateException("UID snapshot trial requires a supported device, "
+                        + "a foreground Activity and a full baseline");
             }
-            if (onePlus12Uid) {
+            if (onePlusUid) {
                 report.stage = "CHECK_ONEPLUS_HCE_MODE";
                 OnePlusVendorNfcController.requireIdleAccessCard(context);
             }
@@ -197,10 +212,11 @@ final class LegacyNfcController {
                     report.notes.add("Firmware-scoped raw recovery trial; only LA_NFCID1 may be written.");
                     if (enable) {
                         uidOnlyBaseline = copy(originalConfiguration.get(0x33));
-                        result = activateUidOnly(context, session, pollingControl, uid, report, !onePlus12Uid);
+                        result = activateUidOnly(context, session, pollingControl, uid, report,
+                                !onePlusUid && !catalogUidTrial);
                     } else {
                         restoreUidSnapshot(session, pollingControl, report, originalConfiguration,
-                                () -> Thread.sleep(ROUTING_SETTLE_MILLIS), onePlus12Uid);
+                                () -> Thread.sleep(ROUTING_SETTLE_MILLIS), onePlusUid || catalogUidTrial);
                         activeCandidate = null;
                         uidOnlyBaseline = null;
                         result = new ActivationResult(false,
@@ -215,6 +231,10 @@ final class LegacyNfcController {
                             ? RawNfcDeviceCatalog.profileForExperimental(Build.MANUFACTURER, Build.MODEL)
                             : RawNfcDeviceCatalog.profileFor(Build.MANUFACTURER, Build.MODEL);
                     EmulationProfile profile = resolveProfile(catalog, Build.FINGERPRINT, originalConfiguration);
+                    if (sak != null) {
+                        profile = profile.withSak(sak);
+                        report.notes.add("Requested LA_SEL_INFO (SAK): " + CardSak.hex(sak));
+                    }
                     if (RawNfcDeviceCatalog.prefersUidOnly(Build.MANUFACTURER, Build.MODEL)) {
                         result = activateUidOnlyThenLegacy(
                                 context, session, pollingControl, uid, profile, report);
@@ -371,6 +391,10 @@ final class LegacyNfcController {
             report.result = "UID_READBACK_MISMATCH";
             throw new IllegalStateException(
                     "The controller accepted the command but did not retain the UID");
+        }
+        if (profile.customSak && !verification.sakMatches) {
+            report.result = "SAK_READBACK_MISMATCH";
+            throw new IllegalStateException("The controller did not retain the requested SAK");
         }
         activeCandidate = RawOperationReport.Candidate.LEGACY_PROFILE;
         if (verification.exactProfile) {
@@ -606,6 +630,9 @@ final class LegacyNfcController {
 
     static EmulationProfile resolveProfile(RawNfcDeviceCatalog.Profile profile, String firmware,
             Map<Integer, byte[]> original) {
+        if (profile == RawNfcDeviceCatalog.Profile.UID_SNAPSHOT) {
+            throw new IllegalStateException("Activation on this device requires a validated UID snapshot");
+        }
         if (profile == RawNfcDeviceCatalog.Profile.PIXEL) {
             return new EmulationProfile((byte) 0x04, (byte) 0x00,
                     (byte) 0x00, (byte) 0x00);
@@ -643,10 +670,12 @@ final class LegacyNfcController {
     private static final class Verification {
         final boolean uidMatches;
         final boolean exactProfile;
+        final boolean sakMatches;
 
-        Verification(boolean uidMatches, boolean exactProfile) {
+        Verification(boolean uidMatches, boolean exactProfile, boolean sakMatches) {
             this.uidMatches = uidMatches;
             this.exactProfile = exactProfile;
+            this.sakMatches = sakMatches;
         }
     }
 
@@ -655,12 +684,27 @@ final class LegacyNfcController {
         final byte platformConfig;
         final byte selInfo;
         final byte rats;
+        final boolean customSak;
 
         EmulationProfile(byte bitFrameSdd, byte platformConfig, byte selInfo, byte rats) {
+            this(bitFrameSdd, platformConfig, selInfo, rats, false);
+        }
+
+        private EmulationProfile(byte bitFrameSdd, byte platformConfig, byte selInfo, byte rats, boolean customSak) {
             this.bitFrameSdd = bitFrameSdd;
             this.platformConfig = platformConfig;
             this.selInfo = selInfo;
             this.rats = rats;
+            this.customSak = customSak;
+        }
+
+        EmulationProfile withSak(int sak) {
+            if (!CardSak.INSTANCE.isByte(sak)) throw new IllegalArgumentException("SAK must fit in one byte");
+            return new EmulationProfile(bitFrameSdd, platformConfig, (byte) sak, rats, true);
+        }
+
+        boolean matchesSak(Map<Integer, byte[]> values) {
+            return valueEquals(values, 0x32, selInfo);
         }
 
         byte[] enabledConfig(byte[] uid) {
@@ -669,7 +713,7 @@ final class LegacyNfcController {
 
         boolean matches(Map<Integer, byte[]> values) {
             return valueEquals(values, 0x30, bitFrameSdd) && valueEquals(values, 0x31, platformConfig)
-                    && valueEquals(values, 0x32, selInfo) && valueEquals(values, 0x58, rats);
+                    && matchesSak(values) && valueEquals(values, 0x58, rats);
         }
 
         private static boolean valueEquals(Map<Integer, byte[]> values, int id, byte expected) {
@@ -993,7 +1037,7 @@ final class LegacyNfcController {
             boolean exactProfile = profile.matches(values);
             AppLog.info("Legacy raw UID verification: uidMatches=" + uidMatches
                     + ", exactProfile=" + exactProfile);
-            return new Verification(uidMatches, exactProfile);
+            return new Verification(uidMatches, exactProfile, profile.matchesSak(values));
         }
 
         @Override

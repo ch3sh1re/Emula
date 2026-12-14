@@ -117,7 +117,11 @@ final class OemOperationReport {
     }
 
     private String format(boolean detailed) {
-        StringBuilder text = new StringBuilder("LAST OEM NFC OPERATION\n\n")
+        return format(detailed, "LAST OEM NFC OPERATION");
+    }
+
+    String format(boolean detailed, String heading) {
+        StringBuilder text = new StringBuilder(heading).append("\n\n")
                 .append("Operation: ").append(operation).append('\n')
                 .append("Path: ").append(valueOrDash(path == null ? null : path.name()))
                 .append('\n')

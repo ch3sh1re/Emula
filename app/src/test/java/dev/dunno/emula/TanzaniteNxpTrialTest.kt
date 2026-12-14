@@ -57,17 +57,16 @@ class TanzaniteNxpTrialTest {
         }
     }
 
-    @Test fun exactReportedEeaModelIsEligibleOnAndroid15AndNewer() {
+    @Test fun sameModelAcrossRegionsIsEligibleOnAndroid15AndNewer() {
         for (sdk in listOf(35, 36, 37, 38, 100)) {
-            assertTrue(XiaomiNfcController.isTargetDevice(sdk, "Xiaomi", "24117RN76E", "tanzanite", "tanzanite_eea"))
+            assertTrue(XiaomiNfcController.isTargetDevice(sdk, "Xiaomi", "24117RN76E", "tanzanite"))
         }
         for (tuple in listOf(
-            listOf("Xiaomi", "24117RN76G", "tanzanite", "tanzanite_eea"),
-            listOf("Xiaomi", "24117RN76E", "tanzanite", "tanzanite_global"),
-            listOf("Xiaomi", "24117RN76E", "garnet", "tanzanite_eea"),
-            listOf("HONOR", "24117RN76E", "tanzanite", "tanzanite_eea"),
-        )) assertFalse(XiaomiNfcController.isTargetDevice(36, tuple[0], tuple[1], tuple[2], tuple[3]))
-        assertFalse(XiaomiNfcController.isTargetDevice(34, "Xiaomi", "24117RN76E", "tanzanite", "tanzanite_eea"))
+            listOf("Xiaomi", "24117RN76G", "tanzanite"),
+            listOf("Xiaomi", "24117RN76E", "garnet"),
+            listOf("HONOR", "24117RN76E", "tanzanite"),
+        )) assertFalse(XiaomiNfcController.isTargetDevice(36, tuple[0], tuple[1], tuple[2]))
+        assertFalse(XiaomiNfcController.isTargetDevice(34, "Xiaomi", "24117RN76E", "tanzanite"))
         assertFalse(RawNfcDeviceCatalog.isSupported("Xiaomi", "24117RN76E"))
     }
 

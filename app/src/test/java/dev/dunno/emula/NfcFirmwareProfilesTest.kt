@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NfcFirmwareProfilesTest {
+
+    @Test fun warholRussianServiceMatchesTheReviewedApkOnly() {
+        val hash = "c676a8ff66607498e3d64a76044e8f482484048c3aeb6ef66675988fabff16b5"
+        assertTrue(NfcFirmwareProfiles.xiaomiOemIsNoOp("warhol", hash))
+        assertFalse(NfcFirmwareProfiles.xiaomiOemIsNoOp("klimt", hash))
+        assertTrue(NfcFirmwareProfiles.describe(hash).contains("XPSRUXM"))
+        assertFalse(NfcFirmwareProfiles.warholOemIsNoOp(hash.dropLast(1) + "0"))
+    }
+
+    @Test fun warholServiceIdentificationRequiresExactHash() {
+        val hash = "397f86a5ef335355cd7d4b7bd0725599b3751f4c030810b5c81d45adeca196e6"
+        assertTrue(NfcFirmwareProfiles.xiaomiOemIsNoOp("warhol", hash))
+        assertFalse(NfcFirmwareProfiles.xiaomiOemIsNoOp("klimt", hash))
+        assertFalse(NfcFirmwareProfiles.warholOemIsNoOp(hash.dropLast(1) + "0"))
+        assertFalse(NfcFirmwareProfiles.warholOemIsNoOp(null))
+        assertTrue(NfcFirmwareProfiles.describe(hash).contains("ANDROID_OEM_NO_OP"))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("warhol", hash, null))
+    }
+
+    @Test fun pocoF5RawBlockerRequiresTheReviewedUnsplitService() {
+        val hash = "7d836b3c3577a61fa16766247e854a8dc6f08502fa63c1653c7ed5796e34d3b4"
+        assertEquals(33_994_626L, NfcFirmwareProfiles.rawServiceApkBytes("marble"))
+        assertTrue(NfcFirmwareProfiles.rawCommandsUnsupported("marble", hash, null))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("marble", hash, arrayOf("feature.apk")))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("marble", hash.dropLast(1) + "0", null))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", hash, null))
+        assertTrue(NfcFirmwareProfiles.describe(hash).contains("POCO F5 (marble)"))
+    }
+
     @Test fun ziyiRawBlockerRequiresTheReviewedUnsplitService() {
         val hash = "f95e9cd1be48f3089bfad4f30694b0c54f0ccdccbc5020582b22f4c6cf36191c"
         assertTrue(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", hash, null))
@@ -13,6 +42,27 @@ class NfcFirmwareProfilesTest {
         assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("ziyi", null, null))
         assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("sapphiren", hash, null))
         assertTrue(NfcFirmwareProfiles.describe(hash).contains("NQNfcNci-v1"))
+    }
+
+    @Test fun vivoX200ProTrialCoversAndroid15AndLaterAcrossRegions() {
+        for (api in 35..37) {
+            assertTrue(NfcFirmwareProfiles.targetsVivoX200ProTrial("vivo", "V2405A", "PD2405", api))
+            assertTrue(NfcFirmwareProfiles.targetsVivoX200ProTrial("vivo", "V2413", "unknown", api))
+            assertTrue(NfcFirmwareProfiles.targetsVivoX200ProTrial("vivo", "unknown", "PD2405F", api))
+        }
+        assertFalse(NfcFirmwareProfiles.targetsVivoX200ProTrial("vivo", "V2405A", "PD2405", 34))
+        assertFalse(NfcFirmwareProfiles.targetsVivoX200ProTrial("vivo", "V2536A", "PD2536", 37))
+        assertFalse(NfcFirmwareProfiles.targetsVivoX200ProTrial("other", "V2405A", "PD2405", 37))
+    }
+
+    @Test fun vivoOemStubRequiresTheReviewedServiceHash() {
+        val android17 = "219808a699ff84e51ff347eaa4795d1533c42df5556daea1c68290e91b11d315"
+        val android16Preview = "c149f57ce81415adc81df7775555fb7454d147ce7c308830e83efb7f374580a8"
+        assertTrue(NfcFirmwareProfiles.vivoX200ProOemIsNoOp(android17))
+        assertTrue(NfcFirmwareProfiles.describe(android17).contains("ANDROID_OEM_NO_OP"))
+        assertFalse(NfcFirmwareProfiles.vivoX200ProOemIsNoOp(android17.dropLast(1) + "0"))
+        assertFalse(NfcFirmwareProfiles.vivoX200ProOemIsNoOp(android16Preview))
+        assertTrue(NfcFirmwareProfiles.describe(android16Preview).contains("time out after 3000 ms"))
     }
 
     @Test fun onePlusFirmwareMatchesDistinguishRawRestoreFromOemActivation() {
@@ -33,6 +83,10 @@ class NfcFirmwareProfilesTest {
 
     @Test fun onlyTheCompleteReviewedApkHashEstablishesTheXiaomiStub() {
         val hash = "76fe9301e5d6bb35e4a4cef31804c27a4fa473fe0ff89951e21ebb196a300ced"
+        assertTrue(NfcFirmwareProfiles.xiaomiOemIsNoOp("klimt", hash))
+        assertFalse(NfcFirmwareProfiles.xiaomiOemIsNoOp("warhol", hash))
+        assertFalse(NfcFirmwareProfiles.xiaomiOemIsNoOp("klimt", null))
+        assertFalse(NfcFirmwareProfiles.xiaomiOemIsNoOp("klimt", hash.dropLast(1) + "0"))
         val result = NfcFirmwareProfiles.describe(hash)
         assertTrue(result.contains("ANDROID_OEM_NO_OP"))
         assertTrue(result.contains("Raw command/callback methods are implemented"))

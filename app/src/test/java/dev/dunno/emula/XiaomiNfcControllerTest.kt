@@ -58,10 +58,10 @@ class XiaomiNfcControllerTest {
     private fun change(api: Api, store: Store, uid: ByteArray?, report: OemOperationReport = report()) =
         XiaomiNfcController.transact(api, store, firmware, uid, report)
 
-    @Test fun targetUsesExactModelAndProductAcrossSupportedAndroidVersions() {
+    @Test fun targetUsesModelAndDeviceAcrossSupportedAndroidVersions() {
         fun target(sdk: Int = 35, manufacturer: String? = "Xiaomi", model: String? = "2312DRA50G",
-                   device: String? = "garnet", product: String? = "garnet_global") =
-            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device, product)
+                   device: String? = "garnet") =
+            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device)
         assertTrue(target())
         assertTrue(target(manufacturer = "xiaomi"))
         assertTrue(target(sdk = 36))
@@ -70,9 +70,8 @@ class XiaomiNfcControllerTest {
         assertFalse(target(sdk = 34))
         assertFalse(target(model = "23122PCD1G")) // POCO uses a different SKU.
         assertFalse(target(manufacturer = "Samsung"))
-        assertFalse(target(product = "garnet"))
         assertFalse(target(device = "other"))
-        assertFalse(target(manufacturer = null, model = null, device = null, product = null))
+        assertFalse(target(manufacturer = null, model = null, device = null))
     }
 
     @Test fun firmwareProbeRejectsNoResponseAndStubValues() {
@@ -83,25 +82,21 @@ class XiaomiNfcControllerTest {
         assertFalse(XiaomiNfcController.validFirmware(byteArrayOf(-1, -1, -1)))
     }
 
-    @Test fun ditingTargetUsesExactGlobalProIdentityAcrossSupportedAndroidVersions() {
+    @Test fun ditingTargetUsesProModelAndDeviceAcrossSupportedAndroidVersions() {
         fun target(sdk: Int = 35, manufacturer: String? = "Xiaomi", model: String? = "22081212UG",
-                   device: String? = "diting", product: String? = "ditingp_global") =
-            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device, product)
+                   device: String? = "diting") =
+            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device)
         for (sdk in 35..38) assertTrue(target(sdk = sdk))
         assertTrue(target(manufacturer = "xiaomi"))
         assertFalse(target(sdk = 34))
         assertFalse(target(manufacturer = "other"))
         assertFalse(target(model = "other"))
         assertFalse(target(device = "ditingp"))
-        assertFalse(target(product = "diting_global"))
-        assertFalse(target(product = "diting"))
-        assertFalse(target(product = null))
     }
 
-    @Test fun xiaomiModelDeviceAndProductMustBelongToTheSameTuple() {
-        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "22081212UG", "garnet", "garnet_global"))
-        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "2312DRA50G", "diting", "ditingp_global"))
-        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "22081212UG", "diting", "garnet_global"))
+    @Test fun xiaomiModelAndDeviceMustMatch() {
+        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "22081212UG", "garnet"))
+        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "2312DRA50G", "diting"))
     }
 
     @Test fun ditingSessionKeepsItsFirmwareParametersAndCanRequestDefaultsOnStop() {
