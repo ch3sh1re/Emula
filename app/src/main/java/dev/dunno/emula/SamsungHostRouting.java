@@ -10,27 +10,30 @@ import java.lang.reflect.Method;
 import java.util.concurrent.Callable;
 
 /**
- * Samsung One UI 8.0 on SM-S926U1 configures default NFC-A / ISO-DEP listen routes to eSE in
- * vendor config. On the raw NCI path, route listen traffic to Device Host (DH) during an active
- * card session and restore the saved routing baseline on stop, rollback, or startup recovery.
+ * Samsung Android 16+ (One UI 8.0+) devices can configure default NFC-A / ISO-DEP listen routes
+ * to eSE in vendor config. When the routing API reports non-DH routes, switch listen traffic to
+ * Device Host (DH) during an active card session and restore the saved routing baseline on stop,
+ * rollback, or startup recovery. Devices already routed to DH are left untouched.
  */
 final class SamsungHostRouting {
     static final String PREFS = "samsung_host_routing";
-    static final String TARGET_MODEL = "SM-S926U1";
+    static final int MIN_SDK_INT = 36;
     static final int ROUTE_UNCHANGED = -1;
     static final int ROUTE_DH = 0;
     static final int COMMIT_STATUS_OK = 0;
+    static final int COMMIT_STATUS_UNATTRIBUTED = 1;
 
     private SamsungHostRouting() {}
 
-    static boolean targets(String manufacturer, String model) {
-        return "samsung".equalsIgnoreCase(manufacturer)
-                && TARGET_MODEL.equalsIgnoreCase(model);
+    static boolean targets(int sdkInt, String manufacturer, boolean watch) {
+        return sdkInt >= MIN_SDK_INT
+                && "samsung".equalsIgnoreCase(manufacturer)
+                && !watch;
     }
 
     static boolean targets(Context context) {
-        return targets(Build.MANUFACTURER, Build.MODEL)
-                && !context.getPackageManager().hasSystemFeature("android.hardware.type.watch");
+        return targets(Build.VERSION.SDK_INT, Build.MANUFACTURER,
+                context.getPackageManager().hasSystemFeature("android.hardware.type.watch"));
     }
 
     static boolean hasPendingRestore(Context context) {
@@ -116,39 +119,86 @@ final class SamsungHostRouting {
         void clear();
     }
 
+    interface ReportSink {
+        void addNote(String note);
+        void setStage(String stage);
+        String getResult();
+        void setResult(String result);
+    }
+
+    private static ReportSink sinkOf(RawOperationReport report) {
+        if (report == null) return null;
+        return new ReportSink() {
+            @Override public void addNote(String note) { report.notes.add(note); }
+            @Override public void setStage(String stage) { report.stage = stage; }
+            @Override public String getResult() { return report.result; }
+            @Override public void setResult(String result) { report.result = result; }
+        };
+    }
+
+    private static ReportSink sinkOf(OemOperationReport report) {
+        if (report == null) return null;
+        return new ReportSink() {
+            @Override public void addNote(String note) { report.notes.add(note); }
+            @Override public void setStage(String stage) { report.stage = stage; }
+            @Override public String getResult() { return report.result; }
+            @Override public void setResult(String result) { report.result = result; }
+        };
+    }
+
     static void activate(Context context, NfcAdapter adapter, RawOperationReport report)
+            throws Exception {
+        activateInternal(context, adapter, sinkOf(report));
+    }
+
+    static void activate(Context context, NfcAdapter adapter, OemOperationReport report)
+            throws Exception {
+        activateInternal(context, adapter, sinkOf(report));
+    }
+
+    private static void activateInternal(Context context, NfcAdapter adapter, ReportSink sink)
             throws Exception {
         if (!targets(context)) return;
         Gateway gateway = AndroidGateway.resolve(adapter);
         if (gateway == null) {
-            if (report != null) {
-                report.notes.add("Samsung host routing: NfcOemExtension routing API unavailable");
+            if (sink != null) {
+                sink.addNote("Samsung host routing: NfcOemExtension routing API unavailable");
             }
             return;
         }
-        activate(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, report);
+        activate(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, sink);
     }
 
     static void activate(Gateway gateway, Store store, String currentFingerprint,
             RawOperationReport report) throws Exception {
+        activate(gateway, store, currentFingerprint, sinkOf(report));
+    }
+
+    static void activate(Gateway gateway, Store store, String currentFingerprint,
+            OemOperationReport report) throws Exception {
+        activate(gateway, store, currentFingerprint, sinkOf(report));
+    }
+
+    private static void activate(Gateway gateway, Store store, String currentFingerprint,
+            ReportSink sink) throws Exception {
         Routes current = gateway.readRoutes();
         if (!store.isPending()) {
             if (current.isAllDh()) {
-                if (report != null) {
-                    report.notes.add("Samsung host routing already on DH (" + current + ")");
+                if (sink != null) {
+                    sink.addNote("Samsung host routing already on DH (" + current + ")");
                 }
                 return;
             }
             store.saveBaseline(current, currentFingerprint);
         } else {
-            validateRecord(store.loadRecord(), currentFingerprint, report, "activation");
+            validateRecord(store.loadRecord(), currentFingerprint, sink, "activation");
         }
         if (!current.isAllDh()) {
             gateway.writeRoutes(ROUTE_DH, ROUTE_DH, ROUTE_DH, ROUTE_UNCHANGED);
-            int status = gateway.commitRouting();
+            int status = confirmCommit(gateway, gateway.commitRouting(), sink);
             Routes after = gateway.readRoutes();
-            if (report != null) {
-                report.notes.add("Samsung host routing switched " + current + " -> " + after
+            if (sink != null) {
+                sink.addNote("Samsung host routing switched " + current + " -> " + after
                         + " (commit=" + status + ")");
             }
             if (status != COMMIT_STATUS_OK) {
@@ -159,8 +209,8 @@ final class SamsungHostRouting {
                 throw new IllegalStateException(
                         "Samsung host routing did not switch to DH (actual " + after + ")");
             }
-        } else if (report != null) {
-            report.notes.add("Samsung host routing retained on DH (" + current + ")");
+        } else if (sink != null) {
+            sink.addNote("Samsung host routing retained on DH (" + current + ")");
         }
     }
 
@@ -173,13 +223,14 @@ final class SamsungHostRouting {
     }
 
     static void verifyAfterResume(Gateway gateway, RawOperationReport report) throws Exception {
+        ReportSink sink = sinkOf(report);
         Routes current = gateway.readRoutes();
         if (!current.isAllDh()) {
             gateway.writeRoutes(ROUTE_DH, ROUTE_DH, ROUTE_DH, ROUTE_UNCHANGED);
-            int status = gateway.commitRouting();
+            int status = confirmCommit(gateway, gateway.commitRouting(), sink);
             Routes reapplied = gateway.readRoutes();
-            if (report != null) {
-                report.notes.add("Samsung host routing reapplied after resume -> "
+            if (sink != null) {
+                sink.addNote("Samsung host routing reapplied after resume -> "
                         + reapplied + " (commit=" + status + ")");
             }
             if (status != COMMIT_STATUS_OK) {
@@ -191,32 +242,52 @@ final class SamsungHostRouting {
                         "Samsung host routing did not reapply DH after resume (actual "
                                 + reapplied + ")");
             }
-        } else if (report != null) {
-            report.notes.add("Samsung host routing verified after resume (" + current + ")");
+        } else if (sink != null) {
+            sink.addNote("Samsung host routing verified after resume (" + current + ")");
         }
     }
 
     static <T> T restore(Context context, NfcAdapter adapter, RawOperationReport report,
+            Callable<T> restoreController) throws Exception {
+        return restoreInternal(context, adapter, sinkOf(report), restoreController);
+    }
+
+    static <T> T restore(Context context, NfcAdapter adapter, OemOperationReport report,
+            Callable<T> restoreController) throws Exception {
+        return restoreInternal(context, adapter, sinkOf(report), restoreController);
+    }
+
+    private static <T> T restoreInternal(Context context, NfcAdapter adapter, ReportSink sink,
             Callable<T> restoreController) throws Exception {
         if (!hasPendingRestore(context)) return restoreController.call();
         Gateway gateway = AndroidGateway.resolve(adapter);
         if (gateway == null) {
             throw new IllegalStateException("Samsung NfcOemExtension routing API unavailable for restore");
         }
-        return restore(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, report,
+        return restore(gateway, new PrefsStore(prefs(context)), Build.FINGERPRINT, sink,
                 restoreController);
     }
 
     static <T> T restore(Gateway gateway, Store store, String currentFingerprint,
             RawOperationReport report, Callable<T> restoreController) throws Exception {
+        return restore(gateway, store, currentFingerprint, sinkOf(report), restoreController);
+    }
+
+    static <T> T restore(Gateway gateway, Store store, String currentFingerprint,
+            OemOperationReport report, Callable<T> restoreController) throws Exception {
+        return restore(gateway, store, currentFingerprint, sinkOf(report), restoreController);
+    }
+
+    private static <T> T restore(Gateway gateway, Store store, String currentFingerprint,
+            ReportSink sink, Callable<T> restoreController) throws Exception {
         if (!store.isPending()) return restoreController.call();
-        if (report != null) report.stage = "CHECK_SAVED_SAMSUNG_ROUTES";
-        Routes baseline = validateRecord(store.loadRecord(), currentFingerprint, report, "restore");
+        if (sink != null) sink.setStage("CHECK_SAVED_SAMSUNG_ROUTES");
+        Routes baseline = validateRecord(store.loadRecord(), currentFingerprint, sink, "restore");
         T result = restoreController.call();
-        String controllerResult = report == null ? null : report.result;
-        if (report != null) {
-            report.stage = "RESTORE_SAMSUNG_ROUTES";
-            report.result = null;
+        String controllerResult = sink == null ? null : sink.getResult();
+        if (sink != null) {
+            sink.setStage("RESTORE_SAMSUNG_ROUTES");
+            sink.setResult(null);
         }
         Routes current = gateway.readRoutes();
         if (!baseline.equals(current)) {
@@ -224,28 +295,45 @@ final class SamsungHostRouting {
                     baseline.defaultRoute, ROUTE_UNCHANGED);
         }
         // A failed commit can leave the service reporting the staged routes on the next launch.
-        int status = gateway.commitRouting();
+        int status = confirmCommit(gateway, gateway.commitRouting(), sink);
         if (status != COMMIT_STATUS_OK) {
             throw new IllegalStateException(
                     "Samsung host routing commit failed on restore (commit=" + status + ")");
         }
         Routes restored = gateway.readRoutes();
-        if (report != null) report.notes.add("Samsung host routing restored " + restored
+        if (sink != null) sink.addNote("Samsung host routing restored " + restored
                 + " (commit=" + status + ")");
         if (!baseline.equals(restored)) {
             throw new IllegalStateException("Samsung host routing did not restore to " + baseline
                     + " (actual " + restored + ")");
         }
         store.clear();
-        if (report != null) report.result = controllerResult;
+        if (sink != null) sink.setResult(controllerResult);
         return result;
     }
 
+    /**
+     * Samsung NFC services that commit overwriteRoutingTable synchronously (throwing on failure)
+     * return 1 from forceRoutingTableCommit whenever no routing change is pending. A second idle
+     * commit that also returns 1 identifies that service; any other status keeps its meaning.
+     */
+    private static int confirmCommit(Gateway gateway, int status, ReportSink sink)
+            throws Exception {
+        if (status != COMMIT_STATUS_UNATTRIBUTED) return status;
+        int idle = gateway.commitRouting();
+        if (idle != COMMIT_STATUS_UNATTRIBUTED) return idle;
+        if (sink != null) {
+            sink.addNote("Samsung host routing: forced commit status 1 is not attributable;"
+                    + " overwriteRoutingTable confirmed the commit");
+        }
+        return COMMIT_STATUS_OK;
+    }
+
     private static Routes validateRecord(SavedRecord record, String currentFingerprint,
-            RawOperationReport report, String phase) {
+            ReportSink sink, String phase) {
         if (record == null) {
-            if (report != null) {
-                report.notes.add("Samsung host routing " + phase
+            if (sink != null) {
+                sink.addNote("Samsung host routing " + phase
                         + " skipped: saved routing record unavailable");
             }
             throw new IllegalStateException(
@@ -253,8 +341,8 @@ final class SamsungHostRouting {
         }
         if (currentFingerprint == null || currentFingerprint.isEmpty()
                 || !currentFingerprint.equals(record.fingerprint)) {
-            if (report != null) {
-                report.notes.add("Samsung host routing " + phase
+            if (sink != null) {
+                sink.addNote("Samsung host routing " + phase
                         + " skipped: saved firmware fingerprint does not match current firmware");
             }
             throw new IllegalStateException(
@@ -262,8 +350,8 @@ final class SamsungHostRouting {
                             + "recovery left pending");
         }
         if (!record.hasAllRoutes()) {
-            if (report != null) {
-                report.notes.add("Samsung host routing " + phase
+            if (sink != null) {
+                sink.addNote("Samsung host routing " + phase
                         + " skipped: saved routing baseline is incomplete");
             }
             throw new IllegalStateException(

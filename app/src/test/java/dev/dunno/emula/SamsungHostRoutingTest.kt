@@ -19,6 +19,7 @@ class SamsungHostRoutingTest {
         var writes = 0
         var commits = 0
         var commitStatus = SamsungHostRouting.COMMIT_STATUS_OK
+        val queuedStatuses = ArrayDeque<Int>()
         var failRestoreReadback = false
 
         override fun readRoutes(): SamsungHostRouting.Routes = routes
@@ -32,7 +33,7 @@ class SamsungHostRoutingTest {
 
         override fun commitRouting(): Int {
             commits++
-            return commitStatus
+            return queuedStatuses.removeFirstOrNull() ?: commitStatus
         }
     }
 
@@ -119,15 +120,32 @@ class SamsungHostRoutingTest {
     }
 
     @Test
-    fun targetsOnlySmS926U1() {
-        assertTrue(SamsungHostRouting.targets("samsung", "SM-S926U1"))
-        assertTrue(SamsungHostRouting.targets("Samsung", "sm-s926u1"))
-        for (otherModel in listOf("SM-S928U1", "SM-S926B", "SM-A166U", "SM-F7410", "", null)) {
-            assertFalse(SamsungHostRouting.targets("samsung", otherModel))
-        }
+    fun targetsSamsungPhonesOnAndroid16Plus() {
+        assertTrue(SamsungHostRouting.targets(36, "samsung", false))
+        assertTrue(SamsungHostRouting.targets(37, "Samsung", false))
+        assertFalse(SamsungHostRouting.targets(35, "samsung", false))
+        assertFalse(SamsungHostRouting.targets(36, "samsung", true))
         for (otherManufacturer in listOf("Google", "OnePlus", "", null)) {
-            assertFalse(SamsungHostRouting.targets(otherManufacturer, "SM-S926U1"))
+            assertFalse(SamsungHostRouting.targets(36, otherManufacturer, false))
         }
+    }
+
+    @Test
+    fun activatesAndRestoresWithOemOperationReport() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1))
+        val store = MemoryStore()
+        val activateReport = OemOperationReport(OemOperationReport.Operation.ACTIVATE)
+
+        SamsungHostRouting.activate(gateway, store, FINGERPRINT, activateReport)
+        assertTrue(store.isPending())
+        assertEquals(SamsungHostRouting.Routes(0, 0, 0), gateway.routes)
+
+        val restoreReport = OemOperationReport(OemOperationReport.Operation.DEACTIVATE)
+        restoreReport.result = "SUCCESS"
+        SamsungHostRouting.restore(gateway, store, FINGERPRINT, restoreReport) { null }
+        assertFalse(store.isPending())
+        assertEquals(SamsungHostRouting.Routes(1, 1, 1), gateway.routes)
+        assertEquals("SUCCESS", restoreReport.result)
     }
 
     @Test
@@ -176,6 +194,43 @@ class SamsungHostRoutingTest {
     }
 
     @Test
+    fun acceptsUnattributedCommitStatusFromSynchronousRoutingService() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1)).apply {
+            commitStatus = SamsungHostRouting.COMMIT_STATUS_UNATTRIBUTED
+        }
+        val store = MemoryStore()
+
+        SamsungHostRouting.activate(
+            gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.ACTIVATE)
+        )
+        assertEquals(SamsungHostRouting.Routes(0, 0, 0), gateway.routes)
+        assertEquals(2, gateway.commits)
+
+        SamsungHostRouting.restore(
+            gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
+        ) {}
+        assertEquals(SamsungHostRouting.Routes(1, 1, 1), gateway.routes)
+        assertFalse(store.isPending())
+        assertEquals(4, gateway.commits)
+    }
+
+    @Test
+    fun keepsFailureWhenIdleCommitAfterStatusOneReportsAnotherError() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1)).apply {
+            queuedStatuses.addAll(listOf(SamsungHostRouting.COMMIT_STATUS_UNATTRIBUTED, 3))
+        }
+        val store = MemoryStore()
+
+        assertThrows(IllegalStateException::class.java) {
+            SamsungHostRouting.activate(
+                gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.ACTIVATE)
+            )
+        }
+        assertTrue(store.isPending())
+        assertEquals(2, gateway.commits)
+    }
+
+    @Test
     fun failsVerifyAfterResumeWhenCommitReturnsNonZero() {
         val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1)).apply {
             commitStatus = 3
@@ -219,7 +274,7 @@ class SamsungHostRoutingTest {
         val gateway = FakeGateway(SamsungHostRouting.Routes(0, 0, 0)).apply { commitStatus = 3 }
 
         fun restore() = SamsungHostRouting.restore(
-            gateway, SamsungHostRouting.PrefsStore(prefs), FINGERPRINT, null
+            gateway, SamsungHostRouting.PrefsStore(prefs), FINGERPRINT, null as RawOperationReport?
         ) {}
 
         assertThrows(IllegalStateException::class.java) { restore() }

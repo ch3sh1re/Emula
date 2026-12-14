@@ -211,9 +211,11 @@ final class LegacyNfcController {
                             context, session, pollingControl, operation, report,
                             allowUnverified, originalConfiguration));
                 } else {
-                    RawNfcDeviceCatalog.Profile catalog = allowUnverified
-                            ? RawNfcDeviceCatalog.profileForExperimental(Build.MANUFACTURER, Build.MODEL)
-                            : RawNfcDeviceCatalog.profileFor(Build.MANUFACTURER, Build.MODEL);
+                    RawNfcDeviceCatalog.Profile catalog = applyProfileOverride(
+                            allowUnverified
+                                    ? RawNfcDeviceCatalog.profileForExperimental(Build.MANUFACTURER, Build.MODEL)
+                                    : RawNfcDeviceCatalog.profileFor(Build.MANUFACTURER, Build.MODEL),
+                            NfcProfileOverride.read(context));
                     EmulationProfile profile = resolveProfile(catalog, Build.FINGERPRINT, originalConfiguration);
                     if (RawNfcDeviceCatalog.prefersUidOnly(Build.MANUFACTURER, Build.MODEL)) {
                         result = activateUidOnlyThenLegacy(
@@ -602,6 +604,18 @@ final class LegacyNfcController {
         }
         if (primaryFailure != null) throw asException(primaryFailure);
         return paused;
+    }
+
+    static RawNfcDeviceCatalog.Profile applyProfileOverride(
+            RawNfcDeviceCatalog.Profile catalog, String override) {
+        String normalized = NfcProfileOverride.normalize(override);
+        if (NfcProfileOverride.MIFARE_ISO_DEP.equals(normalized)) {
+            return RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP;
+        }
+        if (NfcProfileOverride.CTS_TYPE_4A.equals(normalized)) {
+            return RawNfcDeviceCatalog.Profile.CTS_TYPE_4A;
+        }
+        return catalog;
     }
 
     static EmulationProfile resolveProfile(RawNfcDeviceCatalog.Profile profile, String firmware,

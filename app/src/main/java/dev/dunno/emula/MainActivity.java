@@ -103,6 +103,7 @@ public final class MainActivity extends Activity {
     private static final int MENU_TILE_CARD = 11;
     private static final int MENU_SEND_WATCH = 12;
     private static final int MENU_WATCH_REPORT = 13;
+    private static final int MENU_NFC_PROFILE = 14;
     private static final long NFC_PROGRESS_STATUS_DELAY_MILLIS = 300;
     private static final long PERMISSION_CHECK_INTERVAL_MILLIS = 1_000;
     private static final long SNACKBAR_DURATION_MILLIS = 2_600;
@@ -1069,6 +1070,7 @@ public final class MainActivity extends Activity {
             rawMode.setChecked(rawOnly || isRawModeForced());
             rawMode.setEnabled(!rawOnly);
             if ((nfc.pocoTms != null && (nfc.pocoTms.hasOriginal() || nfc.activeOrRecovery()))
+                    || SamsungHostRouting.hasPendingRestore(this)
                     || StPhoneNfcController.hasPendingRestore(this) || HonorStNfcController.hasPendingRestore(this)
                     || OppoNxpRawController.hasPendingRestore(this)
                     || (OnePlusRawRecovery.isTarget() && CardSession.getActiveCardId() != null)
@@ -1079,6 +1081,13 @@ public final class MainActivity extends Activity {
                     || (XiaomiNfcController.isTargetDevice() && CardSession.getActiveCardId() != null)) {
                 rawMode.setEnabled(false);
             }
+        }
+        boolean profileSupported = OemNfcController.inspectCapabilities(this).androidOemExtension
+                || rawAvailable;
+        if (profileSupported) {
+            MenuItem profileItem = popup.getMenu().add(
+                    Menu.NONE, MENU_NFC_PROFILE, Menu.NONE, R.string.menu_nfc_profile);
+            profileItem.setEnabled(!nfc.activeOrRecovery());
         }
         popup.getMenu().add(
                 Menu.NONE, MENU_NFC_DIAGNOSTICS, Menu.NONE, R.string.menu_nfc_diagnostics);
@@ -1105,6 +1114,8 @@ public final class MainActivity extends Activity {
                 } else {
                     confirmRawModeEnable();
                 }
+            } else if (item.getItemId() == MENU_NFC_PROFILE) {
+                showNfcProfileDialog();
             } else if (item.getItemId() == MENU_NFC_DIAGNOSTICS) {
                 showNfcDiagnostics();
             } else if (item.getItemId() == MENU_IMPORT_CSV) {
@@ -1330,7 +1341,9 @@ public final class MainActivity extends Activity {
         StringBuilder summary = new StringBuilder("Emula ")
                 .append(BuildConfig.VERSION_NAME).append(" (")
                 .append(BuildConfig.VERSION_CODE).append(")\nForce raw mode: ")
-                .append(isRawModeForced()).append("\n\nDEVICE\n")
+                .append(isRawModeForced())
+                .append("\nNFC profile: ").append(NfcProfileOverride.describe(NfcProfileOverride.read(this)))
+                .append("\n\nDEVICE\n")
                 .append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
                 .append("Android ").append(Build.VERSION.RELEASE)
                 .append(" / API ").append(Build.VERSION.SDK_INT)
@@ -1373,6 +1386,7 @@ public final class MainActivity extends Activity {
                 .append(" (").append(BuildConfig.VERSION_CODE).append(")\n")
                 .append("NFC enabled: ").append(isNfcEnabled(this))
                 .append('\n').append("Force raw mode: ").append(isRawModeForced())
+                .append('\n').append("NFC profile: ").append(NfcProfileOverride.describe(NfcProfileOverride.read(this)))
                 .append("\n\nDEVICE\n")
                 .append("Build.MANUFACTURER: ").append(Build.MANUFACTURER).append('\n')
                 .append("Build.MODEL: ").append(Build.MODEL).append('\n')
@@ -2255,6 +2269,31 @@ public final class MainActivity extends Activity {
     private boolean hasWriteSecureSettings() {
         return checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
                 == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void showNfcProfileDialog() {
+        String current = NfcProfileOverride.read(this);
+        AppDialogs.Builder builder = new AppDialogs.Builder(this)
+                .setTitle(R.string.nfc_profile_dialog_title)
+                .setMessage(R.string.nfc_profile_dialog_message)
+                .setNegativeButton(R.string.action_cancel, null);
+        addNfcProfileChoice(builder, current, NfcProfileOverride.DEFAULT,
+                R.string.nfc_profile_default, R.string.nfc_profile_default_desc);
+        addNfcProfileChoice(builder, current, NfcProfileOverride.MIFARE_ISO_DEP,
+                R.string.nfc_profile_mifare, R.string.nfc_profile_mifare_desc);
+        addNfcProfileChoice(builder, current, NfcProfileOverride.CTS_TYPE_4A,
+                R.string.nfc_profile_iso_dep, R.string.nfc_profile_iso_dep_desc);
+        builder.show();
+    }
+
+    private void addNfcProfileChoice(AppDialogs.Builder builder, String current,
+            String value, int labelRes, int descRes) {
+        String label = getString(labelRes);
+        if (value.equals(current)) {
+            label = getString(R.string.nfc_profile_selected_format, label);
+        }
+        builder.addChoice(label, getString(descRes), false,
+                () -> NfcProfileOverride.write(this, value));
     }
 
     private boolean isRawModeForced() {
