@@ -26,6 +26,7 @@
 | --- | --- |
 | `wear/…/WatchActivity`, `WatchCardSwipe` | Card list, gestures, editor, setup and diagnostics. |
 | `WatchActivationPolicy`, `WatchHardwareBackend` | Watch capabilities, activation, readback and recovery. |
+| `WatchNfcAProfile`, `WatchNfcAProfileTest` | Galaxy Watch7 automatic 4-byte path for app and tile. Save all nine parameters, change NFCID1 and only bit 0 of NFCC_CONFIG_CONTROL as needed, verify after polling resumes and restore the snapshot. |
 | `WatchCardTileService`, `WatchTileLayout`, `WatchTileAction` | Wear tile, saved-card selection and replay-safe actions. |
 | `WatchNfcRuntime`, `WatchNfcSession`, `WatchSessionStore`, `WatchStopAlarm` | Shared watch NFC queue, durable session and optional timed restoration. |
 | `app/…/WatchCardSender`, `WatchCardPacket`, `LocalWatchLink` | Paired Bluetooth card transfer, acknowledgements and optional color exchange. |

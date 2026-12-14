@@ -170,6 +170,10 @@ final class RawNciCodec {
     }
 
     static Map<Integer, byte[]> parseGetConfigResponse(byte[] response) {
+        return parseGetConfigResponse(response, false);
+    }
+
+    static Map<Integer, byte[]> parseGetConfigResponse(byte[] response, boolean strict) {
         if (response == null || response.length == 0) {
             throw new IllegalArgumentException("empty response");
         }
@@ -195,9 +199,11 @@ final class RawNciCodec {
                 throw new IllegalArgumentException(String.format(Locale.US,
                         "truncated value for parameter 0x%02X", id));
             }
+            if (strict && values.containsKey(id)) throw new IllegalArgumentException("Duplicate NFC parameter");
             values.put(id, Arrays.copyOfRange(response, offset, offset + length));
             offset += length;
         }
+        if (strict && offset != response.length) throw new IllegalArgumentException("Trailing GET_CONFIG data");
         return values;
     }
 

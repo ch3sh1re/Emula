@@ -2,7 +2,11 @@ package dev.dunno.emula;
 
 /** Durable transaction boundary; no Android dependency, so failure ordering is unit tested. */
 final class WatchNfcSession {
-    enum Path { OEM, RAW }
+    enum Path {
+        OEM, RAW, WATCH_NFC_A;
+
+        boolean isRaw() { return this != OEM; }
+    }
 
     static final class Pending {
         final Path path;
@@ -39,8 +43,13 @@ final class WatchNfcSession {
         void clear() throws Exception;
     }
 
+    static final class BeforeWriteFailure extends Exception {
+        BeforeWriteFailure(Exception cause) { super(cause); }
+    }
+
     interface Backend {
-        String snapshot() throws Exception;
+        boolean hasOem();
+        String snapshot(Path path, byte[] uid) throws Exception;
         void activate(Path path, byte[] uid, String snapshot) throws Exception;
         void restore(Pending pending) throws Exception;
     }
@@ -68,8 +77,18 @@ final class WatchNfcSession {
         if (path == Path.RAW && !rawConsent) {
             throw new IllegalStateException("Allow raw on the current firmware first");
         }
-        String snapshot = path == Path.RAW ? backend.snapshot() : "";
-        if (path == Path.RAW && (snapshot == null || snapshot.isEmpty())) {
+        String snapshot = "";
+        if (path.isRaw()) {
+            try {
+                snapshot = backend.snapshot(path, uid);
+            } catch (Exception failure) {
+                // Only a read-only failure can safely switch paths before creating the recovery record.
+                if (path != Path.WATCH_NFC_A || failure instanceof InterruptedException
+                        || Thread.currentThread().isInterrupted() || !backend.hasOem()) throw failure;
+                path = Path.OEM;
+            }
+        }
+        if (path.isRaw() && (snapshot == null || snapshot.isEmpty())) {
             throw new IllegalStateException("Could not save the original NFC configuration");
         }
         Pending pending = new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed);
@@ -80,7 +99,7 @@ final class WatchNfcSession {
         } catch (Throwable failure) {
             boolean interrupted = Thread.interrupted();
             try {
-                backend.restore(pending);
+                if (!(failure instanceof BeforeWriteFailure)) backend.restore(pending);
                 store.clear();
             } catch (Throwable rollbackFailure) {
                 failure.addSuppressed(rollbackFailure); // Keep the pending snapshot for retry.

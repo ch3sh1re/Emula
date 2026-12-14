@@ -16,12 +16,14 @@ final class WatchNfcRuntime {
 
     private WatchNfcRuntime() {}
 
-    static WatchNfcSession.Path path(Context context) {
+    static WatchNfcSession.Path path(Context context, int uidLength) {
+        boolean watch7 = RawNfcDeviceCatalog.isGalaxyWatch7(Build.MANUFACTURER, Build.MODEL);
         return WatchActivationPolicy.select(Build.VERSION.SDK_INT,
                 context.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
                 OemNfcController.inspectCapabilities(context).androidOemExtension,
                 LegacyNfcDiagnostics.isRawNciApiAvailable(context),
-                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context)));
+                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(
+                        watch7 ? context.getApplicationContext() : context)), watch7, uidLength);
     }
 
     static boolean hasRawConsent(Context context) {

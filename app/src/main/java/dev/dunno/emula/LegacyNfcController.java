@@ -894,7 +894,7 @@ final class LegacyNfcController {
         }
     }
 
-    private static final class RawNciSession implements AutoCloseable, ConfigurationIo {
+    static final class RawNciSession implements AutoCloseable, ConfigurationIo {
         final NfcAdapter adapter;
         final Method sendMethod;
         final Method unregisterMethod;
@@ -1060,7 +1060,8 @@ final class LegacyNfcController {
             byte[] response = send(CORE_GET_CONFIG_OID, payload, request);
             requireControllerSuccess("CORE_GET_CONFIG", response, request);
             try {
-                return RawNciCodec.parseGetConfigResponse(response);
+                return RawNciCodec.parseGetConfigResponse(response,
+                        candidate == RawOperationReport.Candidate.WATCH_NFC_A);
             } catch (IllegalArgumentException malformed) {
                 request.failure = "malformed GET_CONFIG response: " + malformed.getMessage();
                 throw new IllegalStateException(request.failure, malformed);

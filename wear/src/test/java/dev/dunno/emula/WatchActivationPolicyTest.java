@@ -5,6 +5,23 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class WatchActivationPolicyTest {
+    @Test public void watch7IsAutomaticOnlyForShortUidsAndRecoverableRawAccess() {
+        for (String model : new String[] {"SM-L300", "SM-L305F", "SM-L310", "SM-L315U"}) {
+            assertTrue(RawNfcDeviceCatalog.isGalaxyWatch7("Samsung", model));
+        }
+        assertFalse(RawNfcDeviceCatalog.isGalaxyWatch7("Samsung", "SM-L355F"));
+        assertFalse(RawNfcDeviceCatalog.isGalaxyWatch7("Samsung", "SM-L3100"));
+        assertFalse(RawNfcDeviceCatalog.isGalaxyWatch7("Google", "SM-L310"));
+        assertEquals(WatchNfcSession.Path.WATCH_NFC_A, WatchActivationPolicy.select(
+                35, true, true, true, true, true, 4));
+        assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(
+                35, true, true, true, false, true, 4));
+        assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(
+                35, true, true, true, true, true, 7));
+        assertNull(WatchActivationPolicy.select(35, false, true, true, true, true, 4));
+        assertNull(WatchActivationPolicy.select(34, true, true, true, true, true, 4));
+    }
+
     private static byte[] parameters(OemNfcController.EmulationProfile profile) {
         return new byte[] {profile.bitFrameSdd, profile.platformConfig, profile.selInfo, profile.rats};
     }

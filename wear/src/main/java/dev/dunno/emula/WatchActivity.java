@@ -555,7 +555,7 @@ public final class WatchActivity extends Activity {
             if (current != null && current.active && current.cardId.equals(card.id)) return null;
             if (!UidCodec.isSupportedLength(card.uid.length)) throw new IllegalArgumentException(getString(R.string.uid_error));
             requireNfc();
-            WatchNfcSession.Path path = activationPath();
+            WatchNfcSession.Path path = WatchNfcRuntime.path(this, card.uid.length);
             if (path == null) {
                 throw new WatchUiError.Condition(WatchUiError.OEM_UNAVAILABLE,
                         getString(R.string.emulation_unavailable));
@@ -569,10 +569,6 @@ public final class WatchActivity extends Activity {
             session.activate(card.id, card.uid, path, rawConsent);
             return getString(R.string.active);
         }, () -> { if (consentRequired[0]) confirmExperimentalRaw(card); }, requested);
-    }
-
-    private WatchNfcSession.Path activationPath() {
-        return WatchNfcRuntime.path(this);
     }
 
     private boolean hasRawConsent() {
@@ -1158,7 +1154,7 @@ public final class WatchActivity extends Activity {
                 .append("\nExperimental raw consent for current firmware: ").append(hasRawConsent())
                 .append("\nRaw NCI API: ").append(LegacyNfcDiagnostics.isRawNciApiAvailable(this))
                 .append("\nPolling method (foreground): ").append(LegacyNfcController.pollingMethod(this))
-                .append("\nAvailable activation path: ").append(activationPath())
+                .append("\nAvailable activation path (4 bytes): ").append(WatchNfcRuntime.path(this, 4))
                 .append("\n\n").append(OemNfcController.inspectCapabilities(this).format(true));
         for (String feature : new String[] {"android.hardware.type.watch", "android.hardware.nfc",
                 "android.hardware.nfc.hce", "android.hardware.nfc.hcef", "android.hardware.nfc.ese"}) {

@@ -139,7 +139,7 @@ public final class WatchCardTileService extends TileService {
         try {
             WatchNfcRuntime.requireNfc(context, NfcAdapter.getDefaultAdapter(context));
             if (tap.kind == WatchTileAction.Kind.STOP) {
-                if (pending.path == WatchNfcSession.Path.RAW
+                if (pending.path.isRaw()
                         && "UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context))) {
                     throw new IllegalStateException(getString(R.string.tile_foreground));
                 }
@@ -149,7 +149,7 @@ public final class WatchCardTileService extends TileService {
                 if (keyguard != null && keyguard.isDeviceLocked()) {
                     throw new IllegalStateException(getString(R.string.tile_unlock));
                 }
-                WatchNfcSession.Path path = WatchNfcRuntime.path(context);
+                WatchNfcSession.Path path = WatchNfcRuntime.path(context, card.uid.length);
                 boolean consent = WatchNfcRuntime.hasRawConsent(context);
                 if (path == null || (path == WatchNfcSession.Path.RAW && !consent)) {
                     throw new IllegalStateException(getString(R.string.tile_foreground));
