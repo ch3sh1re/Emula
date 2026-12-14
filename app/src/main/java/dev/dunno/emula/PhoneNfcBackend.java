@@ -180,7 +180,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             if (!recoveryPending()) return true;
         }
         boolean rawPending = legacy.getBoolean("pending_restore", false);
-        if (rawPending || SamsungHostRouting.hasPendingRestore(context)) {
+        boolean samsungRoutingPending = SamsungHostRouting.hasPendingRestore(context);
+        if (rawPending || (samsungRoutingPending && (settings.getBoolean("force_raw_mode", false)
+                || !OemNfcController.isUidEmulationSupported(context)))) {
             requireReady();
             boolean unverified = legacy.getBoolean("pending_unverified", false);
             if (rawPending && (!LegacyNfcDiagnostics.isRawNciApiAvailable(context) || (!unverified
@@ -189,6 +191,16 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             }
             rawChange(null, RawOperationReport.Operation.STARTUP_PENDING_RESTORE, unverified, false);
             return true;
+        }
+        if (samsungRoutingPending) {
+            requireReady();
+            try {
+                OemNfcController.restoreDefaults(context, OemOperationReport.Operation.STARTUP_RESTORE);
+                saveLegacy(false, false, null, false);
+                return true;
+            } catch (Throwable error) {
+                throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, false, error);
+            }
         }
         if (OppoNxpRawController.hasPendingRestore(context)) {
             requireReady();
@@ -278,7 +290,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         // Restoration remains available even when an initial experimental activation failed
         // before firmware consent could be remembered.
         if (card == null && (legacy.getBoolean("pending_restore", false)
-                || SamsungHostRouting.hasPendingRestore(context))) {
+                || (SamsungHostRouting.hasPendingRestore(context)
+                        && (settings.getBoolean("force_raw_mode", false)
+                                || !OemNfcController.isUidEmulationSupported(context))))) {
             rawChange(null, RawOperationReport.Operation.DEACTIVATE,
                     legacy.getBoolean("pending_unverified", false), false);
             return;

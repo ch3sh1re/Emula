@@ -21,6 +21,8 @@ final class OemNfcController {
             (byte) 0x20, PIXEL_PROFILE.rats);
     private static final EmulationProfile CTS_TYPE_4A_PROFILE = new EmulationProfile(
             "cts-type-4a", (byte) 0x06, (byte) 0x0C, (byte) 0x20, (byte) 0x40);
+    private static final EmulationProfile MIFARE_ISO_DEP_PROFILE = new EmulationProfile(
+            "mifare-iso-dep", (byte) 0x04, (byte) 0x00, (byte) 0x28, (byte) 0x40);
 
     private static volatile OemOperationReport lastOperationReport;
 
@@ -195,8 +197,36 @@ final class OemNfcController {
                 throw unavailable;
             }
             EmulationProfile profile = resolveProfile(Build.MANUFACTURER,
-                    context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH));
-            applyAndroidProfile(api, uid, enable, profile, null, report);
+                    context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH),
+                    NfcProfileOverride.read(context));
+            if (enable) {
+                applyAndroidProfile(api, uid, true, profile, null, report);
+                try {
+                    SamsungHostRouting.activate(context, adapter, report);
+                } catch (Throwable routingFailure) {
+                    report.rollbackAttempted = true;
+                    try {
+                        applyAndroidProfile(api, uid, false, profile, null,
+                                new OemOperationReport(OemOperationReport.Operation.DEACTIVATE));
+                    } catch (Throwable rollbackError) {
+                        routingFailure.addSuppressed(rollbackError);
+                    }
+                    if (SamsungHostRouting.hasPendingRestore(context)) {
+                        try {
+                            SamsungHostRouting.restore(context, adapter, report, () -> null);
+                        } catch (Throwable routeRestoreError) {
+                            routingFailure.addSuppressed(routeRestoreError);
+                        }
+                    }
+                    throw routingFailure;
+                }
+            } else {
+                final OemOperationReport activeReport = report;
+                SamsungHostRouting.restore(context, adapter, activeReport, () -> {
+                    applyAndroidProfile(api, uid, false, profile, null, activeReport);
+                    return null;
+                });
+            }
         } catch (Throwable failure) {
             report.failure = describe(failure);
             if (report.path == OemOperationReport.Path.ST_VENDOR_HCE && !"FAILED".equals(report.stage)) {
@@ -273,6 +303,17 @@ final class OemNfcController {
     }
 
     static EmulationProfile resolveProfile(String manufacturer, boolean watch) {
+        return resolveProfile(manufacturer, watch, NfcProfileOverride.DEFAULT);
+    }
+
+    static EmulationProfile resolveProfile(String manufacturer, boolean watch, String override) {
+        String normalized = NfcProfileOverride.normalize(override);
+        if (NfcProfileOverride.MIFARE_ISO_DEP.equals(normalized)) {
+            return MIFARE_ISO_DEP_PROFILE;
+        }
+        if (NfcProfileOverride.CTS_TYPE_4A.equals(normalized)) {
+            return CTS_TYPE_4A_PROFILE;
+        }
         if (!"google".equalsIgnoreCase(manufacturer)) {
             return CTS_TYPE_4A_PROFILE;
         }
