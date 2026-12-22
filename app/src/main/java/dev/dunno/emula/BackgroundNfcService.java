@@ -19,8 +19,12 @@ import android.os.IBinder;
 /** User-started NFC interaction. Kept foreground only while work/activation/recovery remains. */
 public final class BackgroundNfcService extends Service {
     private static final String CHANNEL = "nfc_control";
+    private static final String ERRORS = "nfc_errors";
     private static final int ONGOING = 201;
     private static final int FAILURE = 202;
+    private static final int RECOVERY = 203;
+    private String recoveryDetail;
+    private boolean recoveryPosted;
     private PhoneNfcRuntime runtime;
     private boolean ready;
     private boolean promoted;
@@ -63,7 +67,7 @@ public final class BackgroundNfcService extends Service {
             state.syncLockCard(keyguard);
             return null;
         }, (ignored, failure) -> {
-            if (failure != null) finished(null, failure);
+            if (failure != null) showFailure(failure, runtime.session.lockCard() == null);
             else getSystemService(NotificationManager.class).cancel(FAILURE);
         });
     }
@@ -93,12 +97,14 @@ public final class BackgroundNfcService extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                 getString(R.string.background_channel), NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(ERRORS,
+                getString(R.string.nfc_error_channel), NotificationManager.IMPORTANCE_HIGH));
         promote();
     }
 
     private boolean promote() {
         try {
-            startForeground(ONGOING, notification(getString(R.string.background_working), false),
+            startForeground(ONGOING, statusNotification(NfcNotificationState.SWITCHING, null),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             promoted = true;
             return true;
@@ -121,7 +127,13 @@ public final class BackgroundNfcService extends Service {
         QuickActionFeedback.cancelToast();
         runtime.serviceReady(this);
         String action = intent.getAction();
-        if (QuickAccess.action(this, "STOP_CARD").equals(action)) {
+        if (QuickAccess.action(this, "RETRY_RESTORE").equals(action)) {
+            if (!runtime.isBusy()) {
+                runtime.submit(true, PhoneNfcSession::retryRestore, (restored, failure) -> {
+                    if (failure != null || Boolean.TRUE.equals(restored)) finished(null, failure);
+                });
+            }
+        } else if (QuickAccess.action(this, "STOP_CARD").equals(action)) {
             runtime.submit(true, state -> { state.change(null, false); return null; }, this::finished);
         } else if (QuickAccess.action(this, "TOGGLE_CARD").equals(action)) {
             String id = QuickAccess.cardId(this, intent);
@@ -135,13 +147,21 @@ public final class BackgroundNfcService extends Service {
         return START_NOT_STICKY;
     }
 
+    private void showFailure(Throwable failure, boolean autoStopped) {
+        String message = PhoneNfcRuntime.message(this, failure);
+        QuickActionFeedback.show(this, message, true);
+        if (runtime.session.backend.activeId() == null && runtime.session.backend.recoveryPending()) {
+            recoveryDetail = message;
+            recoveryPosted = false;
+        } else {
+            int title = autoStopped ? R.string.nfc_auto_error : R.string.nfc_status_error;
+            notifyIfAllowed(FAILURE, errorNotification(title, message, false));
+        }
+    }
+
     private void finished(Void ignored, Throwable failure) {
         if (failure != null) {
-            String message = PhoneNfcRuntime.message(this, failure);
-            QuickActionFeedback.show(this, message, true);
-            notifyIfAllowed(FAILURE,
-                    Notification.Builder.recoverBuilder(this, notification(message, false))
-                            .setOngoing(false).build());
+            showFailure(failure, false);
         } else {
             getSystemService(NotificationManager.class).cancel(FAILURE);
             // A burst is still serialized; report the final state instead of queuing
@@ -164,7 +184,24 @@ public final class BackgroundNfcService extends Service {
         if (!runtime.isBusy() && automatic != null && locked() != runtime.activeOrRecovery()) {
             main.post(reconcile);
         }
-        if (!runtime.isBusy() && !runtime.activeOrRecovery() && automatic == null) {
+        String activeId = runtime.session.backend.activeId();
+        NfcNotificationState state = NfcNotificationState.resolve(runtime.isBusy(), automatic != null,
+                activeId != null, runtime.session.backend.recoveryPending());
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (state == NfcNotificationState.RECOVERY) {
+            if (!recoveryPosted) {
+                manager.cancel(FAILURE);
+                String warning = getString(R.string.background_recovery);
+                String detail = recoveryDetail == null ? warning
+                        : getString(R.string.nfc_recovery_detail, warning, recoveryDetail);
+                recoveryPosted = notifyIfAllowed(RECOVERY, errorNotification(R.string.nfc_status_recovery, detail, true));
+            }
+        } else if (state != NfcNotificationState.SWITCHING) {
+            manager.cancel(RECOVERY);
+            recoveryPosted = false;
+            recoveryDetail = null;
+        }
+        if (state == NfcNotificationState.IDLE) {
             ready = false;
             promoted = false;
             runtime.serviceGone(this);
@@ -172,36 +209,78 @@ public final class BackgroundNfcService extends Service {
             stopSelf();
             return;
         }
-        SavedCard card = QuickCardPolicy.find(CardStore.getCards(this), CardSession.getActiveCardId());
-        String message = runtime.isBusy() ? getString(R.string.background_working)
-                : card != null ? getString(R.string.card_active, card.name)
-                : automatic != null && !runtime.activeOrRecovery() ? getString(R.string.lock_waiting, automatic.name)
-                : getString(R.string.background_recovery);
-        notifyIfAllowed(ONGOING, notification(message, true));
+        SavedCard card = activeId == null ? automatic : QuickCardPolicy.find(CardStore.getCards(this), activeId);
+        notifyIfAllowed(ONGOING, statusNotification(state, card));
     }
 
-    private void notifyIfAllowed(int id, Notification notification) {
+    private boolean notifyIfAllowed(int id, Notification notification) {
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             getSystemService(NotificationManager.class).notify(id, notification);
+            return true;
         }
+        return false;
     }
 
-    private Notification notification(String message, boolean stopAction) {
+    private Notification.Builder base(String channel, int title, String message) {
         Intent open = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_card_24).setContentTitle(getString(R.string.app_name))
+        return new Notification.Builder(this, channel)
+                .setSmallIcon(R.drawable.ic_card_24).setContentTitle(getString(title))
                 .setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message))
                 .setContentIntent(QuickAccess.pending(this, open, 201))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setOnlyAlertOnce(true);
+    }
+
+    private Notification statusNotification(NfcNotificationState state, SavedCard card) {
+        String name = card == null ? getString(R.string.nfc_pass_unknown) : card.name;
+        int title = switch (state) {
+            case AUTO_PASS -> R.string.nfc_status_active;
+            case MANUAL_PASS -> R.string.nfc_status_pass;
+            case AUTO_STANDARD -> R.string.nfc_status_standard;
+            case RECOVERY -> R.string.nfc_status_recovery;
+            default -> R.string.nfc_status_working;
+        };
+        String message = switch (state) {
+            case AUTO_PASS, MANUAL_PASS -> name;
+            case AUTO_STANDARD -> getString(R.string.nfc_auto_waiting, name);
+            case RECOVERY -> getString(R.string.background_recovery);
+            default -> getString(R.string.background_working);
+        };
+        Notification.Builder builder = base(CHANNEL, title, message)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-                .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE);
-        if (stopAction) {
+                .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE);
+        if (state == NfcNotificationState.RECOVERY) {
+            builder.addAction(retryAction());
+        } else if (state != NfcNotificationState.SWITCHING) {
             PendingIntent stop = PendingIntent.getForegroundService(this, 202, command(this, null, true),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            builder.addAction(new Notification.Action.Builder(null, getString(R.string.background_stop), stop).build());
+            int label = state == NfcNotificationState.MANUAL_PASS ? R.string.background_stop : R.string.nfc_auto_stop;
+            builder.addAction(new Notification.Action.Builder(null, getString(label), stop).build());
         }
         return builder.build();
+    }
+
+    private Notification.Action retryAction() {
+        Intent retry = QuickAccess.authorize(this, new Intent(this, BackgroundNfcService.class)
+                .setAction(QuickAccess.action(this, "RETRY_RESTORE")));
+        PendingIntent pending = PendingIntent.getForegroundService(this, RECOVERY, retry,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(null, getString(R.string.nfc_retry), pending).build();
+    }
+
+    private Notification errorNotification(int title, String message, boolean retry) {
+        Intent diagnostics = QuickAccess.authorize(this, new Intent(this, MainActivity.class)
+                .setAction(QuickAccess.action(this, "NFC_DIAGNOSTICS"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        PendingIntent open = QuickAccess.pending(this, diagnostics, 204);
+        Notification.Builder builder = base(ERRORS, title, message)
+                .setCategory(Notification.CATEGORY_ERROR).setContentIntent(open)
+                .setOngoing(retry).setAutoCancel(!retry);
+        if (retry) builder.addAction(retryAction());
+        return builder.addAction(new Notification.Action.Builder(null,
+                getString(R.string.nfc_diagnostics_action), open).build()).build();
     }
 
     @Override public void onDestroy() {

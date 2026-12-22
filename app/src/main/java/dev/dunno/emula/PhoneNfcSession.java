@@ -53,7 +53,7 @@ final class PhoneNfcSession {
         lockCard = null;
         initialize();
         if (!initialized) throw new Failure(Reason.DISABLED);
-        if (backend.activeId() != null) backend.change(null, false);
+        if (backend.activeId() != null) deactivate();
         if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
         lockCard = card;
     }
@@ -67,7 +67,7 @@ final class PhoneNfcSession {
             if (!locked) {
                 if (active != null || backend.recoveryPending()) {
                     if (active == null) initialize();
-                    else backend.change(null, false);
+                    else deactivate();
                     if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
                 }
             } else if (active == null) {
@@ -83,6 +83,24 @@ final class PhoneNfcSession {
     }
 
     PhoneNfcSession(Backend backend) { this.backend = backend; }
+
+    private void deactivate() throws Exception {
+        try {
+            backend.change(null, false);
+        } catch (Exception failure) {
+            // An unverified restore has a durable snapshot but no trustworthy active UID.
+            if (backend.recoveryPending()) backend.forgetActive();
+            throw failure;
+        }
+    }
+
+    boolean retryRestore() throws Exception {
+        // A notification can outlive its session. Never stop a subsequently selected card.
+        if (lockCard != null || backend.activeId() != null || !backend.recoveryPending()) return false;
+        initialize();
+        if (!initialized || backend.recoveryPending()) throw new Failure(Reason.BUSY);
+        return true;
+    }
 
     void initialize() throws Exception {
         if (!needsInitialization()) return;
@@ -128,7 +146,8 @@ final class PhoneNfcSession {
         initialize();
         SavedCard card = selected(id);
         backend.remember(card);
-        backend.change(QuickCardPolicy.deactivate(card, backend.activeId()) ? null : card, false);
+        if (QuickCardPolicy.deactivate(card, backend.activeId())) deactivate();
+        else backend.change(card, false);
     }
 
     void change(String id, boolean confirmed) throws Exception {
@@ -144,7 +163,8 @@ final class PhoneNfcSession {
             card = selected(id);
             backend.remember(card);
         }
-        backend.change(card, confirmed);
+        if (card == null) deactivate();
+        else backend.change(card, confirmed);
     }
 
     void beforeDelete(String id) throws Exception {

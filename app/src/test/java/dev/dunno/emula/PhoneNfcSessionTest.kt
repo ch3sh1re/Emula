@@ -67,9 +67,40 @@ class PhoneNfcSessionTest {
         backend.changeFails = true
         assertThrows(IllegalStateException::class.java) { session.syncLockCard(false) }
         assertTrue(backend.pending)
+        assertNull(backend.active)
         assertNull(session.lockCard())
         session.syncLockCard(true)
         assertEquals(3, backend.calls.size)
+        backend.initializationFails = true
+        assertThrows(IllegalStateException::class.java) { session.retryRestore() }
+        assertTrue(backend.pending)
+        backend.initializationFails = false
+        assertTrue(session.retryRestore())
+        assertFalse(backend.pending)
+        assertNull(session.lockCard())
+        assertFalse(session.retryRestore())
+        assertEquals(5, backend.calls.size)
+    }
+
+    @Test fun staleRetryDoesNotDeactivateANewerCardOrArmedSession() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        assertFalse(session.retryRestore())
+        assertNotNull(session.lockCard())
+        session.change(first.id, false)
+        backend.pending = true
+        assertFalse(session.retryRestore())
+        assertEquals(first.id, backend.active)
+        assertEquals(listOf("restore", "change:first:false"), backend.calls)
+    }
+
+    @Test fun retryCannotReportSuccessWhenInitializationIsUnavailable() {
+        val backend = Backend(listOf(first)).apply { pending = true; initializationReady = false }
+        val session = PhoneNfcSession(backend)
+        assertThrows(PhoneNfcSession.Failure::class.java) { session.retryRestore() }
+        assertTrue(backend.pending)
+        assertEquals(listOf("restore"), backend.calls)
     }
 
     @Test fun editedOrDeletedCardCannotBeReactivatedOnLock() {

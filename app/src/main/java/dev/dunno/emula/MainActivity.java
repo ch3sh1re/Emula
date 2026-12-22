@@ -235,22 +235,37 @@ public final class MainActivity extends Activity {
                 || permissionDialog != null || nfcConsentDialog != null
                 || cardTransfer.hasPendingImport()));
         busy = nfc.isBusy();
-        if (!nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
+        boolean diagnostics = isNotificationDiagnostics(getIntent());
+        if (!diagnostics && !nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
 
         if (savedInstanceState != null
                 && savedInstanceState.getBoolean(STATE_EDITOR_OPEN, false)) {
             restoreCardEditor(savedInstanceState);
         }
-        if (savedInstanceState == null && !quickActions.handle(getIntent())) {
+        if (diagnostics) {
+            openNotificationDiagnostics();
+        } else if (savedInstanceState == null && !quickActions.handle(getIntent())) {
             cardTransfer.handleIntent(getIntent());
         }
+    }
+
+    private boolean isNotificationDiagnostics(Intent intent) {
+        return intent != null && QuickAccess.action(this, "NFC_DIAGNOSTICS").equals(intent.getAction())
+                && QuickAccess.trusted(this, intent);
+    }
+
+    private void openNotificationDiagnostics() {
+        setIntent(new Intent(this, MainActivity.class));
+        showNfcDiagnostics();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (quickActions.matches(intent) && cardTransfer.hasPendingImport()) {
+        if (isNotificationDiagnostics(intent)) {
+            openNotificationDiagnostics();
+        } else if (quickActions.matches(intent) && cardTransfer.hasPendingImport()) {
             showSnackbar(R.string.quick_finish_import);
         } else if (!quickActions.handle(intent)) {
             if (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_VIEW.equals(intent.getAction())) {
@@ -352,6 +367,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 703 && nfc != null) nfc.refresh();
         if (watchCardSender != null) watchCardSender.permissionResult(requestCode, grantResults);
         if (watchReportReceiver != null) watchReportReceiver.permissionResult(requestCode, grantResults);
     }

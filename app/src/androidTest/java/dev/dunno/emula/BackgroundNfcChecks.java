@@ -227,6 +227,21 @@ final class BackgroundNfcChecks {
             check(backend.restores == 2 && second.id.equals(backend.active), "Next explicit action must restore before activation");
             job(test, runtime, true, state -> { state.change(null, false); return null; }, false);
             await(test, () -> !runtime.serviceRunning(), "Final service shutdown");
+            job(test, runtime, true, state -> { state.toggle(first.id); return null; }, false);
+            backend.fail = true;
+            job(test, runtime, true, state -> { state.change(null, false); return null; }, true);
+            await(test, () -> notification(context, 203) != null, "Recovery alert");
+            android.app.Notification alert = notification(context, 203).getNotification();
+            check(backend.pending && backend.active == null && alert.actions.length == 2,
+                    "Unverified stop must offer retry and diagnostics instead of an active card");
+            check(context.getString(R.string.nfc_retry).contentEquals(alert.actions[0].title),
+                    "First recovery action must retry restoration");
+            backend.fail = false;
+            int beforeRetry = backend.restores;
+            alert.actions[0].actionIntent.send();
+            await(test, () -> !runtime.isBusy() && !backend.pending && !runtime.serviceRunning()
+                    && notification(context, 203) == null, "Retry restores and removes the alert");
+            check(backend.restores == beforeRetry + 1, "Retry must restore exactly once");
             check(mainOpened.get() == 1, "Only the explicit test launch may open MainActivity");
         } finally {
             PhoneNfcRuntime runtime = installed.get();
