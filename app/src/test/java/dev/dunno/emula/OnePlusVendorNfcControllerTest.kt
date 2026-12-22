@@ -7,27 +7,53 @@ import org.junit.Test
 
 class OnePlusVendorNfcControllerTest {
     @Test
-    fun vendorPathPreservesCph2747Compatibility() {
-        assertTrue(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2747"))
-        assertTrue(OnePlusVendorNfcController.isTargetDevice(37, "oneplus", "cph2747"))
+    fun regionalOnePlus15ModelsUseAutoAndVendorHceOnAndroid16() {
+        for (model in listOf("CPH2745", "CPH2747", "CPH2749")) {
+            assertTrue(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, "OP611FL1"))
+            assertTrue(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", model, "OP611FL1"))
+            assertTrue(OnePlusVendorNfcController.supportsLockCard(36, "oneplus", model.lowercase(), "op611fl1"))
+            for (sdk in listOf(35, 37)) {
+                assertFalse(OnePlusVendorNfcController.supportsLockCard(sdk, "OnePlus", model, "OP611FL1"))
+            }
+            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OPPO", model, "OP611FL1"))
+            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, "OP5D55L1"))
+            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, null))
+        }
+    }
 
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(35, "OnePlus", "CPH2747"))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2745"))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OPPO", "CPH2747"))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, null, null))
+    @Test
+    fun autoDoesNotExtendToOtherOnePlusModelsOrChineseFirmwareIdentity() {
+        for (model in listOf("CPH2707", "CPH2767", "CPH2769", "PLK110", null)) {
+            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, "OP611FL1"))
+        }
+        for (model in listOf("CPH2745", "CPH2749")) {
+            assertFalse(OnePlusVendorNfcController.isTargetDevice(37, "OnePlus", model, "OP611FL1"))
+            assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", model, "other"))
+        }
+    }
+
+    @Test
+    fun vendorPathPreservesCph2747Compatibility() {
+        assertTrue(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2747", null))
+        assertTrue(OnePlusVendorNfcController.isTargetDevice(37, "oneplus", "cph2747", null))
+
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(35, "OnePlus", "CPH2747", null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2745", null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OPPO", "CPH2747", null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, null, null, null))
     }
 
     @Test
     fun cph2707UsesVendorPathOnlyOnOnePlusAndroid16OrNewer() {
-        assertTrue(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2707"))
-        assertTrue(OnePlusVendorNfcController.isTargetDevice(37, "oneplus", "cph2707"))
+        assertTrue(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2707", null))
+        assertTrue(OnePlusVendorNfcController.isTargetDevice(37, "oneplus", "cph2707", null))
 
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(35, "OnePlus", "CPH2707"))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OPPO", "CPH2707"))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "Google", "CPH2707"))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, null, "CPH2707"))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", null))
-        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2709"))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(35, "OnePlus", "CPH2707", null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OPPO", "CPH2707", null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "Google", "CPH2707", null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, null, "CPH2707", null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", null, null))
+        assertFalse(OnePlusVendorNfcController.isTargetDevice(36, "OnePlus", "CPH2709", null))
     }
 
     @Test

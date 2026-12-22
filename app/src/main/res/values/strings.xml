@@ -205,6 +205,10 @@
     <string name="background_working">Updating NFC…</string>
     <string name="background_recovery">NFC needs restoration. Tap Deactivate to retry.</string>
     <string name="background_stop">Deactivate</string>
+    <string name="lock_enable">Emulate only when locked</string>
+    <string name="lock_disable">Turn off automatic emulation</string>
+    <string name="lock_badge">Auto</string>
+    <string name="lock_waiting">Standard NFC · %1$s activates on lock</string>
     <string name="background_approve_in_app">Open Emula to approve the NFC mode.</string>
     <string name="background_busy">Finish the current card operation, then try again.</string>
     <string name="background_unlock">Unlock the phone to activate a card.</string>

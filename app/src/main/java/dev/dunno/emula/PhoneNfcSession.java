@@ -25,6 +25,12 @@ final class PhoneNfcSession {
         void forgetActive();
         boolean initialize() throws Exception;
         void change(SavedCard card, boolean confirmed) throws Exception;
+        default void checkLockCard(SavedCard card) throws Exception {
+            throw new Failure(Reason.UNSUPPORTED);
+        }
+        default void activateLockCard(SavedCard card) throws Exception {
+            throw new Failure(Reason.UNSUPPORTED);
+        }
         Reason preflight(SavedCard card);
         boolean recoveryPending();
         default boolean flagOnlyBootCheckPending() { return false; }
@@ -35,6 +41,46 @@ final class PhoneNfcSession {
 
     final Backend backend;
     private boolean initialized;
+    // User opt-in lasts only for this process. Recovery snapshots remain durable.
+    private volatile SavedCard lockCard;
+
+    SavedCard lockCard() { return lockCard; }
+
+    void armLockCard(String id) throws Exception {
+        SavedCard card = selected(id);
+        if (card.sak != null) throw new Failure(Reason.SAK_UNAVAILABLE);
+        backend.checkLockCard(card);
+        lockCard = null;
+        initialize();
+        if (!initialized) throw new Failure(Reason.DISABLED);
+        if (backend.activeId() != null) backend.change(null, false);
+        if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
+        lockCard = card;
+    }
+
+    void syncLockCard(boolean locked) throws Exception {
+        SavedCard expected = lockCard;
+        if (expected == null) return;
+        try {
+            String active = backend.activeId();
+            if (active != null && !expected.id.equals(active)) throw new Failure(Reason.BUSY);
+            if (!locked) {
+                if (active != null || backend.recoveryPending()) {
+                    if (active == null) initialize();
+                    else backend.change(null, false);
+                    if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
+                }
+            } else if (active == null) {
+                if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
+                SavedCard card = selected(expected.id);
+                if (!card.hasSameUid(expected.uid) || card.sak != null) throw new Failure(Reason.MISSING);
+                backend.activateLockCard(card);
+            }
+        } catch (Exception failure) {
+            lockCard = null;
+            throw failure;
+        }
+    }
 
     PhoneNfcSession(Backend backend) { this.backend = backend; }
 
@@ -58,6 +104,7 @@ final class PhoneNfcSession {
     }
 
     void adapterOff() {
+        lockCard = null;
         initialized = false;
         backend.forgetActive(); // Recovery snapshots remain intact until an explicit operation.
     }
@@ -77,6 +124,7 @@ final class PhoneNfcSession {
 
     void toggle(String id) throws Exception {
         selected(id); // A stale launcher item must not trigger even startup controller writes.
+        lockCard = null;
         initialize();
         SavedCard card = selected(id);
         backend.remember(card);
@@ -85,6 +133,9 @@ final class PhoneNfcSession {
 
     void change(String id, boolean confirmed) throws Exception {
         SavedCard card = id == null ? null : selected(id);
+        boolean wasArmed = lockCard != null;
+        lockCard = null;
+        if (wasArmed && id == null && backend.activeId() == null && !backend.recoveryPending()) return;
         boolean restoring = needsInitialization();
         initialize();
         if (id == null && restoring && initialized
@@ -97,6 +148,7 @@ final class PhoneNfcSession {
     }
 
     void beforeDelete(String id) throws Exception {
+        if (lockCard != null && id.equals(lockCard.id)) lockCard = null;
         if (id.equals(backend.activeId())) backend.change(null, false);
     }
 
@@ -107,13 +159,13 @@ final class PhoneNfcSession {
     void beforeSave(String id, byte[] uid, Integer sak, boolean editSak) throws Exception {
         if (id == null) return;
         SavedCard current = selected(id);
-        if (id.equals(backend.activeId())
-                && (!current.hasSameUid(uid) || (editSak && !java.util.Objects.equals(current.sak, sak)))) {
-            backend.change(null, false);
+        if (!current.hasSameUid(uid) || (editSak && !java.util.Objects.equals(current.sak, sak))) {
+            beforeDelete(id);
         }
     }
 
     void beforeReplace() throws Exception {
+        lockCard = null;
         if (backend.activeId() != null) backend.change(null, false);
     }
 }

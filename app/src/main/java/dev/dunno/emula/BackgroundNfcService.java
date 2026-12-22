@@ -1,6 +1,12 @@
 package dev.dunno.emula;
 
 import android.app.Notification;
+import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -18,6 +24,49 @@ public final class BackgroundNfcService extends Service {
     private PhoneNfcRuntime runtime;
     private boolean ready;
     private boolean promoted;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable reconcile = this::syncLockCard;
+    // USER_PRESENT can be delayed or absent after biometric unlock. While the
+    // screen is on and the pass is active, check keyguard only (no NFC reads).
+    private final Runnable watchUnlock = new Runnable() {
+        @Override public void run() {
+            if (!ready || runtime.session.lockCard() == null || !runtime.activeOrRecovery()
+                    || !getSystemService(PowerManager.class).isInteractive()) return;
+            syncLockCard();
+            if (locked()) main.postDelayed(this, 350);
+        }
+    };
+    private final BroadcastReceiver screen = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (runtime.session.lockCard() == null) return;
+            // Screen broadcasts can precede the keyguard transition.
+            main.removeCallbacks(reconcile);
+            syncLockCard();
+            main.postDelayed(reconcile, 300);
+            main.postDelayed(reconcile, 1500);
+            main.removeCallbacks(watchUnlock);
+            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) main.postDelayed(watchUnlock, 350);
+        }
+    };
+
+    private boolean locked() {
+        return getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    void syncLockCard() {
+        if (!ready || runtime.isBusy() || runtime.readerBusy() || runtime.session.lockCard() == null) return;
+        if (locked() == runtime.activeOrRecovery()) return;
+        runtime.submit(true, state -> {
+            // Sample again on the NFC worker so stale broadcasts never toggle a card.
+            boolean keyguard = locked();
+            AppLog.info("Auto NFC keyguard=" + keyguard + " activeOrRecovery=" + runtime.activeOrRecovery());
+            state.syncLockCard(keyguard);
+            return null;
+        }, (ignored, failure) -> {
+            if (failure != null) finished(null, failure);
+            else getSystemService(NotificationManager.class).cancel(FAILURE);
+        });
+    }
 
     static Intent wakeIntent(Context context) {
         return QuickAccess.authorize(context, new Intent(context, BackgroundNfcService.class)
@@ -35,6 +84,12 @@ public final class BackgroundNfcService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         runtime = PhoneNfcRuntime.get(this);
+        if (PhoneNfcBackend.supportsLockCard()) {
+            IntentFilter events = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            events.addAction(Intent.ACTION_SCREEN_ON);
+            events.addAction(Intent.ACTION_USER_PRESENT);
+            registerReceiver(screen, events, RECEIVER_NOT_EXPORTED);
+        }
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                 getString(R.string.background_channel), NotificationManager.IMPORTANCE_LOW));
@@ -59,7 +114,7 @@ public final class BackgroundNfcService extends Service {
         // A new user command may arrive between idle stopSelf() and onDestroy().
         if (!promoted && !promote()) return START_NOT_STICKY;
         if (intent == null || !QuickAccess.trusted(this, intent)) {
-            if (!runtime.activeOrRecovery() && !runtime.isBusy()) stopSelf();
+            if (!runtime.activeOrRecovery() && !runtime.isBusy() && runtime.session.lockCard() == null) stopSelf();
             return START_NOT_STICKY;
         }
         ready = false;
@@ -100,7 +155,16 @@ public final class BackgroundNfcService extends Service {
 
     void renderState() {
         if (!ready) return;
-        if (!runtime.isBusy() && !runtime.activeOrRecovery()) {
+        SavedCard automatic = runtime.session.lockCard();
+        main.removeCallbacks(watchUnlock);
+        if (automatic != null && runtime.activeOrRecovery()
+                && getSystemService(PowerManager.class).isInteractive()) {
+            main.postDelayed(watchUnlock, 350);
+        }
+        if (!runtime.isBusy() && automatic != null && locked() != runtime.activeOrRecovery()) {
+            main.post(reconcile);
+        }
+        if (!runtime.isBusy() && !runtime.activeOrRecovery() && automatic == null) {
             ready = false;
             promoted = false;
             runtime.serviceGone(this);
@@ -111,6 +175,7 @@ public final class BackgroundNfcService extends Service {
         SavedCard card = QuickCardPolicy.find(CardStore.getCards(this), CardSession.getActiveCardId());
         String message = runtime.isBusy() ? getString(R.string.background_working)
                 : card != null ? getString(R.string.card_active, card.name)
+                : automatic != null && !runtime.activeOrRecovery() ? getString(R.string.lock_waiting, automatic.name)
                 : getString(R.string.background_recovery);
         notifyIfAllowed(ONGOING, notification(message, true));
     }
@@ -139,6 +204,13 @@ public final class BackgroundNfcService extends Service {
         return builder.build();
     }
 
-    @Override public void onDestroy() { runtime.serviceGone(this); super.onDestroy(); }
+    @Override public void onDestroy() {
+        ready = false;
+        main.removeCallbacks(reconcile);
+        main.removeCallbacks(watchUnlock);
+        if (PhoneNfcBackend.supportsLockCard()) unregisterReceiver(screen);
+        runtime.serviceGone(this);
+        super.onDestroy();
+    }
     @Override public IBinder onBind(Intent intent) { return null; }
 }

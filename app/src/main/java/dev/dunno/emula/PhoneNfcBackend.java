@@ -271,12 +271,34 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     @Override public void change(SavedCard card, boolean confirmed) throws Exception {
+        change(card, confirmed, false);
+    }
+
+    static boolean supportsLockCard() {
+        return OnePlusVendorNfcController.supportsLockCard(
+                Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
+    }
+
+    @Override public void checkLockCard(SavedCard card) throws Exception {
+        requireReady();
+        if (!supportsLockCard() || card.sak != null || settings.getBoolean("force_raw_mode", false)
+                || !OnePlusVendorNfcController.probe(context).isAvailable()) {
+            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UNSUPPORTED);
+        }
+    }
+
+    @Override public void activateLockCard(SavedCard card) throws Exception {
+        checkLockCard(card);
+        change(card, false, true);
+    }
+
+    private void change(SavedCard card, boolean confirmed, boolean vendorOnly) throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
         OemOperationReport previousOem = OemNfcController.getLastOperationReport();
         RawOperationReport previousRaw = LegacyNfcController.getLastOperationReport();
         boolean completed = false;
         try {
-            changeController(card, confirmed);
+            changeController(card, confirmed, vendorOnly);
             completed = true;
         } finally {
             if (card != null) {
@@ -290,7 +312,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         }
     }
 
-    private void changeController(SavedCard card, boolean confirmed) throws Exception {
+    private void changeController(SavedCard card, boolean confirmed, boolean vendorOnly) throws Exception {
         requireReady();
         if (manualSak.pending()) {
             try { manualSak.change(null, OemOperationReport.Operation.DEACTIVATE); }
@@ -300,7 +322,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         boolean customSak = card != null && card.sak != null;
         if (card != null && (legacy.getBoolean("manual_sak", false)
                 || (customSak && (activeId() != null || recoveryPending())))) {
-            changeController(null, false);
+            changeController(null, false, false);
             if (recoveryPending()) throw new IllegalStateException("Restore the previous NFC session first.");
         }
         if (customSak && (useOnePlusRawRecovery() || tryPocoTms() || useXiaomi() || useMotorolaRaw())) {
@@ -351,6 +373,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             if (motorolaRawChange(card)) return;
         }
         NfcActivationPolicy.Path path = path(card != null, confirmed);
+        if (vendorOnly && path != NfcActivationPolicy.Path.OEM) {
+            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UNSUPPORTED);
+        }
         if (customSak && path == NfcActivationPolicy.Path.OEM) {
             // The Android extension accepts a SAK even when the vendor's Auto path has a fixed profile.
             if (!OemNfcController.inspectCapabilities(context).androidOemExtension) {
@@ -410,7 +435,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 OemNfcController.restoreDefaults(context);
                 CardSession.clearActiveCard();
             } else {
-                OemNfcController.setCardEnabled(context, card.uid, true);
+                if (vendorOnly) OemNfcController.activateLockCard(context, card.uid);
+                else OemNfcController.setCardEnabled(context, card.uid, true);
                 CardSession.setActiveCardId(card.id);
             }
             OnePlusAndroidRecovery.observe(context, OemNfcController.getLastOperationReport());
@@ -422,7 +448,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             if (st != null && (st.path == OemOperationReport.Path.MOTOROLA_ST_VENDOR_HCE
                     || st.path == OemOperationReport.Path.HONOR_ST_VENDOR_HCE)
                     && Boolean.TRUE.equals(st.rollbackAttempted)) CardSession.clearActiveCard();
-            if (card != null && (error instanceof OemNfcController.MotorolaFallbackException
+            if (!vendorOnly && card != null && (error instanceof OemNfcController.MotorolaFallbackException
                     || error instanceof OemNfcController.HonorFallbackException
                     || error instanceof OemNfcController.OnePlusFallbackException)) {
                 NfcActivationPolicy.Path fallback = NfcActivationPolicy.choose(true, false,

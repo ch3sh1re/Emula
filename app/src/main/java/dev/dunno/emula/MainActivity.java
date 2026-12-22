@@ -106,6 +106,7 @@ public final class MainActivity extends Activity {
     private static final int MENU_TILE_CARD = 11;
     private static final int MENU_SEND_WATCH = 12;
     private static final int MENU_WATCH_REPORT = 13;
+    private static final int MENU_LOCK_CARD = 14;
     private static final long NFC_PROGRESS_STATUS_DELAY_MILLIS = 300;
     private static final long PERMISSION_CHECK_INTERVAL_MILLIS = 1_000;
     private static final long SNACKBAR_DURATION_MILLIS = 2_600;
@@ -982,9 +983,9 @@ public final class MainActivity extends Activity {
         top.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        if (active) {
+        if (active || isLockCard(card)) {
             TextView badge = new TextView(this);
-            badge.setText(R.string.card_state_in_use);
+            badge.setText(active ? R.string.card_state_in_use : R.string.lock_badge);
             badge.setTextColor(Color.WHITE);
             badge.setTextSize(10);
             badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1014,8 +1015,34 @@ public final class MainActivity extends Activity {
         return panel;
     }
 
+    private boolean isLockCard(SavedCard card) {
+        SavedCard automatic = nfc.session.lockCard();
+        return automatic != null && automatic.id.equals(card.id);
+    }
+
+    private void toggleLockCard(SavedCard card) {
+        boolean stop = isLockCard(card);
+        runNfcWork(true, getString(R.string.background_working), state -> {
+            if (stop) state.change(null, false);
+            else state.armLockCard(card.id);
+            return null;
+        }, (ignored, failure) -> {
+            if (failure != null) showNfcFailure(failure, stop);
+            else {
+                showIdleStatus();
+                showSnackbar(stop ? getString(R.string.standard_nfc_restored)
+                        : getString(R.string.lock_waiting, card.name));
+                requestNotificationPermissionIfNeeded();
+            }
+        });
+    }
+
     private void toggleCard(SavedCard card) {
         if (busy || readerMode) return;
+        if (isLockCard(card)) {
+            toggleLockCard(card);
+            return;
+        }
         QuickAccess.remember(this, card);
         if (QuickCardPolicy.deactivate(card, CardSession.getActiveCardId())) {
             setActiveCard(null, null, getString(R.string.progress_restore_standard_nfc));
@@ -1028,6 +1055,11 @@ public final class MainActivity extends Activity {
         if (busy || readerMode) return;
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(Menu.NONE, MENU_EDIT_CARD, Menu.NONE, R.string.menu_edit);
+        if (PhoneNfcBackend.supportsLockCard()) {
+            popup.getMenu().add(Menu.NONE, MENU_LOCK_CARD, Menu.NONE,
+                    isLockCard(card) ? R.string.lock_disable : R.string.lock_enable)
+                    .setEnabled(isLockCard(card) || (card.sak == null && !isRawModeForced()));
+        }
         boolean selectedForTile = card.id.equals(QuickAccess.lastCard(this));
         popup.getMenu().add(Menu.NONE, MENU_TILE_CARD, Menu.NONE,
                 selectedForTile ? R.string.quick_tile_card_selected : R.string.quick_use_for_tile)
@@ -1036,7 +1068,9 @@ public final class MainActivity extends Activity {
         popup.getMenu().add(1, MENU_DELETE_CARD, Menu.NONE, R.string.menu_delete);
         popup.getMenu().setGroupDividerEnabled(true);
         popup.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == MENU_EDIT_CARD) {
+            if (item.getItemId() == MENU_LOCK_CARD) {
+                toggleLockCard(card);
+            } else if (item.getItemId() == MENU_EDIT_CARD) {
                 showCardEditor(card);
             } else if (item.getItemId() == MENU_DELETE_CARD) {
                 confirmDelete(card);
@@ -1075,7 +1109,7 @@ public final class MainActivity extends Activity {
                     Menu.NONE, MENU_RAW_MODE, Menu.NONE, R.string.menu_raw_mode);
             rawMode.setCheckable(true);
             rawMode.setChecked(rawOnly || isRawModeForced());
-            rawMode.setEnabled(!rawOnly);
+            rawMode.setEnabled(!rawOnly && nfc.session.lockCard() == null);
             if ((NfcStackDiagnostics.xiaomiRawCandidate() && nfc.activeOrRecovery())
                     || (nfc.pocoTms != null && (nfc.pocoTms.hasOriginal() || nfc.activeOrRecovery()))
                     || StPhoneNfcController.hasPendingRestore(this) || HonorStNfcController.hasPendingRestore(this)
@@ -1989,7 +2023,7 @@ public final class MainActivity extends Activity {
     private void startReadingIntoEditor() {
         if (editorDialog == null || !editorDialog.isShowing() || busy || readerMode) return;
         hideKeyboard();
-        if (CardSession.getActiveCardId() != null) {
+        if (CardSession.getActiveCardId() != null || nfc.session.lockCard() != null) {
             Runnable start = () -> {
                 setStatus(R.string.standard_nfc_restored);
                 enableReaderModeForEditor();
@@ -2202,7 +2236,8 @@ public final class MainActivity extends Activity {
     private void requestNotificationPermissionIfNeeded() {
         if (!resumed || editorDialog != null || permissionDialog != null || nfcConsentDialog != null
                 || cardTransfer.hasPendingImport() || nfc.isBusy()
-                || !getWindow().getDecorView().hasWindowFocus() || !nfc.activeOrRecovery()
+                || !getWindow().getDecorView().hasWindowFocus()
+                || (!nfc.activeOrRecovery() && nfc.session.lockCard() == null)
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
         SharedPreferences prefs = getSharedPreferences(APP_PREFS, MODE_PRIVATE);
         if (prefs.getBoolean("notifications_asked", false)) return;

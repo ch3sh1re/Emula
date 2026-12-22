@@ -85,7 +85,11 @@ final class PhoneNfcRuntime {
     boolean activeOrRecovery() { return session.backend.activeId() != null || session.backend.recoveryPending(); }
     void addListener(Runnable listener) { listeners.add(listener); }
     void removeListener(Runnable listener) { listeners.remove(listener); }
-    void setReaderBusy(boolean busy) { readerBusy = busy; }
+    boolean readerBusy() { return readerBusy; }
+    void setReaderBusy(boolean busy) {
+        readerBusy = busy;
+        if (!busy && service != null) service.syncLockCard();
+    }
     void attachUi(Object owner, BooleanSupplier blocked) {
         uiOwner = owner;
         uiBlocked = blocked;
@@ -95,7 +99,10 @@ final class PhoneNfcRuntime {
         if (uiOwner == owner) { uiOwner = null; uiBlocked = null; readerBusy = false; }
         if (owner instanceof android.app.Activity) pollingUi.detach((android.app.Activity) owner);
     }
-    void resumeUi(android.app.Activity owner) { pollingUi.resume(owner); }
+    void resumeUi(android.app.Activity owner) {
+        pollingUi.resume(owner);
+        if (service != null) service.syncLockCard();
+    }
     void pauseUi(android.app.Activity owner) { pollingUi.pause(owner); }
     void focusUi(android.app.Activity owner, boolean focused) { pollingUi.focus(owner, focused); }
 
