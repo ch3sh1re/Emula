@@ -214,7 +214,7 @@ final class LegacyNfcController {
                         + Build.MANUFACTURER + " " + Build.MODEL);
             }
 
-            PollingControl pollingControl = uidSnapshot && !experimentalUidTrial
+            PollingControl pollingControl = uidSnapshot && (!experimentalUidTrial || NfcFirmwareProfiles.findX6ProUidTrial())
                     ? new DiscoveryTechnologyPollingControl(adapter, (Activity) context)
                     : PollingControl.resolve(context, adapter, allowUnverified);
             report.pollingMethod = pollingControl == null ? "UNAVAILABLE" : pollingControl.method;

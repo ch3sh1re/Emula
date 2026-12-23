@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NfcFirmwareProfilesTest {
+    @Test fun nothingServiceIdentificationIsIndependentOfTrialEligibility() {
+        val hash = "5a28b40259ca5469ab2d85254c3d0676b30b7e46ebefbaef4df7996b0d88c5ed"
+        val description = NfcFirmwareProfiles.describe(hash)
+        assertTrue(description.contains("A059P C5.0-261106-1007"))
+        assertTrue(description.contains("reapplies routing"))
+        assertFalse(NfcFirmwareProfiles.describe(hash.dropLast(1) + "0").contains("A059P"))
+        assertFalse(RawNfcDeviceCatalog.isSupported("Nothing", "A059P"))
+    }
+
+    @Test fun onlyFourByteAutoActivationOnNothing3aProAndroid17ChangesAtqa() {
+        fun profile(brand: String? = "Nothing", model: String? = "A059P", device: String? = "Asteroids",
+                    sdk: Int = 37, watch: Boolean = false, enable: Boolean = true, length: Int = 4) =
+            OemNfcController.automaticProfile(brand, model, device, sdk, watch, enable, length)
+
+        val standard = OemNfcController.resolveProfile("Nothing", false)
+        val trial = profile()
+        assertSame(trial, profile(brand = "NOTHING", model = "a059p", device = "asteroids"))
+        assertArrayEquals(byteArrayOf(4, 0), byteArrayOf(trial.bitFrameSdd, trial.platformConfig))
+        assertEquals(standard.selInfo, trial.selInfo)
+        assertEquals(standard.rats, trial.rats)
+        for (other in listOf(profile(sdk = 36), profile(sdk = 38), profile(model = "A059"),
+            profile(device = "other"), profile(brand = null), profile(model = null), profile(device = null),
+            profile(watch = true), profile(enable = false), profile(length = 7), profile(length = 10))) {
+            assertSame(standard, other)
+        }
+        assertSame(OemNfcController.resolveProfile("Google", true), profile(brand = "Google", watch = true))
+        assertSame(OemNfcController.resolveProfile("Google", false), profile(brand = "Google"))
+    }
+
     @Test fun miniOffersConsentOnlyForACompleteForegroundMismatch() {
         for (flags in 0..15) {
             val expected = when (flags) {
@@ -127,6 +156,14 @@ class NfcFirmwareProfilesTest {
         assertFalse(NfcFirmwareProfiles.vivoX200ProOemIsNoOp(android17.dropLast(1) + "0"))
         assertFalse(NfcFirmwareProfiles.vivoX200ProOemIsNoOp(android16Preview))
         assertTrue(NfcFirmwareProfiles.describe(android16Preview).contains("time out after 3000 ms"))
+    }
+
+    @Test fun onePlus15Android16ServiceIsIdentifiedByItsFullHash() {
+        val hash = "6ee7ee7be94d8faf681e2ea46501c5c6f5f320921ade2cf6cea5eedb4ba953cc"
+        val result = NfcFirmwareProfiles.describe(hash)
+        assertTrue(result.contains("CPH2745 16.0.10.601"))
+        assertTrue(result.contains("external reader"))
+        assertEquals("Public NFC APK match: none established\n", NfcFirmwareProfiles.describe(hash.dropLast(1) + "0"))
     }
 
     @Test fun onePlusFirmwareMatchesDistinguishRawRestoreFromOemActivation() {

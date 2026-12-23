@@ -128,11 +128,14 @@ final class PhoneNfcSession {
         // Check again on the worker. A newer activation may even have the same card ID.
         if (!autoStop.due(token)) return false;
         if (!backend.canStopNow()) return false;
-        // A failed restore keeps the backend's own recovery state for a manual Stop.
-        // Consume this timeout once even if two independent alarms arrived together.
-        autoStop.cancel();
-        change(null, false);
-        return true;
+        // Keep the expired deadline visible while the worker restores NFC. Consume it
+        // even on failure so a second alarm cannot repeat the failed restore.
+        try {
+            change(null, false);
+            return true;
+        } finally {
+            autoStop.cancel();
+        }
     }
 
     boolean stopUidRetry(String id) throws Exception {

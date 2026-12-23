@@ -102,6 +102,7 @@ public final class TimedCardActivity extends Activity {
         if (started) {
             render();
             if (!failed && token != null && runtime.session.autoStop.due(token)) runtime.autoStop(token, null);
+            else runtime.updateListen();
             return;
         }
         started = true;
@@ -199,6 +200,7 @@ public final class TimedCardActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        runtime.pauseUi(this);
         runtime.pollingUi.detach(this);
         super.onPause();
     }

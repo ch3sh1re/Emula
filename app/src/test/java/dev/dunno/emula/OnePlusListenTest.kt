@@ -3,17 +3,17 @@ package dev.dunno.emula
 import org.junit.Assert.*
 import org.junit.Test
 
-class OnePlusForegroundListenTest {
+class OnePlusListenTest {
     private val ui = NfcUiContext<String>()
     private val calls = mutableListOf<String>()
     private var failRequest = false
     private var failReset = false
-    private val trial = OnePlusForegroundListen(object : OnePlusForegroundListen.Port<String> {
-        override fun request(owner: String) {
+    private val trial = OnePlusListen(object : OnePlusListen.Port<String> {
+        override fun request(owner: String?) {
             calls += "request $owner"
             if (failRequest) throw SecurityException("unavailable")
         }
-        override fun reset(owner: String) {
+        override fun reset(owner: String?) {
             calls += "reset $owner"
             if (failReset) throw IllegalStateException("adapter off")
         }
@@ -69,38 +69,97 @@ class OnePlusForegroundListenTest {
         assertNull(current.matchedAndroid(true, op))
     }
 
-    @Test fun noBackgroundRequestAndNoReplayForDialogOrDiagnostics() {
+    private fun evidence(op: OemOperationReport = activation()) =
+        PhoneActivationEvidence.capture(null, null, op, null, true)!!
+
+    @Test fun backgroundActivationSurvivesAttachUntilFocusThenHandsOffBetweenOwners() {
         val op = activation()
-        trial.update(ui, op)
+        val current = evidence(op)
+        trial.update(ui, current)
         ui.attach("a")
         ui.resume("a")
-        trial.update(ui, op)
-        assertTrue(calls.isEmpty())
+        trial.update(ui, current)
+        assertEquals(listOf("request null"), calls)
         ui.focus("a", true)
-        trial.update(ui, op)
+        trial.update(ui, current)
         ui.focus("a", false)
-        trial.update(ui, op)
+        trial.update(ui, current)
         ui.focus("a", true)
-        trial.update(ui, op)
-        assertEquals(listOf("request a"), calls)
+        trial.update(ui, current)
+        assertEquals(listOf("request null", "reset null", "request a"), calls)
         assertTrue(op.formatDetailed().contains("Foreground NFC-A listen trial: REQUESTED (reader unverified)"))
         ui.pause("a")
-        trial.update(ui, op)
-        trial.release()
-        assertEquals(listOf("request a", "reset a"), calls)
-        ui.resume("a")
-        ui.focus("a", true)
-        trial.update(ui, op)
+        trial.releaseActivity()
+        trial.update(ui, current)
+        ui.detach("a")
+        trial.update(ui, current)
         trial.update(ui, null)
-        assertEquals(listOf("request a", "reset a", "request a", "reset a"), calls)
-        val evidence = PhoneActivationEvidence.capture(null, null, op, null, true)!!
+        trial.release()
+        assertEquals(listOf("reset a", "request null", "reset null"), calls.drop(3))
         val stop = OemOperationReport(OemOperationReport.Operation.DEACTIVATE)
-        assertTrue(evidence.formatRetained(stop, null, false).contains("RESET_REQUESTED"))
-        assertFalse(stop.formatDetailed().contains("Foreground NFC-A listen trial"))
+        val retained = current.formatRetained(stop, null, false)
+        assertTrue(retained.contains("Background NFC-A listen trial: REQUESTED (reader unverified) / RESET_REQUESTED"))
+        assertFalse(stop.formatDetailed().contains("NFC-A listen trial"))
+    }
+
+    @Test fun rawNeedsTheCurrentCompletedVerifiedUidOnlyActivation() {
+        val raw = RawOperationReport(RawOperationReport.Operation.ACTIVATE).apply {
+            candidate = RawOperationReport.Candidate.UID_ONLY
+            stage = "COMPLETE"
+            result = "UID_ONLY_VERIFIED"
+            uidAfterSet = byteArrayOf(1, 2, 3, 4)
+            uidAfterResume = uidAfterSet.clone()
+        }
+        val current = PhoneActivationEvidence.capture(null, null, null, raw, true)!!
+        assertTrue(current.canListen(true, null, raw))
+        assertFalse(current.canListen(false, null, raw))
+        assertFalse(current.canListen(true, null, RawOperationReport(RawOperationReport.Operation.DEACTIVATE)))
+        assertFalse(PhoneActivationEvidence.capture(null, null, null, raw, false)!!.canListen(true, null, raw))
+        val op = activation()
+        assertFalse(PhoneActivationEvidence.capture(null, null, op, raw, true)!!.canListen(true, op, raw))
+        foreground("a")
+        trial.update(ui, current)
+        ui.pause("a")
+        trial.update(ui, current)
+        trial.release()
+        assertEquals(listOf("request a", "reset a", "request null", "reset null"), calls)
+        assertTrue(raw.formatDetailed().contains("Background NFC-A listen trial: REQUESTED"))
+        assertTrue(raw.formatForDisplay().contains("Foreground NFC-A listen trial: REQUESTED"))
+        raw.uidAfterResume = byteArrayOf(8, 0, 0, 0)
+        assertFalse(current.canListen(true, null, raw))
+        raw.uidAfterResume = raw.uidAfterSet
+        raw.candidate = RawOperationReport.Candidate.LEGACY_PROFILE
+        assertFalse(current.canListen(true, null, raw))
+        raw.candidate = RawOperationReport.Candidate.UID_ONLY
+        raw.stage = "FAILED"
+        assertFalse(current.canListen(true, null, raw))
+    }
+
+    @Test fun deniedBackgroundRequestIsNeverResetOrRetriedButScreenStillWorks() {
+        val op = activation()
+        val current = evidence(op)
+        failRequest = true
+        trial.update(ui, current)
+        trial.update(ui, current)
+        trial.release()
+        failRequest = false
+        foreground("a")
+        trial.update(ui, current)
+        ui.pause("a")
+        trial.releaseActivity()
+        trial.update(ui, current)
+        assertEquals(listOf("request null", "request a", "reset a"), calls)
+        assertEquals("REQUEST_FAILED SecurityException", op.backgroundListenStatus)
+        assertTrue(op.foregroundListenStatus.contains("RESET_REQUESTED"))
+        trial.update(ui, evidence())
+        trial.adapterOff()
+        trial.release()
+        assertEquals("request null", calls.last())
+        assertEquals(4, calls.size)
     }
 
     @Test fun aNewScreenOrActivationReleasesThePreviousOwner() {
-        val first = activation()
+        val first = evidence()
         foreground("old")
         trial.update(ui, first)
         foreground("new")
@@ -108,21 +167,22 @@ class OnePlusForegroundListenTest {
         ui.pause("old")
         ui.detach("old")
         trial.update(ui, first)
-        val second = activation()
+        val second = evidence()
         trial.update(ui, second)
         ui.detach("new")
         trial.update(ui, second)
         assertEquals(listOf("request old", "reset old", "request new", "reset new",
-            "request new", "reset new"), calls)
+            "request new", "reset new", "request null"), calls)
     }
 
     @Test fun failedRequestIsCleanedUpOnceAndDoesNotMaskTheServiceResult() {
         foreground("a")
         val op = activation()
+        val current = evidence(op)
         failRequest = true
         failReset = true
-        trial.update(ui, op)
-        trial.update(ui, op)
+        trial.update(ui, current)
+        trial.update(ui, current)
         trial.release()
         assertEquals(listOf("request a", "reset a"), calls)
         assertEquals("REQUEST_FAILED SecurityException / RESET_FAILED IllegalStateException",
@@ -132,7 +192,7 @@ class OnePlusForegroundListenTest {
         assertNull(op.failure)
         failRequest = false
         failReset = false
-        trial.update(ui, activation())
+        trial.update(ui, evidence())
         trial.release()
         assertEquals(listOf("request a", "reset a", "request a", "reset a"), calls)
     }

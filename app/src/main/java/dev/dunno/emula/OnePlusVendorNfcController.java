@@ -15,7 +15,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
 
-/** Model-scoped access to the OnePlus global HCE Type-A configuration API. */
+/** Model-scoped access to the shared OnePlus and OPPO HCE Type-A configuration API. */
 @SuppressLint("PrivateApi")
 final class OnePlusVendorNfcController {
     private static final String VENDOR_ADAPTER_CLASS = "com.vendor.nfc.VendorNfcAdapter";
@@ -43,18 +43,39 @@ final class OnePlusVendorNfcController {
     private OnePlusVendorNfcController() {}
 
     static boolean isTargetDevice() {
-        return isTargetDevice(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL);
+        return prefersVendor(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL)
+                || vendorFallback();
     }
 
-    static boolean isTargetDevice(int sdk, String manufacturer, String model) {
+    static boolean prefersVendor(int sdk, String manufacturer, String model) {
         return sdk >= 36
                 && "oneplus".equalsIgnoreCase(manufacturer)
                 && ("cph2747".equalsIgnoreCase(model)
                         || "cph2707".equalsIgnoreCase(model));
     }
 
-    static Probe probe(Context context) {
-        if (!isTargetDevice()) return Probe.notTargeted();
+    static boolean vendorFallback() {
+        return vendorFallback(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
+    }
+
+    // On Android 16 the OnePlus 15 rejected the grouped Raw profile and the
+    // Nord 5 also rejected UID alone. Keep Android 17 routing unchanged.
+    static boolean vendorFallback(int sdk, String manufacturer, String model, String device) {
+        // Both OPPO builds expose the OPlus adapter. Raw failed at GET on the Reno
+        // and grouped SET on the Find. Neither failure proves the setter works.
+        if ("OPPO".equalsIgnoreCase(manufacturer)) {
+            return (sdk == 35 && "CPH2505".equalsIgnoreCase(model) && "OP56EDL1".equalsIgnoreCase(device))
+                    || (sdk == 36 && NfcFirmwareProfiles.findX6ProUidTrial(manufacturer, model, device, sdk));
+        }
+        if (sdk != 36 || !"OnePlus".equalsIgnoreCase(manufacturer)) return false;
+        return ("CPH2745".equalsIgnoreCase(model) && "OP611FL1".equalsIgnoreCase(device))
+                || ("CPH2709".equalsIgnoreCase(model) && "OP6131L1".equalsIgnoreCase(device));
+    }
+
+    static Probe probe(Context context, boolean androidAvailable) {
+        if (!isTargetDevice() || (vendorFallback() && androidAvailable && !hasPendingRestore(context))) {
+            return Probe.notTargeted();
+        }
         try {
             Api api = resolveApi(context, null);
             return new Probe(true, true, true, true, null, api);
@@ -143,6 +164,9 @@ final class OnePlusVendorNfcController {
             if (!Modifier.isStatic(getter.getModifiers())) {
                 throw new NoSuchMethodException("getVendorNfcAdapter is not static");
             }
+            if (setter.getReturnType() != boolean.class && setter.getReturnType() != Boolean.class) {
+                throw new NoSuchMethodException("setHceTypeAConfig must return a boolean");
+            }
             if (report != null) report.vendorMethodResolved = true;
         } catch (Throwable failure) {
             if (report != null) {
@@ -180,7 +204,8 @@ final class OnePlusVendorNfcController {
     static void setCardEnabled(Platform platform, byte[] uid, boolean enable,
             OemOperationReport report) throws Exception {
         report.path = OemOperationReport.Path.ONEPLUS_VENDOR_HCE;
-        report.profile = "cts-type-4a / OnePlus vendor HCE";
+        report.profile = "OPPO".equalsIgnoreCase(Build.MANUFACTURER)
+                ? "cts-type-4a / OPPO vendor HCE (trial)" : "cts-type-4a / OnePlus vendor HCE";
         report.atqa = OemOperationReport.copy(CTS_ATQA);
         report.sak = OemOperationReport.copy(CTS_SAK);
         report.uid = OemOperationReport.copy(uid);

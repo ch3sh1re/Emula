@@ -75,6 +75,16 @@ final class NfcFirmwareProfiles {
                 android.os.Build.DEVICE, android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
     }
 
+    static boolean findX6ProUidTrial() {
+        return findX6ProUidTrial(android.os.Build.MANUFACTURER, android.os.Build.MODEL,
+                android.os.Build.DEVICE, android.os.Build.VERSION.SDK_INT);
+    }
+
+    static boolean findX6ProUidTrial(String manufacturer, String model, String device, int api) {
+        return api >= 35 && "OPPO".equalsIgnoreCase(manufacturer)
+                && "PGEM10".equalsIgnoreCase(model) && "OP528BL1".equalsIgnoreCase(device);
+    }
+
     static boolean vivoMiniUidTrial() {
         return vivoMiniUidTrial(android.os.Build.MANUFACTURER, android.os.Build.DEVICE,
                 android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
@@ -153,11 +163,18 @@ final class NfcFirmwareProfiles {
             source = "OnePlus 11 CPH2447 India 16.0.5.1301(EX01) / NfcNci";
             finding = "The service forwards raw configuration requests to the device host. "
                     + "For a failed startup restore, check the controller response in LAST NFC OPERATION.";
+        } else if ("6ee7ee7be94d8faf681e2ea46501c5c6f5f320921ade2cf6cea5eedb4ba953cc".equals(sha256)) {
+            source = "OnePlus 15 CPH2745 16.0.10.601(EX01) / NfcNci";
+            finding = "The OnePlus HCE service checks feature availability and forwards the Type A profile "
+                    + "to the device host. Check the vendor result and compare the UID with an external reader.";
         } else if ("60046a4fec2325a27f30de731fbbe713e943acbb9cb5cf37a07fd59290dbc3ca".equals(sha256)) {
             source = "OnePlus 15 CPH2747 17.0.1.201(EX01) / NfcNci";
             finding = androidOemReadback();
         } else if ("f23dfaf598ba23e20c67f09518b019fd8ea593e0659ca01b24beb20f625e5985".equals(sha256)) {
             source = "OnePlus 12 CPH2573 India 17.0.0.100(EX01) / NfcNci";
+            finding = androidOemReadback();
+        } else if ("5a28b40259ca5469ab2d85254c3d0676b30b7e46ebefbaef4df7996b0d88c5ed".equals(sha256)) {
+            source = "Nothing Phone (3a) Pro A059P C5.0-261106-1007 / NfcNciApex";
             finding = androidOemReadback();
         } else if ("98f4b26ef2dbf8b33edb17cca5400dd2061cbe907f3fd2ae2443584ff14a423b".equals(sha256)) {
             source = "LineageOS 24.0 astonc 20261113 / NfcNciApex";

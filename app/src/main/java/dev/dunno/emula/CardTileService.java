@@ -57,7 +57,7 @@ public final class CardTileService extends TileService {
         if (tile == null) return;
         List<SavedCard> cards = CardStore.getCards(this);
         SavedCard card = QuickCardPolicy.tileCard(cards,
-                CardSession.getActiveCardId(), QuickAccess.lastCard(this));
+                CardSession.getActiveCardId(), QuickAccess.tileCardId(this));
         NfcAdapter adapter = NfcAdapter.getDefaultAdapter(this);
         boolean enabled = adapter != null && adapter.isEnabled();
         boolean active = enabled && card != null && CardSession.isActive(card.id);

@@ -3,7 +3,7 @@ package dev.dunno.emula;
 import java.util.Arrays;
 import java.util.Map;
 
-/** Evidence from one card activation, accessed on the phone NFC worker. */
+/** Worker evidence from one activation. The main thread records listen requests between jobs. */
 final class PhoneActivationEvidence {
     /** A single worker action can stop OEM before its Raw attempt starts. */
     static final class Attempt {
@@ -65,6 +65,24 @@ final class PhoneActivationEvidence {
 
     OemOperationReport matchedAndroid(boolean active, OemOperationReport latestOem) {
         return currentAndroid(active, latestOem) && "MATCH".equals(oem.androidReadbackStatus) ? oem : null;
+    }
+
+    boolean canListen(boolean active, OemOperationReport latestOem, RawOperationReport latestRaw) {
+        if (matchedAndroid(active, latestOem) != null) return true;
+        return active && completed && oem == null && raw != null && raw == latestRaw
+                && raw.candidate == RawOperationReport.Candidate.UID_ONLY
+                && "COMPLETE".equals(raw.stage) && "UID_ONLY_VERIFIED".equals(raw.result)
+                && raw.uidAfterSet != null && Arrays.equals(raw.uidAfterSet, raw.uidAfterResume);
+    }
+
+    void listenStatus(boolean background, String value) {
+        if (raw != null) {
+            if (background) raw.backgroundListenStatus = value;
+            else raw.foregroundListenStatus = value;
+        } else {
+            if (background) oem.backgroundListenStatus = value;
+            else oem.foregroundListenStatus = value;
+        }
     }
 
     String currentOemUidFinding(boolean active, OemOperationReport latestOem,

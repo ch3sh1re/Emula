@@ -66,6 +66,8 @@ final class RawOperationReport {
     byte[] uidAfterSet;
     byte[] uidAfterResume;
     byte[] uidAfterReapply;
+    volatile String foregroundListenStatus;
+    volatile String backgroundListenStatus;
     String result;
     String primaryFailure;
     String rollbackFailure;
@@ -145,6 +147,12 @@ final class RawOperationReport {
         appendUid(text, indent, "UID after SET", uidAfterSet);
         appendUid(text, indent, "UID after resume", uidAfterResume);
         appendUid(text, indent, "UID after reapply", uidAfterReapply);
+        if (foregroundListenStatus != null) {
+            text.append(indent).append("Foreground NFC-A listen trial: ").append(foregroundListenStatus).append('\n');
+        }
+        if (backgroundListenStatus != null) {
+            text.append(indent).append("Background NFC-A listen trial: ").append(backgroundListenStatus).append('\n');
+        }
 
         boolean headingWritten = false;
         for (RequestRecord request : requests) {

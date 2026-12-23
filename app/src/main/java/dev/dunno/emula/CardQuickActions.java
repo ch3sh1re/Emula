@@ -131,7 +131,7 @@ final class CardQuickActions {
         }
         List<SavedCard> cards = CardStore.getCards(activity);
         SavedCard card = cardId != null ? QuickCardPolicy.find(cards, cardId)
-                : QuickCardPolicy.tileCard(cards, CardSession.getActiveCardId(), QuickAccess.lastCard(activity));
+                : QuickCardPolicy.tileCard(cards, CardSession.getActiveCardId(), QuickAccess.tileCardId(activity));
         if (cardId != null && card == null) {
             pending = false;
             host.message(R.string.quick_card_removed);
@@ -149,7 +149,8 @@ final class CardQuickActions {
                             host.message(R.string.quick_card_removed);
                             return;
                         }
-                        QuickAccess.remember(activity, selected);
+                        QuickAccess.selectForTile(activity, selected);
+                        CardTileService.refreshListening();
                         if (choose) {
                             pending = false;
                             host.message(R.string.quick_tile_card_saved);

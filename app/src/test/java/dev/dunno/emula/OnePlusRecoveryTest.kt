@@ -57,6 +57,12 @@ class OnePlusRecoveryTest {
                 config[0x32] = sak!!.copyOf()
                 config[0x33] = uid.copyOf()
                 values["hce_access_card_mode"] = "1"
+            } else {
+                assertNull(atqa)
+                assertNull(sak)
+                assertNull(uid)
+                values["hce_access_card_mode"] = "0"
+                for (field in listOf("atqa", "sak", "uid")) values["hce_access_card_$field"] = ""
             }
             return true
         }
@@ -204,6 +210,29 @@ class OnePlusRecoveryTest {
         assertThrows(IllegalStateException::class.java) { activate(device) }
         assertNotNull(device.saved)
         assertEquals(1, device.vendorCalls)
+    }
+
+    @Test fun cph2745AutoSessionRestoresIdleSettingsAcrossProducts() {
+        for (product in listOf("CPH2745IN", "CPH2745EEA", "CPH2745Future")) {
+            val device = Device().apply {
+                currentFirmware = "OnePlus/$product/OP611FL1:16/test/build:user/release-keys"
+                values["hce_access_card_mode"] = "0"
+                values["hce_access_card_uid"] = null
+            }
+            val before = device.values.toMap()
+            val result = activate(device)
+            assertEquals(OemOperationReport.Path.ONEPLUS_VENDOR_HCE, result.path)
+            assertEquals(device.currentFirmware, device.saved!!.fingerprint)
+            assertArrayEquals(byteArrayOf(0x20), device.config[0x32])
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4), device.config[0x33])
+
+            val stop = OemOperationReport(OemOperationReport.Operation.DEACTIVATE)
+            OnePlusVendorNfcController.setCardEnabled(device, ByteArray(4), false, stop)
+            assertEquals("SUCCESS", stop.result)
+            assertEquals(2, device.vendorCalls)
+            assertEquals(before, device.values)
+            assertNull(device.saved)
+        }
     }
 
     @Test fun successfulCardSwitchesRetainTheFirstBaselineAndRestoreIt() {

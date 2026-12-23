@@ -45,14 +45,15 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     PhoneActivationEvidence lastActivation() { return lastActivation; }
 
     // Called at an idle queue boundary. A manual SAK has its own saved profile and restore.
-    OemOperationReport foregroundListenActivation() {
+    PhoneActivationEvidence listenActivation() {
         if (lastActivation == null || manualSak.pending()) return null;
-        return lastActivation.matchedAndroid(activeId() != null, OemNfcController.getLastOperationReport());
+        return lastActivation.canListen(activeId() != null, OemNfcController.getLastOperationReport(),
+                LegacyNfcController.getLastOperationReport()) ? lastActivation : null;
     }
 
     @Override public String pendingUidRetryId() { return UidRetrySession.pendingId(legacy); }
 
-    @Override public String lastCardId() { return QuickAccess.lastCard(context); }
+    @Override public String lastCardId() { return QuickAccess.tileCardId(context); }
     @Override public void remember(SavedCard card) { QuickAccess.remember(context, card); }
     @Override public void forgetActive() { CardSession.clearActiveCard(); }
     @Override public boolean recoveryPending() {
@@ -159,7 +160,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             return PhoneNfcSession.Reason.FOREGROUND_REQUIRED;
         }
         if ((path == NfcActivationPolicy.Path.EXPERIMENTAL_RAW
-                || path == NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW) && needsForeground()) {
+                || path == NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW)
+                && (needsForeground() || (NfcFirmwareProfiles.findX6ProUidTrial() && !pollingUi.isResumed()))) {
             return PhoneNfcSession.Reason.FOREGROUND_REQUIRED;
         }
         // Check for a known NFC service stub before asking for raw consent.
@@ -413,6 +415,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 || path == NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW) {
             boolean unverified = path != NfcActivationPolicy.Path.CATALOG_RAW;
             if (card != null && (supportsCatalogUidSnapshot() || NfcFirmwareProfiles.vivoMiniUidTrial()
+                    || NfcFirmwareProfiles.findX6ProUidTrial()
                     || OnePlusLegacyRecovery.isNord5Stock(Build.FINGERPRINT))
                     && legacy.getBoolean("pending_restore", false)
                     && !legacy.getBoolean("uid_only_session", false)) {
@@ -706,7 +709,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             return;
         }
         boolean onePlusUid = !unverified && useOnePlusUidSnapshot(legacy);
-        boolean uidTrial = unverified && (approvedUidRetry || NfcFirmwareProfiles.vivoMiniUidTrial());
+        boolean uidTrial = unverified && (approvedUidRetry || NfcFirmwareProfiles.vivoMiniUidTrial()
+                || NfcFirmwareProfiles.findX6ProUidTrial());
         boolean pending = legacy.getBoolean("pending_restore", false);
         // An OTA can change device identification. Never downgrade a saved UID-only session.
         boolean experimentalUid = pending ? unverified && legacy.getBoolean("uid_only_session", false)

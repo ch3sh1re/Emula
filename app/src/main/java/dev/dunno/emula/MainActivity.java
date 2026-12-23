@@ -24,12 +24,14 @@ import android.nfc.Tag;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.LocaleList;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.format.DateUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -46,6 +48,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.Chronometer;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -1012,24 +1015,7 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         if (active) {
-            PhoneAutoStop.Alarm alarm = nfc.session.autoStop.pending();
-            TextView badge;
-            if (alarm != null && alarm.atElapsed() > android.os.SystemClock.elapsedRealtime()) {
-                android.widget.Chronometer timer = new android.widget.Chronometer(this);
-                timer.setCountDown(true);
-                timer.setBase(alarm.atElapsed());
-                timer.setOnChronometerTickListener(view -> {
-                    if (android.os.SystemClock.elapsedRealtime() >= view.getBase()) {
-                        view.stop();
-                        view.setText(R.string.card_state_in_use);
-                    }
-                });
-                timer.start();
-                badge = timer;
-            } else {
-                badge = new TextView(this);
-                badge.setText(R.string.card_state_in_use);
-            }
+            TextView badge = activeBadge(this, nfc.session.autoStop.pending());
             badge.setTextColor(Color.WHITE);
             badge.setTextSize(10);
             badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1059,9 +1045,28 @@ public final class MainActivity extends Activity {
         return panel;
     }
 
+    static TextView activeBadge(Context context, PhoneAutoStop.Alarm alarm) {
+        if (alarm == null || alarm.atElapsed() <= SystemClock.elapsedRealtime()) {
+            TextView badge = new TextView(context);
+            if (alarm == null) badge.setText(R.string.card_state_in_use);
+            else badge.setText(DateUtils.formatElapsedTime(0));
+            return badge;
+        }
+        Chronometer timer = new Chronometer(context);
+        timer.setCountDown(true);
+        timer.setBase(alarm.atElapsed());
+        timer.setOnChronometerTickListener(view -> {
+            if (SystemClock.elapsedRealtime() >= view.getBase()) {
+                view.stop();
+                view.setText(DateUtils.formatElapsedTime(0));
+            }
+        });
+        timer.start();
+        return timer;
+    }
+
     private void toggleCard(SavedCard card) {
         if (busy || readerMode) return;
-        QuickAccess.remember(this, card);
         if (QuickCardPolicy.deactivate(card, CardSession.getActiveCardId())) {
             setActiveCard(null, null, getString(R.string.progress_restore_standard_nfc));
         } else {
@@ -1073,7 +1078,7 @@ public final class MainActivity extends Activity {
         if (busy || readerMode) return;
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(Menu.NONE, MENU_EDIT_CARD, Menu.NONE, R.string.menu_edit);
-        boolean selectedForTile = card.id.equals(QuickAccess.lastCard(this));
+        boolean selectedForTile = card.id.equals(QuickAccess.selectedTileCard(this));
         popup.getMenu().add(Menu.NONE, MENU_TILE_CARD, Menu.NONE,
                 selectedForTile ? R.string.quick_tile_card_selected : R.string.quick_use_for_tile)
                 .setEnabled(!selectedForTile);
@@ -1091,7 +1096,7 @@ public final class MainActivity extends Activity {
                 SavedCard current = findSavedCard(card.id);
                 if (current == null) showSnackbar(R.string.quick_card_removed);
                 else {
-                    QuickAccess.remember(this, current);
+                    QuickAccess.selectForTile(this, current);
                     QuickAccess.refresh(this);
                     showSnackbar(R.string.quick_tile_card_saved);
                 }

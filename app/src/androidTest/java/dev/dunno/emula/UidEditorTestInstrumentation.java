@@ -48,6 +48,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
     public void onStart() {
         runTest("localizedUiAndEnglishReports", this::localizedUiAndEnglishReports);
         runTest("timerDurationInput", this::timerDurationInput);
+        runTest("timerBadgeDuringRestore", this::timerBadgeDuringRestore);
         runTest("heldDeleteKeepsOneConnection", this::heldDeleteKeepsOneConnection);
         runTest("typingAndTapsUseActiveByte", this::typingAndTapsUseActiveByte);
         runTest("typingAfterDeletionUsesClearedByte", this::typingAfterDeletionUsesClearedByte);
@@ -112,6 +113,21 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         result.putString("stream", "\nUID editor, CSV, quick access, background control and Xiaomi parser: "
                 + (current - failures) + "/" + current + " passed without NFC hardware calls.\n");
         finish(failures == 0 ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+    }
+
+    private void timerBadgeDuringRestore() {
+        var context = getTargetContext();
+        long now = android.os.SystemClock.elapsedRealtime();
+        String zero = android.text.format.DateUtils.formatElapsedTime(0);
+        var timer = (android.widget.Chronometer) MainActivity.activeBadge(context,
+                new PhoneAutoStop.Alarm("test", now + 60_000));
+        timer.setBase(now);
+        timer.getOnChronometerTickListener().onChronometerTick(timer);
+        check(zero.contentEquals(timer.getText()), "Hold at zero on the last tick");
+        var expired = MainActivity.activeBadge(context, new PhoneAutoStop.Alarm("test", now));
+        check(zero.contentEquals(expired.getText()), "Hold at zero if redrawn during restore");
+        check(context.getString(R.string.card_state_in_use).contentEquals(
+                MainActivity.activeBadge(context, null).getText()), "Untimed active card keeps its label");
     }
 
     private void timerDurationInput() {
@@ -233,7 +249,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         status.putString("id", "InstrumentationTestRunner");
         status.putString("class", getClass().getName());
         status.putString("test", name);
-        status.putInt("numtests", xiaomiOnly ? 4 : 27);
+        status.putInt("numtests", xiaomiOnly ? 4 : 28);
         status.putInt("current", ++current);
         sendStatus(1, status);
         AtomicReference<Throwable> failure = new AtomicReference<>();

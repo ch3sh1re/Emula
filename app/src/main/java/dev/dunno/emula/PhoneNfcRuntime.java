@@ -32,7 +32,7 @@ final class PhoneNfcRuntime {
     private Object uiOwner;
     private BooleanSupplier uiBlocked;
     final NfcUiContext<android.app.Activity> pollingUi = new NfcUiContext<>();
-    private final OnePlusForegroundListen<android.app.Activity> foregroundListen;
+    private final OnePlusListen<android.app.Activity> listen;
 
     static synchronized PhoneNfcRuntime get(Context context) {
         if (instance == null) instance = new PhoneNfcRuntime(context);
@@ -41,14 +41,14 @@ final class PhoneNfcRuntime {
 
     PhoneNfcRuntime(Context context, PhoneNfcSession.Backend backend) {
         this.context = context.getApplicationContext();
-        foregroundListen = null;
+        listen = null;
         pocoTms = null;
         session = new PhoneNfcSession(backend, new PhoneStopAlarm.Scheduler(this.context));
     }
 
     private PhoneNfcRuntime(Context context) {
         this.context = context.getApplicationContext();
-        foregroundListen = OnePlusForegroundListen.forPhone();
+        listen = OnePlusListen.forPhone(this.context);
         pocoTms = PocoTmsClient.targets()
                 ? new PocoTmsController(this.context, PocoTmsClient::connect) : null;
         session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms),
@@ -79,6 +79,7 @@ final class PhoneNfcRuntime {
     static synchronized void adapterOff(boolean ownedRestart) {
         if (instance == null) return;
         PhoneNfcRuntime runtime = instance;
+        if (runtime.listen != null) runtime.listen.adapterOff();
         runtime.enqueue(new Job<>(false, false, true, state -> {
             // The NXP setter itself toggles NFC. Evaluate only after its queued transaction.
             android.nfc.NfcAdapter adapter = android.nfc.NfcAdapter.getDefaultAdapter(runtime.context);
@@ -90,29 +91,37 @@ final class PhoneNfcRuntime {
     void addListener(Runnable listener) { listeners.add(listener); }
     void removeListener(Runnable listener) { listeners.remove(listener); }
     void setReaderBusy(boolean busy) {
+        if (readerBusy == busy) return;
         readerBusy = busy;
-        if (busy && foregroundListen != null) foregroundListen.release();
+        if (busy && listen != null) listen.release();
+        if (!busy && listen != null) main.post(this::updateListen);
     }
     void attachUi(Object owner, BooleanSupplier blocked) {
-        if (foregroundListen != null) foregroundListen.release();
+        if (listen != null) listen.releaseActivity();
         uiOwner = owner;
         uiBlocked = blocked;
         if (owner instanceof android.app.Activity) pollingUi.attach((android.app.Activity) owner);
     }
     void detachUi(Object owner) {
-        if (uiOwner == owner && foregroundListen != null) foregroundListen.release();
+        if (uiOwner == owner && listen != null) listen.releaseActivity();
         if (uiOwner == owner) { uiOwner = null; uiBlocked = null; readerBusy = false; }
         if (owner instanceof android.app.Activity) pollingUi.detach((android.app.Activity) owner);
+        updateListen();
     }
     void resumeUi(android.app.Activity owner) {
         // A timed quick window may have temporarily owned the foreground.
         if (uiOwner == owner && pollingUi.attached() != owner) pollingUi.attach(owner);
         pollingUi.resume(owner);
-        updateForegroundListen();
+        updateListen();
     }
     void pauseUi(android.app.Activity owner) {
+        if (pollingUi.attached() != owner) return;
         pollingUi.pause(owner);
-        if (uiOwner == owner && foregroundListen != null) foregroundListen.release();
+        if (listen != null) {
+            listen.releaseActivity();
+            // Let the framework finish clearing the Activity's discovery state first.
+            main.post(this::updateListen);
+        }
     }
     void focusUi(android.app.Activity owner, boolean focused) {
         if (focused && uiOwner == owner && pollingUi.attached() != owner) resumeUi(owner);
@@ -120,14 +129,14 @@ final class PhoneNfcRuntime {
         if (focused) {
             PhoneAutoStop.Alarm alarm = session.autoStop.pending();
             if (alarm != null && session.autoStop.due(alarm.id())) autoStop(alarm.id(), null);
-            else updateForegroundListen();
+            else updateListen();
         }
     }
 
-    private void updateForegroundListen() {
-        if (foregroundListen == null || readerBusy || isBusy()) return;
+    void updateListen() {
+        if (listen == null || readerBusy || isBusy()) return;
         if (session.backend instanceof PhoneNfcBackend phone) {
-            foregroundListen.update(pollingUi, phone.foregroundListenActivation());
+            listen.update(pollingUi, phone.listenActivation());
         }
     }
 
@@ -152,6 +161,11 @@ final class PhoneNfcRuntime {
         }
         if (rawApi && uidOnly && OnePlusLegacyRecovery.isNord5Stock(android.os.Build.FINGERPRINT)) {
             recovery += "\nOnePlus Nord 5 Raw activation candidate: UID_ONLY";
+        }
+        if (rawApi && NfcFirmwareProfiles.findX6ProUidTrial()) {
+            uidOnly = !legacy.getBoolean("pending_restore", false)
+                    || legacy.getBoolean("uid_only_session", false);
+            recovery += "\nOPPO Find X6 Pro Raw activation candidate: UID_ONLY (experimental)";
         }
         return "Polling method (foreground): " + (!rawApi || activity == null ? "UNAVAILABLE"
                 : uidOnly ? "DISCOVERY_TECHNOLOGY" : LegacyNfcController.pollingMethod(activity))
@@ -252,7 +266,7 @@ final class PhoneNfcRuntime {
         if (running) return;
         Job<?> job = queue.peek();
         if (job == null) {
-            updateForegroundListen();
+            updateListen();
             notifyState();
             return;
         }
@@ -278,8 +292,8 @@ final class PhoneNfcRuntime {
             return;
         }
         queue.remove();
-        // Raw polling and the foreground trial use the same Activity discovery slot.
-        if (job.hardware && foregroundListen != null) foregroundListen.release();
+        // Raw polling and the listen trial share the single discovery request.
+        if (job.hardware && listen != null) listen.release();
         running = true;
         notifyState();
         worker.execute(() -> {

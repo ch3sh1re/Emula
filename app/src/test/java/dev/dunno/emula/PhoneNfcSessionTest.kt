@@ -31,6 +31,7 @@ class PhoneNfcSessionTest {
         var initializationFails = false
         var initializationReady = true
         var changeFails = false
+        var onStop: () -> Unit = {}
         var needsUi = false
         var consent = false
         var pending = false
@@ -55,6 +56,7 @@ class PhoneNfcSessionTest {
         }
         override fun change(card: SavedCard?, confirmed: Boolean) {
             calls += "change:${card?.id}:$confirmed"
+            if (card == null) onStop()
             if (changeFails) throw IllegalStateException("NFC write failed")
             if (consent && card != null && !confirmed) {
                 throw PhoneNfcSession.Failure(PhoneNfcSession.Reason.CONSENT)
@@ -380,6 +382,7 @@ class PhoneNfcSessionTest {
         clock.time = 24_999L
         assertFalse(session.stopIfDue(tile.id()))
         clock.time++
+        backend.onStop = { assertSame(tile, session.autoStop.pending()) }
         assertTrue(session.stopIfDue(tile.id()))
         assertFalse(session.stopIfDue(tile.id()))
         assertNull(backend.active)
