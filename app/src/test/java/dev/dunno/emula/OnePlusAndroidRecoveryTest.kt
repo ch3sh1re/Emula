@@ -150,7 +150,7 @@ class OnePlusAndroidRecoveryTest {
         }
         OnePlusAndroidRecovery.observe(r) { LegacyNfcDiagnostics.ProbeResult("idle", "idle", "", emptyMap()) }
         assertEquals("OBSERVED_AFTER_DISABLE", r.androidReadbackStatus)
-        assertEquals("OEM_ACTIVATION_NOT_ESTABLISHED", NfcDiagnosticAssessment.assessOem(r, true).code)
+        assertEquals("OEM_DEACTIVATION_ACCEPTED", NfcDiagnosticAssessment.assessOem(r, true).code)
     }
 
     @Test fun interruptedProbeRetainsInterruptAndDoesNotRewriteServiceResult() {

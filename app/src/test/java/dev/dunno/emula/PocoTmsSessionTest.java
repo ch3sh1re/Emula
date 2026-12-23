@@ -59,6 +59,30 @@ public class PocoTmsSessionTest {
         }
     }
 
+    @Test public void lapisConfirmsEvenStockIdleAndRepeatsBeforeTheWrite() throws Exception {
+        assertThrows(PocoTmsSession.TrialConsentRequired.class, () -> session.activate(CARD, false, true));
+        assertEquals(2, controller.reads);
+        assertNull(journal.saved);
+        assertEquals(0, controller.starts);
+        session.activate(CARD, true, true);
+        assertEquals(5, controller.reads);
+        assertEquals(IDLE, journal.saved.config());
+        assertEquals(CARD, controller.current);
+        session.restore();
+        assertNull(journal.saved);
+        assertEquals(IDLE, controller.current);
+    }
+
+    @Test public void lapisRejectsChangedOrUnrecognizedProfilesEvenWithApproval() {
+        controller.repeat = OTHER;
+        assertThrows(PocoTmsSession.UnrecognizedBaseline.class, () -> session.activate(CARD, true, true));
+        controller.current = PocoTmsConfig.THN31_03_BASELINE;
+        controller.model = "TMS-THN31-02";
+        assertThrows(PocoTmsSession.UnrecognizedBaseline.class, () -> session.activate(CARD, true, true));
+        assertEquals(0, controller.starts + controller.stops);
+        assertNull(journal.saved);
+    }
+
     @Test public void allSavedUidLengthsAreReadBackAndRestored() throws Exception {
         for (String uid : List.of("12345678", "04112233445566", "04112233445566778899")) {
             PocoTmsConfig requested = PocoTmsConfig.forCard(PocoTmsConfig.HEX.parseHex(uid));

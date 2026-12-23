@@ -5,6 +5,42 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class WatchActivationPolicyTest {
+    @Test public void watch7EligibilityIsIndependentOfRegion() {
+        for (String model : new String[] {"SM-L300", "SM-L305F", "SM-L310", "SM-L315U", "SM-L315Z"}) {
+            assertTrue(WatchActivationPolicy.cataloguedWatch7("Samsung", model));
+        }
+        assertFalse(WatchActivationPolicy.cataloguedWatch7("Samsung", "SM-L355F"));
+        assertFalse(WatchActivationPolicy.cataloguedWatch7("Samsung", "SM-L3100"));
+        assertFalse(WatchActivationPolicy.cataloguedWatch7("Google", "SM-L310"));
+    }
+
+    @Test public void onlyDirectExperimentalRawRequiresAPrompt() {
+        assertFalse(WatchNfcSession.Path.WATCH_NFC_A.requiresRawConsent());
+        assertFalse(WatchNfcSession.Path.OEM.requiresRawConsent());
+        assertTrue(WatchNfcSession.Path.RAW.requiresRawConsent());
+        assertTrue(WatchNfcSession.Path.WATCH_NFC_A.isRaw());
+    }
+
+    @Test public void watch7UsesTheAutomaticProfileWithOrWithoutOem() {
+        for (int sdk : new int[]{35, 36, 37}) {
+            for (boolean oem : new boolean[]{true, false}) {
+                assertEquals(WatchNfcSession.Path.WATCH_NFC_A,
+                        WatchActivationPolicy.select(sdk, true, oem, true, true, true));
+                assertEquals(oem ? WatchNfcSession.Path.OEM : WatchNfcSession.Path.RAW,
+                        WatchActivationPolicy.select(sdk, true, oem, true, true, false));
+            }
+        }
+    }
+
+    @Test public void watch7RequiresRecoverableRawAccessAndPreservesOemIfUnavailable() {
+        assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(36, true, true, false, true, true));
+        assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(36, true, true, true, false, true));
+        assertNull(WatchActivationPolicy.select(36, true, false, true, false, true));
+        assertNull(WatchActivationPolicy.select(36, true, false, false, true, true));
+        assertNull(WatchActivationPolicy.select(35, false, true, true, true, true));
+        assertNull(WatchActivationPolicy.select(34, true, true, true, true, true));
+    }
+
     private static byte[] parameters(OemNfcController.EmulationProfile profile) {
         return new byte[] {profile.bitFrameSdd, profile.platformConfig, profile.selInfo, profile.rats};
     }

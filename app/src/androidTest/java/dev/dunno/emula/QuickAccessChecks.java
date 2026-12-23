@@ -31,6 +31,18 @@ final class QuickAccessChecks {
         int widget = -1000;
         PendingIntent pending = null;
         try {
+            SavedCard otherCard = new SavedCard(UUID.randomUUID().toString(), "Office", card.uid);
+            QuickAccess.remember(context, card);
+            check(QuickAccess.selectedTileCard(context) == null && card.id.equals(QuickAccess.tileCardId(context)),
+                    "The recent card is a fallback until the user picks a tile card");
+            isolated.edit().putString("last_card", card.id).apply();
+            QuickAccess.remember(context, otherCard);
+            check(card.id.equals(QuickAccess.tileCardId(context)), "Keep the tile choice from older versions");
+            QuickAccess.selectForTile(context, otherCard);
+            QuickAccess.remember(context, card);
+            check(otherCard.id.equals(QuickAccess.tileCardId(context)), "A card action must not move the tile");
+            check(QuickCardPolicy.tileCard(List.of(card, otherCard), card.id,
+                    QuickAccess.tileCardId(context)) == otherCard, "Use the selected record even with duplicate UIDs");
             Intent intent = QuickAccess.cardIntent(context, card.id);
             check(intent.getComponent().equals(new ComponentName(context, MainActivity.class)),
                     "Interactive fallback must use the existing NFC activity");

@@ -77,6 +77,9 @@ final class WatchTileLayout {
             LayoutElement preview = cardView(selected, next, selected.id, revision, seconds, "");
             return cardLayers(preview, ready, new BoolProp.Builder(false).build(), new BoolProp.Builder(true).build());
         }
+        if ((!pending.active || WatchSessionStore.awaitingStartupRestore(pending)) && error.isEmpty()) {
+            error = context.getString(R.string.restore);
+        }
         LayoutElement active = cardView(activeCard, next, pending.cardId, revision, seconds, error);
         long remaining = pending.stopAtElapsed - SystemClock.elapsedRealtime();
         if (!pending.active || pending.timerId.isEmpty() || remaining <= 0
@@ -150,7 +153,7 @@ final class WatchTileLayout {
                 .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(VERTICAL_ALIGN_CENTER)
                 .addContent(new Box.Builder().setWidth(dp(width - 28)).setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER)
                         .addContent(text(name, 18, WHITE, 2)).build());
-        if (active) {
+        if (active && error.isEmpty()) {
             // The renderer draws a gradient brush as a fill. Give the outline its own
             // foreground layer, as WatchCardSwipe does, so it survives that drawing path.
             Modifiers outline = new Modifiers.Builder().setBackground(background(0x00000000, 28).build())

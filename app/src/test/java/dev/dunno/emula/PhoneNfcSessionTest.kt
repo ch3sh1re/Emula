@@ -31,8 +31,12 @@ class PhoneNfcSessionTest {
         var initializationFails = false
         var initializationReady = true
         var changeFails = false
+        var onStop: () -> Unit = {}
+        var needsUi = false
         var consent = false
         var pending = false
+        var retryId: String? = null
+        override fun pendingUidRetryId() = retryId
         override fun cards(): List<SavedCard> = cards.toList()
         override fun activeId(): String? = active
         override fun lastCardId(): String? = last
@@ -40,7 +44,8 @@ class PhoneNfcSessionTest {
         override fun forgetActive() { active = null }
         override fun recoveryPending(): Boolean = pending
         override fun preflight(card: SavedCard?): PhoneNfcSession.Reason? =
-            if (consent && card != null) PhoneNfcSession.Reason.CONSENT else null
+            if (needsUi && card == null) PhoneNfcSession.Reason.FOREGROUND_REQUIRED
+            else if (consent && card != null) PhoneNfcSession.Reason.CONSENT else null
         override fun initialize(): Boolean {
             calls += "restore"
             if (initializationFails) throw IllegalStateException("Restore failed")
@@ -51,12 +56,28 @@ class PhoneNfcSessionTest {
         }
         override fun change(card: SavedCard?, confirmed: Boolean) {
             calls += "change:${card?.id}:$confirmed"
+            if (card == null) onStop()
             if (changeFails) throw IllegalStateException("NFC write failed")
             if (consent && card != null && !confirmed) {
                 throw PhoneNfcSession.Failure(PhoneNfcSession.Reason.CONSENT)
             }
             active = card?.id
         }
+    }
+
+    @Test fun notificationStopOnlyRestoresTheMatchingRetryAndNeverTogglesACard() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.toggle(first.id)
+        backend.pending = true
+        backend.retryId = "current"
+        assertFalse(session.stopUidRetry("expired"))
+        assertEquals(first.id, backend.active)
+        assertTrue(session.stopUidRetry("current"))
+        assertNull(backend.active)
+        backend.retryId = null
+        assertFalse(session.stopUidRetry("current"))
+        assertEquals(listOf("restore", "change:first:false", "change:null:false"), backend.calls)
     }
 
     @Test fun openingUiAfterBackgroundActivationDoesNotResetTheCard() {
@@ -289,5 +310,195 @@ class PhoneNfcSessionTest {
         backend.flagOnly = true
         session.checkForegroundBootRecord()
         assertEquals(listOf("check flag"), backend.calls)
+    }
+
+    private class Clock(var duration: Int = 3) : PhoneAutoStop.Scheduler {
+        var time = 20_000L
+        var scheduled: PhoneAutoStop.Alarm? = null
+        override fun elapsed() = time
+        override fun seconds() = duration
+        override fun saved() = scheduled
+        override fun replace(previous: PhoneAutoStop.Alarm?, next: PhoneAutoStop.Alarm?) {
+            assertEquals(scheduled, previous)
+            scheduled = next
+        }
+    }
+
+    @Test fun zeroOrAnEmptyFieldDisablesAutoStop() {
+        for (value in listOf("", " ", "0", "00")) {
+            assertEquals(0, PhoneAutoStop.parseSeconds(value))
+        }
+    }
+
+    @Test fun durationRejectsInvalidOrOverflowingInputWithoutTruncating() {
+        for (invalid in listOf("1.5", "-3", "+5", "-0", "100", "000", "005", "3600", "123456789012345", "1s")) {
+            assertEquals(-1, PhoneAutoStop.parseSeconds(invalid))
+        }
+        assertEquals(1, PhoneAutoStop.parseSeconds("1"))
+        assertEquals(5, PhoneAutoStop.parseSeconds("05"))
+        assertEquals(99, PhoneAutoStop.parseSeconds(" 99 "))
+    }
+
+    @Test fun durationEditsRespectTheSourceSliceAndRetainedDigits() {
+        assertTrue(PhoneAutoStop.acceptsDigits("x99y", 1, 3, 0))
+        assertTrue(PhoneAutoStop.acceptsDigits("x99y", 1, 2, 1))
+        assertTrue(PhoneAutoStop.acceptsDigits("", 0, 0, 1))
+        assertFalse(PhoneAutoStop.acceptsDigits("1", 0, 1, 2))
+        assertFalse(PhoneAutoStop.acceptsDigits("23", 0, 2, 1))
+        assertFalse(PhoneAutoStop.acceptsDigits("4x", 0, 2, 0))
+    }
+
+    @Test fun maximumTimerArmsForNinetyNineSeconds() {
+        val clock = Clock(99)
+        val timer = PhoneAutoStop(clock)
+        timer.activated()
+        val alarm = clock.scheduled!!
+        assertEquals(clock.time + 99_000L, alarm.atElapsed())
+        clock.time = alarm.atElapsed() - 1
+        assertFalse(timer.due(alarm.id()))
+        clock.time++
+        assertTrue(timer.due(alarm.id()))
+    }
+
+    @Test fun timerIsGlobalAndDoesNotChangeUntilTheNextSuccessfulActivation() {
+        val backend = Backend(listOf(first, second))
+        val clock = Clock(0)
+        val session = PhoneNfcSession(backend, clock)
+        session.toggle(first.id)
+        assertNull(clock.scheduled)
+        clock.duration = 3
+        session.change(second.id, false)
+        val initial = clock.scheduled!!
+        assertEquals(23_000L, initial.atElapsed())
+        clock.duration = 5
+        session.initialize()
+        assertSame(initial, clock.scheduled)
+        session.toggle(null)
+        assertNull(clock.scheduled)
+        session.toggle(null)
+        val tile = clock.scheduled!!
+        assertEquals(25_000L, tile.atElapsed())
+        clock.duration = 0
+        clock.time = 24_999L
+        assertFalse(session.stopIfDue(tile.id()))
+        clock.time++
+        backend.onStop = { assertSame(tile, session.autoStop.pending()) }
+        assertTrue(session.stopIfDue(tile.id()))
+        assertFalse(session.stopIfDue(tile.id()))
+        assertNull(backend.active)
+        assertNull(clock.scheduled)
+        session.toggle(first.id)
+        assertNull(clock.scheduled)
+    }
+
+    @Test fun staleTimeoutCannotStopAnotherCardOrAnotherActivationOfTheSameCard() {
+        val backend = Backend(listOf(first, second))
+        val clock = Clock()
+        val session = PhoneNfcSession(backend, clock)
+        session.toggle(first.id)
+        val a = clock.scheduled!!
+        session.toggle(second.id)
+        val b = clock.scheduled!!
+        session.toggle(first.id)
+        val next = clock.scheduled!!
+        val writes = backend.calls.size
+        clock.time = next.atElapsed()
+        assertFalse(session.stopIfDue(a.id()))
+        assertFalse(session.stopIfDue(b.id()))
+        assertEquals(writes, backend.calls.size)
+        assertEquals(first.id, backend.active)
+        assertTrue(session.stopIfDue(next.id()))
+        assertEquals(writes + 1, backend.calls.size)
+    }
+
+    @Test fun earlyStopOnlyAppliesToTheActivationThatCreatedItsButton() {
+        val backend = Backend(listOf(first))
+        val clock = Clock()
+        val session = PhoneNfcSession(backend, clock)
+        session.toggle(first.id)
+        val firstTimer = clock.scheduled!!
+        assertTrue(session.stopTimed(firstTimer.id()))
+        assertNull(clock.scheduled)
+        session.toggle(first.id)
+        val next = clock.scheduled!!
+        assertFalse(session.stopTimed(firstTimer.id()))
+        assertSame(next, clock.scheduled)
+        assertEquals(first.id, backend.active)
+        assertTrue(session.stopTimed(next.id()))
+        assertFalse(session.stopTimed(next.id()))
+        assertNull(backend.active)
+    }
+
+    @Test fun failedActivationDoesNotArmOrReplaceThePreviousTimer() {
+        val backend = Backend(listOf(first, second)).apply { consent = true }
+        val clock = Clock()
+        val session = PhoneNfcSession(backend, clock)
+        assertThrows(PhoneNfcSession.Failure::class.java) { session.toggle(first.id) }
+        assertNull(clock.scheduled)
+        session.change(first.id, true)
+        val firstTimer = clock.scheduled!!
+        assertThrows(PhoneNfcSession.Failure::class.java) { session.toggle(second.id) }
+        assertEquals(firstTimer, clock.scheduled)
+        clock.time = firstTimer.atElapsed()
+        backend.changeFails = true
+        backend.pending = true
+        assertThrows(IllegalStateException::class.java) { session.stopIfDue(firstTimer.id()) }
+        assertTrue(backend.pending)
+        assertFalse(session.stopIfDue(firstTimer.id()))
+    }
+
+    @Test fun foregroundOnlyRestoreWaitsForAnAvailableScreen() {
+        val backend = Backend(listOf(first))
+        val clock = Clock()
+        val session = PhoneNfcSession(backend, clock)
+        session.toggle(first.id)
+        val timer = clock.scheduled!!
+        clock.time = timer.atElapsed()
+        backend.needsUi = true
+        assertFalse(session.stopIfDue(timer.id()))
+        assertSame(timer, clock.scheduled)
+        assertEquals(first.id, backend.active)
+        backend.needsUi = false
+        assertTrue(session.stopIfDue(timer.id()))
+        assertNull(clock.scheduled)
+        assertNull(backend.active)
+    }
+
+    @Test fun backupAfterProcessDeathOnlyRunsTheExistingStartupRecoveryOnce() {
+        val clock = Clock()
+        PhoneNfcSession(Backend(listOf(first)), clock).toggle(first.id)
+        val alarm = clock.scheduled!!
+        val backend = Backend(listOf(first)).apply { pending = true }
+        val restarted = PhoneNfcSession(backend, clock)
+        clock.time = alarm.atElapsed()
+        assertFalse(restarted.stopIfDue("old"))
+        assertTrue(backend.calls.isEmpty())
+        assertTrue(restarted.stopIfDue(alarm.id()))
+        assertFalse(restarted.stopIfDue(alarm.id()))
+        assertEquals(listOf("restore"), backend.calls)
+        assertNull(clock.scheduled)
+    }
+
+    @Test fun editingReplacingDeletingOrDisablingNfcRetiresTheRightAlarm() {
+        val backend = Backend(listOf(first, second))
+        val clock = Clock()
+        val session = PhoneNfcSession(backend, clock)
+        session.toggle(first.id)
+        val alarm = clock.scheduled!!
+        session.beforeDelete(second.id)
+        session.beforeSave(first.id, first.uid)
+        session.adapterOff(true, true)
+        assertSame(alarm, clock.scheduled)
+        session.beforeSave(first.id, byteArrayOf(1, 1, 1, 1))
+        assertNull(clock.scheduled)
+        session.toggle(second.id)
+        session.beforeDelete(second.id)
+        assertNull(clock.scheduled)
+        session.toggle(first.id)
+        session.beforeReplace()
+        assertNull(clock.scheduled)
+        session.toggle(first.id)
+        session.adapterOff()
+        assertNull(clock.scheduled)
     }
 }

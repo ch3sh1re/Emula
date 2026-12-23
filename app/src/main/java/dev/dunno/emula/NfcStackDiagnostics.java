@@ -28,7 +28,7 @@ final class NfcStackDiagnostics {
     }
 
     static boolean xiaomiRawCandidate() {
-        return xiaomiServiceBytes() > 0;
+        return NfcFirmwareProfiles.zornTrial() || xiaomiServiceBytes() > 0;
     }
 
     private static long xiaomiServiceBytes() {
@@ -38,7 +38,10 @@ final class NfcStackDiagnostics {
 
     static boolean reviewedOemIsNoOp(Context context) {
         boolean vivo = targetsVivoX200ProTrial();
-        long size = vivo ? NfcFirmwareProfiles.VIVO_X200_PRO_NFC_APK_BYTES : xiaomiServiceBytes();
+        // Keep the normal Android UID retry available on unreviewed 13T services.
+        long size = vivo ? NfcFirmwareProfiles.VIVO_X200_PRO_NFC_APK_BYTES
+                : NfcFirmwareProfiles.aristotleUidTrial() ? NfcFirmwareProfiles.ARISTOTLE_NFC_APK_BYTES
+                : xiaomiServiceBytes();
         if (size == 0) return false;
         try {
             ApplicationInfo app = context.getPackageManager().getApplicationInfo("com.android.nfc", 0);
@@ -65,17 +68,39 @@ final class NfcStackDiagnostics {
         }
     }
 
+    static String rawServiceDevice() {
+        return rawServiceDevice(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
+    }
+
+    static String rawServiceDevice(int sdk, String manufacturer, String model, String device) {
+        // Other hardware can share a codename and even the same OTA package.
+        if (("garnet".equals(device) || "diting".equals(device))
+                && !XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device)) return null;
+        return device;
+    }
+
     /** Called on the NFC worker before a new raw trial. Other services keep their normal probe. */
     static boolean rawCommandsUnsupported(Context context) {
-        long expectedBytes = NfcFirmwareProfiles.rawServiceApkBytes(Build.DEVICE);
+        long expectedBytes = NfcFirmwareProfiles.rawServiceApkBytes(rawServiceDevice());
+        return matchesService(context, expectedBytes, false);
+    }
+
+    static boolean transitRestartBlocked(Context context) {
+        long bytes = "garnet".equals(Build.DEVICE) ? 21_798_770L
+                : "diting".equals(Build.DEVICE) ? NfcFirmwareProfiles.rawServiceApkBytes(Build.DEVICE) : 0;
+        return matchesService(context, bytes, true);
+    }
+
+    private static boolean matchesService(Context context, long expectedBytes, boolean transit) {
         if (expectedBytes == 0) return false;
         try {
             ApplicationInfo app = context.getPackageManager().getApplicationInfo("com.android.nfc", 0);
             if (app.sourceDir == null) return false;
             File apk = new File(app.sourceDir);
             if (apk.length() != expectedBytes) return false;
-            return NfcFirmwareProfiles.rawCommandsUnsupported(Build.DEVICE,
-                    new NfcFileEvidence().inspect(apk).sha256, app.splitSourceDirs);
+            String hash = new NfcFileEvidence().inspect(apk).sha256;
+            return transit ? NfcFirmwareProfiles.transitRestartBlocked(Build.DEVICE, hash, app.splitSourceDirs)
+                    : NfcFirmwareProfiles.rawCommandsUnsupported(Build.DEVICE, hash, app.splitSourceDirs);
         } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
             return false;
         }
@@ -97,7 +122,7 @@ final class NfcStackDiagnostics {
                 text.append("NFC APK fingerprint: ").append(apk.description).append('\n');
                 text.append(NfcFirmwareProfiles.describe(apk.sha256));
                 rawCommandsUnsupported = NfcFirmwareProfiles.rawCommandsUnsupported(
-                        Build.DEVICE, apk.sha256, app.splitSourceDirs);
+                        rawServiceDevice(), apk.sha256, app.splitSourceDirs);
                 text.append("NFC native library directory: ").append(app.nativeLibraryDir).append('\n');
                 if (app.splitSourceDirs != null) {
                     for (int i = 0; i < Math.min(app.splitSourceDirs.length, 4); i++) {
@@ -207,7 +232,7 @@ final class NfcStackDiagnostics {
         }
         try {
             type.getMethod(method, parameters);
-            return "present; not invoked";
+            return "present (signature check only)";
         } catch (Exception | LinkageError error) {
             return "class present; method unavailable (" + describe(error) + ")";
         }

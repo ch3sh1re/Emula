@@ -23,6 +23,8 @@ public final class CardActionActivity extends Activity {
             PhoneNfcSession.Reason reason = runtime.quickProblem(id);
             if (reason == PhoneNfcSession.Reason.BUSY) {
                 Toast.makeText(this, R.string.background_busy, Toast.LENGTH_SHORT).show();
+            } else if (TimedCardActivity.useWindow(this, reason)) {
+                startActivity(TimedCardActivity.launch(this, id));
             } else if (reason != null) {
                 startActivity(QuickAccess.cardIntent(this, id));
             } else {

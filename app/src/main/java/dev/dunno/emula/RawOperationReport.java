@@ -20,6 +20,7 @@ final class RawOperationReport {
 
     enum Candidate {
         UID_ONLY,
+        WATCH_NFC_A,
         LEGACY_PROFILE
     }
 
@@ -66,6 +67,8 @@ final class RawOperationReport {
     byte[] uidAfterSet;
     byte[] uidAfterResume;
     byte[] uidAfterReapply;
+    volatile String foregroundListenStatus;
+    volatile String backgroundListenStatus;
     String result;
     String primaryFailure;
     String rollbackFailure;
@@ -106,7 +109,8 @@ final class RawOperationReport {
             RequestRecord request = requests.get(i);
             if (!"SET_CONFIG".equals(request.command) || request.failure == null) continue;
             String subject = request.candidate == Candidate.UID_ONLY
-                    ? "UID-only SET" : "legacy profile SET";
+                    ? "UID-only SET" : request.candidate == Candidate.WATCH_NFC_A
+                    ? "watch NFC-A SET" : "legacy profile SET";
             if (request.vendorStatus != null && request.vendorStatus != 0) {
                 return subject + " rejected by NXP RF API (" + request.vendorStatus + ")";
             }
@@ -145,6 +149,12 @@ final class RawOperationReport {
         appendUid(text, indent, "UID after SET", uidAfterSet);
         appendUid(text, indent, "UID after resume", uidAfterResume);
         appendUid(text, indent, "UID after reapply", uidAfterReapply);
+        if (foregroundListenStatus != null) {
+            text.append(indent).append("Foreground NFC-A listen trial: ").append(foregroundListenStatus).append('\n');
+        }
+        if (backgroundListenStatus != null) {
+            text.append(indent).append("Background NFC-A listen trial: ").append(backgroundListenStatus).append('\n');
+        }
 
         boolean headingWritten = false;
         for (RequestRecord request : requests) {

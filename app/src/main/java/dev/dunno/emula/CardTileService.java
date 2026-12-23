@@ -57,7 +57,7 @@ public final class CardTileService extends TileService {
         if (tile == null) return;
         List<SavedCard> cards = CardStore.getCards(this);
         SavedCard card = QuickCardPolicy.tileCard(cards,
-                CardSession.getActiveCardId(), QuickAccess.lastCard(this));
+                CardSession.getActiveCardId(), QuickAccess.tileCardId(this));
         NfcAdapter adapter = NfcAdapter.getDefaultAdapter(this);
         boolean enabled = adapter != null && adapter.isEnabled();
         boolean active = enabled && card != null && CardSession.isActive(card.id);
@@ -87,6 +87,8 @@ public final class CardTileService extends TileService {
                     + " duration_ms=" + (android.os.SystemClock.elapsedRealtime() - started));
             if (reason == PhoneNfcSession.Reason.BUSY) {
                 android.widget.Toast.makeText(this, R.string.background_busy, android.widget.Toast.LENGTH_SHORT).show();
+            } else if (TimedCardActivity.useWindow(this, reason)) {
+                startActivityAndCollapse(QuickAccess.pending(this, TimedCardActivity.launch(this, null), 204));
             } else if (reason != null) {
                 startActivityAndCollapse(QuickAccess.pending(this, QuickAccess.tileIntent(this, false), 0));
             } else {

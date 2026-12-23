@@ -26,6 +26,7 @@ final class LegacyNfcDiagnostics {
     private static final int CORE_GET_CONFIG_OID = 3;
     private static final int TRANSPORT_OK = 0;
     private static final long RESPONSE_TIMEOUT_MILLIS = 4000;
+    private static final long OPTIONAL_RESPONSE_MILLIS = 350;
     private static final long FAILED_RESPONSE_TIMEOUT_MILLIS = 1000;
     private static final int[] PARAMETER_IDS = {
             0x30, 0x31, 0x32, 0x33, 0x58, 0x59, 0x85
@@ -42,7 +43,14 @@ final class LegacyNfcDiagnostics {
         }
     }
 
+    enum ProbeMode { DIAGNOSTIC, OPTIONAL, SNAPSHOT }
+
     static ProbeResult runReadOnlyProbe(Context context) throws Exception {
+        return runReadOnlyProbe(context, ProbeMode.DIAGNOSTIC);
+    }
+
+    // Retry evidence must come from one response, including the snapshot after OEM Stop.
+    static ProbeResult runReadOnlyProbe(Context context, ProbeMode mode) throws Exception {
         RawNciApi api = resolveApi(context);
         if (!api.adapter.isEnabled()) {
             throw new IllegalStateException("NFC is disabled");
@@ -56,7 +64,13 @@ final class LegacyNfcDiagnostics {
         for (int id : PARAMETER_IDS) missing.add(id);
 
         try (DiagnosticSession session = DiagnosticSession.open(api)) {
-            collectConfiguration(session::getConfig, report, values, missing);
+            if (mode != ProbeMode.DIAGNOSTIC) {
+                values.putAll(session.getConfig(buildGetPayload(PARAMETER_IDS), report, report.stage,
+                        mode == ProbeMode.OPTIONAL));
+                missing.removeAll(values.keySet());
+            } else {
+                collectConfiguration(session::getConfig, report, values, missing);
+            }
         }
 
         report.stage = "COMPLETE";
@@ -145,10 +159,16 @@ final class LegacyNfcDiagnostics {
 
     static Map<Integer, byte[]> receiveGetConfig(RawOperationReport report,
             RawOperationReport.RequestRecord request, ResponseReceiver receiver) throws InterruptedException {
+        return receiveGetConfig(report, request, receiver, false);
+    }
+
+    static Map<Integer, byte[]> receiveGetConfig(RawOperationReport report,
+            RawOperationReport.RequestRecord request, ResponseReceiver receiver, boolean optional)
+            throws InterruptedException {
         boolean failed = request.frameworkStatus != TRANSPORT_OK;
         if (failed) {
             request.failure = "framework " + RawNciCodec.frameworkStatusName(request.frameworkStatus);
-            if (request.frameworkStatus != 3) {
+            if (optional || request.frameworkStatus != 3) {
                 throw new IllegalStateException(request.failure);
             }
             // Passive observation only: no extra command and no device-specific writer.
@@ -156,8 +176,14 @@ final class LegacyNfcDiagnostics {
             report.notes.add("Framework failure observation: waiting up to 1000 ms "
                     + "after framework FAILED for a delayed GET_CONFIG response.");
         }
-        byte[] response = receiver.await(failed
-                ? FAILED_RESPONSE_TIMEOUT_MILLIS : RESPONSE_TIMEOUT_MILLIS);
+        long waitMillis = failed ? FAILED_RESPONSE_TIMEOUT_MILLIS : RESPONSE_TIMEOUT_MILLIS;
+        if (optional) {
+            // The synchronous framework call cannot be cancelled. Never start overlapping NFC work.
+            long elapsed = request.frameworkReturnElapsedNanos == null ? 0
+                    : TimeUnit.NANOSECONDS.toMillis(request.frameworkReturnElapsedNanos);
+            waitMillis = Math.max(0, OPTIONAL_RESPONSE_MILLIS - elapsed);
+        }
+        byte[] response = receiver.await(waitMillis);
         if (response != null) {
             request.rx = Arrays.copyOf(response, response.length);
             if (request.rx.length > 0) request.controllerStatus = request.rx[0] & 0xFF;
@@ -377,6 +403,11 @@ final class LegacyNfcDiagnostics {
 
         Map<Integer, byte[]> getConfig(byte[] payload, RawOperationReport report,
                 String stage) throws Exception {
+            return getConfig(payload, report, stage, false);
+        }
+
+        Map<Integer, byte[]> getConfig(byte[] payload, RawOperationReport report,
+                String stage, boolean optional) throws Exception {
             RawOperationReport.RequestRecord request = report.addRequest(
                     RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG,
                     null, stage, "GET_CONFIG", payload);
@@ -393,7 +424,7 @@ final class LegacyNfcDiagnostics {
                     throw new IllegalStateException(request.failure);
                 }
                 request.frameworkStatus = (Integer) result;
-                return receiveGetConfig(report, request, pending::await);
+                return receiveGetConfig(report, request, pending::await, optional);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 if (request.failure == null) request.failure = "interrupted";

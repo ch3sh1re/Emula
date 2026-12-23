@@ -21,6 +21,7 @@ class TanzaniteNxpTrialTest {
             recovery = value
         }
         override fun clear() { recovery = null }
+        override fun archive(recovery: XiaomiNfcController.Recovery) = error("Snapshot must be restored")
     }
     private inner class Api(val store: Store) : XiaomiNfcController.ConfigApi {
         var values = snapshot().toMutableMap()
