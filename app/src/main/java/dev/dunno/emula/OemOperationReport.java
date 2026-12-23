@@ -53,6 +53,8 @@ final class OemOperationReport {
     Boolean rollbackAttempted;
     Boolean rollbackSucceeded;
     String rollbackFailure;
+    String rollbackProfile;
+    String rollbackRoutes;
     String result;
     String failure;
     OemOperationReport stRollback;
@@ -83,6 +85,12 @@ final class OemOperationReport {
     boolean isCompletedAndroidCall() {
         return path == Path.ANDROID_OEM_EXTENSION && Integer.valueOf(0).equals(androidStatus)
                 && "COMPLETE".equals(stage);
+    }
+
+    /** The Android service disabled or replaced the previous card, even if a later step failed. */
+    boolean endedAndroidProfile() {
+        return path == Path.ANDROID_OEM_EXTENSION && (operation == Operation.ACTIVATE
+                ? Boolean.TRUE.equals(rollbackAttempted) : Integer.valueOf(0).equals(androidStatus));
     }
 
     void recordAndroidReadback(LegacyNfcDiagnostics.ProbeResult probe) {
@@ -196,6 +204,8 @@ final class OemOperationReport {
             text.append('\n').append("ROLLBACK\n");
             append(text, "Attempted", outcome(rollbackAttempted));
             append(text, "Succeeded", outcome(rollbackSucceeded));
+            append(text, "Profile deactivation", rollbackProfile);
+            append(text, "Route restoration", rollbackRoutes);
             append(text, "Failure", rollbackFailure);
         }
         if (failure != null) {

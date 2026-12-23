@@ -1,6 +1,7 @@
 package dev.dunno.emula;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.nfc.NfcAdapter;
 import android.os.Build;
@@ -29,9 +30,20 @@ final class OemNfcController {
             "nothing-type-4a (trial)", (byte) 0x04, (byte) 0x00,
             CTS_TYPE_4A_PROFILE.selInfo, CTS_TYPE_4A_PROFILE.rats);
 
+    private static final String PENDING_DEACTIVATION = "pending_deactivation";
+
     private static volatile OemOperationReport lastOperationReport;
 
     private OemNfcController() {}
+
+    /** A failed rollback can leave the new profile in the controller with its routes restored. */
+    static boolean hasPendingDeactivation(Context context) {
+        return recovery(context).getBoolean(PENDING_DEACTIVATION, false);
+    }
+
+    private static SharedPreferences recovery(Context context) {
+        return context.getSharedPreferences("android_oem_recovery", Context.MODE_PRIVATE);
+    }
 
     /**
      * Checks the API itself rather than SDK_INT: Android 16 QPR2 still reports API level 36,
@@ -222,20 +234,12 @@ final class OemNfcController {
                 try {
                     SamsungHostRouting.activate(context, adapter, report);
                 } catch (Throwable routingFailure) {
-                    report.rollbackAttempted = true;
-                    try {
-                        applyAndroidProfile(api, uid, false, profile, null,
-                                new OemOperationReport(OemOperationReport.Operation.DEACTIVATE));
-                    } catch (Throwable rollbackError) {
-                        routingFailure.addSuppressed(rollbackError);
-                    }
-                    if (SamsungHostRouting.hasPendingRestore(context)) {
-                        try {
-                            SamsungHostRouting.restore(context, adapter, report, () -> null);
-                        } catch (Throwable routeRestoreError) {
-                            routingFailure.addSuppressed(routeRestoreError);
-                        }
-                    }
+                    final EmulationApi activeApi = api;
+                    OemOperationReport rollback = new OemOperationReport(OemOperationReport.Operation.DEACTIVATE);
+                    rollBackActivation(recovery(context), report, routingFailure,
+                            () -> applyAndroidProfile(activeApi, uid, false, profile, null, rollback),
+                            () -> SamsungHostRouting.restore(context, adapter, rollback, () -> null));
+                    report.notes.addAll(rollback.notes);
                     throw routingFailure;
                 }
             } else {
@@ -243,6 +247,7 @@ final class OemNfcController {
                 final OemOperationReport activeReport = report;
                 SamsungHostRouting.restore(context, adapter, activeReport, () -> {
                     applyAndroidProfile(activeApi, uid, false, profile, null, activeReport);
+                    clearPendingDeactivation(recovery(context));
                     return null;
                 });
             }
@@ -254,6 +259,45 @@ final class OemNfcController {
             report.stage = "FAILED";
             throw asException(failure);
         }
+    }
+
+    interface RollbackStep { void run() throws Exception; }
+
+    /** Runs both steps even if one fails. Each keeps its own recovery record until it succeeds. */
+    static void rollBackActivation(SharedPreferences recovery, OemOperationReport report,
+            Throwable cause, RollbackStep disableProfile, RollbackStep restoreRoutes) {
+        report.rollbackAttempted = true;
+        report.result = null;
+        // Record the attempt first so that a retry also survives the end of the process.
+        if (!recovery.edit().putBoolean(PENDING_DEACTIVATION, true).commit()) {
+            report.notes.add("Could not save the pending NFC-A deactivation.");
+        }
+        String profileFailure = rollBack(disableProfile, cause);
+        if (profileFailure == null) clearPendingDeactivation(recovery);
+        String routeFailure = rollBack(restoreRoutes, cause);
+        report.rollbackProfile = profileFailure == null ? "OK" : "FAILED";
+        report.rollbackRoutes = routeFailure == null ? "OK" : "FAILED";
+        report.rollbackSucceeded = profileFailure == null && routeFailure == null;
+        if (profileFailure != null && routeFailure != null) {
+            report.rollbackFailure = profileFailure + "; " + routeFailure;
+        } else {
+            report.rollbackFailure = profileFailure != null ? profileFailure : routeFailure;
+        }
+    }
+
+    private static String rollBack(RollbackStep step, Throwable cause) {
+        try {
+            step.run();
+            return null;
+        } catch (Throwable failure) {
+            cause.addSuppressed(failure);
+            return describe(failure);
+        }
+    }
+
+    private static void clearPendingDeactivation(SharedPreferences recovery) {
+        // If this is not stored, the next start only repeats the deactivation.
+        if (recovery.contains(PENDING_DEACTIVATION)) recovery.edit().clear().commit();
     }
 
     static void applyAndroidProfile(Context context, byte[] uid, boolean enable,
