@@ -70,7 +70,7 @@
     <string name="open_debugging">Меню розробника</string>
     <string name="open_settings_manually">Відкрийте налаштування у списку застосунків годинника.</string>
     <string name="controls">Торкніться картки для запуску або зупинки. Утримуйте для редагування. Щоб видалити, проведіть ліворуч і відпустіть після вібрації. З’явиться запит на підтвердження.</string>
-    <string name="support_scope">Експериментальна функція для годинників з Android 15 і новіших версій. Якщо немає API UID від виробника, Emula може за вашою згодою спробувати Raw. Зчитувачі підтвердили UID завдовжки 4 байти через API виробника на Samsung SM-L355F і Pixel Watch 3 (luna).</string>
+    <string name="support_scope">Експериментальна функція для годинників з Android 15 і новіших версій. На деяких годинниках під час першої активації після оновлення прошивки потрібна ваша згода. Зчитувачі підтвердили UID завдовжки 4 байти через API виробника на Samsung SM-L355F і Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Діагностика</string>
     <string name="prepare_report">Створити звіт</string>
     <string name="experimental_nfc">Пробний режим NFC</string>

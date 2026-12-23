@@ -1173,7 +1173,7 @@ final class LegacyNfcController {
         }
     }
 
-    private static final class RawNciSession implements AutoCloseable, ConfigurationIo {
+    static final class RawNciSession implements AutoCloseable, ConfigurationIo {
         final NfcAdapter adapter;
         final Method sendMethod;
         final Method unregisterMethod;

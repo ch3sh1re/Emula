@@ -70,7 +70,7 @@
     <string name="open_debugging">Entwickleroptionen</string>
     <string name="open_settings_manually">Einstellungen in der App-Liste der Uhr öffnen.</string>
     <string name="controls">Zum Starten oder Stoppen auf eine Karte tippen. Zum Bearbeiten gedrückt halten. Für die Löschabfrage nach links wischen und nach der Vibration loslassen.</string>
-    <string name="support_scope">Experimentell auf Uhren ab Android 15. Fehlt die UID-API des Herstellers, kann Emula mit Ihrer Zustimmung Raw testen. Lesegeräte bestätigten eine 4-Byte-UID über die Hersteller-API auf Samsung SM-L355F und Pixel Watch 3 (luna).</string>
+    <string name="support_scope">Experimentell auf Uhren ab Android 15. Manche Uhren bitten bei der ersten Aktivierung pro Firmwareversion um Ihre Zustimmung. Lesegeräte bestätigten eine 4-Byte-UID über die Hersteller-API auf Samsung SM-L355F und Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Diagnose</string>
     <string name="prepare_report">Bericht erstellen</string>
     <string name="experimental_nfc">Experimentelles NFC</string>

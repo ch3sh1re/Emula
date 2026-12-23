@@ -20,6 +20,7 @@ final class RawOperationReport {
 
     enum Candidate {
         UID_ONLY,
+        WATCH_NFC_A,
         LEGACY_PROFILE
     }
 
@@ -108,7 +109,8 @@ final class RawOperationReport {
             RequestRecord request = requests.get(i);
             if (!"SET_CONFIG".equals(request.command) || request.failure == null) continue;
             String subject = request.candidate == Candidate.UID_ONLY
-                    ? "UID-only SET" : "legacy profile SET";
+                    ? "UID-only SET" : request.candidate == Candidate.WATCH_NFC_A
+                    ? "watch NFC-A SET" : "legacy profile SET";
             if (request.vendorStatus != null && request.vendorStatus != 0) {
                 return subject + " rejected by NXP RF API (" + request.vendorStatus + ")";
             }

@@ -487,6 +487,18 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             invoke("render", new Class<?>[]{boolean.class}, true);
         }
         check(face.getForeground() == null && !button.isSelected(), "Stop clears the outline");
+        // Simulate process recreation. Only the durable active bit survived.
+        try {
+            check(store.preferences.edit().putBoolean("pending", true).putBoolean("active", true)
+                    .putString("path", "OEM").putString("firmware", android.os.Build.FINGERPRINT)
+                    .putString("cardId", card.id).commit(), "Persisted session fixture");
+            invoke("render", new Class<?>[]{boolean.class}, true);
+            check(store.needsStartupRestore() && !button.isSelected() && face.getForeground() == null,
+                    "A previous process cannot light up the card while recovery is pending");
+        } finally {
+            store.clear();
+            invoke("render", new Class<?>[]{boolean.class}, true);
+        }
     }
 
     private void checkThresholdHaptic(int widthDp, int thresholdDp) {

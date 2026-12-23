@@ -100,15 +100,15 @@ public final class WatchActivity extends Activity {
     private boolean busy;
     private boolean resumed;
     private boolean coldStart;
+    private boolean recovery;
     private final SharedPreferences.OnSharedPreferenceChangeListener sessionChanged = (prefs, key) -> {
-        if (WatchSessionStore.REVISION.equals(key) && resumed && !busy && screen == Screen.CARDS) render();
+        if (WatchSessionStore.REVISION.equals(key) && resumed && !busy && screen == Screen.CARDS) render(!recovery);
     };
     private LinearLayout content;
     private ScrollView scroll;
     private EditText nameInput;
     private EditText uidInput;
     private WatchNfcSession.Pending pending;
-    private boolean recovery;
     private String busyCardId;
     private Screen renderedScreen;
     private int cardsScrollY;
@@ -202,12 +202,41 @@ public final class WatchActivity extends Activity {
         } else if (!busy && screen != Screen.EDITOR) {
             render();
         }
+        if (!busy && !recovery && screen == Screen.CARDS
+                && WatchResumeCheck.eligible(Build.MANUFACTURER, Build.FINGERPRINT, pending)) {
+            checkResumedCard(store.revision());
+        }
         // Wear OS may resume this Activity before its fullscreen IME commits text.
         // Keep the editor and its InputConnection alive across that transition.
         handler.removeCallbacks(permissionRefresh);
         if (!hasPermission()) handler.postDelayed(permissionRefresh, 1000);
         if (!busy && !hasPermission() && screen == Screen.CARDS && uiError == null
                 && (!permissionPromptShown || reopenSetupPrompt)) showSetupPrompt();
+    }
+
+    private void checkResumedCard(long revision) {
+        WatchNfcRuntime.WORK.execute(() -> {
+            if (store.revision() != revision || store.needsStartupRestore()) return;
+            WatchNfcSession.Pending current = store.load();
+            if (!WatchResumeCheck.eligible(Build.MANUFACTURER, Build.FINGERPRINT, current)) return;
+            SavedCard card = findCard(current.cardId);
+            WatchResumeCheck check = WatchHardwareBackend.readOnResume(reportStrings, adapter, revision,
+                    card, activeAndroidReport(current, card));
+            StringBuilder detail = new StringBuilder(check.detail);
+            try {
+                WatchNfcSession checked = new WatchNfcSession(store,
+                        new WatchHardwareBackend(this, detail), Build.FINGERPRINT);
+                if (checked.stopIfUnverified(check, store.revision(), Build.MANUFACTURER, this::requireNfc)) {
+                    detail.append("\nAutomatic Stop: complete");
+                    WatchNfcRuntime.tilePreferences(this).edit().remove("error").apply();
+                }
+            } catch (Exception failure) {
+                detail.append("\nAutomatic Stop failed: ").append(android.util.Log.getStackTraceString(failure));
+            } finally {
+                WatchNfcRuntime.lastResume = detail.toString();
+                if (revision != store.revision()) WatchCardTileService.refresh(this);
+            }
+        });
     }
 
     @Override protected void onPause() {
@@ -428,7 +457,8 @@ public final class WatchActivity extends Activity {
         }
 
         void updateSelection() {
-            boolean active = pending != null && pending.active && card.id.equals(pending.cardId);
+            boolean active = pending != null && pending.active && card.id.equals(pending.cardId)
+                    && !recovery && !WatchSessionStore.awaitingStartupRestore(pending);
             if (active == item.isSelected() && item.getContentDescription() != null) return;
             item.setSelected(active);
             face.showSelection(active);
@@ -549,7 +579,8 @@ public final class WatchActivity extends Activity {
         if (busy) return;
         boolean[] consentRequired = {false};
         busyCardId = card.id;
-        Operation requested = pending != null && pending.cardId.equals(card.id)
+        Operation requested = pending != null && (pending.active || pending.path.isRaw())
+                && pending.cardId.equals(card.id)
                 ? Operation.STOP : Operation.START;
         runTask(() -> {
             WatchNfcSession.Pending current = store.load();
@@ -568,7 +599,7 @@ public final class WatchActivity extends Activity {
                         reportStrings.getString(R.string.emulation_unavailable));
             }
             boolean rawConsent = hasRawConsent();
-            if (path == WatchNfcSession.Path.RAW && !rawConsent) {
+            if (path.requiresRawConsent() && !rawConsent) {
                 consentRequired[0] = true;
                 return null;
             }
@@ -625,16 +656,18 @@ public final class WatchActivity extends Activity {
         button(getString(R.string.setup), () -> navigate(Screen.SETUP));
         button(getString(R.string.diagnostics), this::openDiagnostics);
         button(getString(R.string.language), () -> navigate(Screen.LANGUAGE));
-        if (hasRawConsent()) button(getString(R.string.disable_experimental), () -> runTask(() -> {
-            WatchNfcSession.Pending current = store.load();
-            if (current != null && current.path == WatchNfcSession.Path.RAW) {
-                requireNfc();
-                session.restore();
-            }
-            if (!getSharedPreferences("watch_experiments", MODE_PRIVATE).edit()
-                    .remove("rawFirmware").commit()) throw new IllegalStateException("Could not save preference");
-            return R.string.experimental_disabled;
-        }, null));
+        if (!WatchNfcRuntime.isGalaxyWatch7() && hasRawConsent()) {
+            button(getString(R.string.disable_experimental), () -> runTask(() -> {
+                WatchNfcSession.Pending current = store.load();
+                if (current != null && current.path.isRaw()) {
+                    requireNfc();
+                    session.restore();
+                }
+                if (!getSharedPreferences("watch_experiments", MODE_PRIVATE).edit()
+                        .remove("rawFirmware").commit()) throw new IllegalStateException("Could not save preference");
+                return R.string.experimental_disabled;
+            }, null));
+        }
         addText(getString(R.string.controls), 13, Color.LTGRAY);
         addText(getString(R.string.support_scope), 12, Color.LTGRAY);
         addText(BuildConfig.VERSION_NAME, 11, Color.GRAY);
@@ -1195,7 +1228,8 @@ public final class WatchActivity extends Activity {
                 .append("\nWRITE_SECURE_SETTINGS: ").append(hasPermission())
                 .append("\nNFC adapter: ").append(adapter != null).append('\n').append(adapterEvidence)
                 .append("\nNFC enabled: ").append(adapter != null && adapter.isEnabled())
-                .append("\nExperimental raw consent for current firmware: ").append(hasRawConsent())
+                .append("\nExperimental raw consent for current firmware: ")
+                .append(WatchNfcRuntime.isGalaxyWatch7() ? "not required for Watch7" : String.valueOf(hasRawConsent()))
                 .append("\nRaw NCI API: ").append(LegacyNfcDiagnostics.isRawNciApiAvailable(this))
                 .append("\nPolling method (foreground): ").append(LegacyNfcController.pollingMethod(this))
                 .append("\nAvailable activation path: ").append(activationPath())
@@ -1213,6 +1247,8 @@ public final class WatchActivity extends Activity {
                     .append("\nOriginal snapshot: ").append(current.snapshot);
             if (current != null && current.active) output.append("\nExternal reader observation: not recorded");
         } catch (Exception failure) { output.append("\nPending state failure: ").append(failure); }
+        String resume = WatchNfcRuntime.lastResume;
+        if (!resume.isEmpty()) output.append("\n\nLAST SAMSUNG OEM RESUME\n").append(resume);
         String tileOperation = WatchNfcRuntime.tilePreferences(this).getString("lastOperation", "");
         if (!tileOperation.isEmpty()) output.append("\n\nLAST TILE OPERATION\n").append(tileOperation);
         return output.append("\n\nRESULT\n").append(result)

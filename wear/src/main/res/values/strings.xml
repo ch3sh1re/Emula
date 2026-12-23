@@ -72,7 +72,7 @@
     <string name="open_debugging">Open developer options</string>
     <string name="open_settings_manually">Open Settings from the watch’s app list.</string>
     <string name="controls">Tap a card to emulate or stop. Hold to edit. Swipe left and release after the vibration to open the delete confirmation.</string>
-    <string name="support_scope">Experimental on Android 15+ watches. Without the OEM UID API, Emula can try raw NFC with your approval. External readers confirmed a 4-byte UID via the OEM API on Samsung SM-L355F and Pixel Watch 3 (luna).</string>
+    <string name="support_scope">Experimental on Android 15+ watches. Some watches ask for approval before the first activation on each firmware. External readers confirmed a 4-byte UID via the OEM API on Samsung SM-L355F and Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Diagnostics</string>
     <string name="prepare_report">Prepare report</string>
     <string name="experimental_nfc">Experimental NFC</string>

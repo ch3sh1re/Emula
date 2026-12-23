@@ -70,7 +70,7 @@
     <string name="open_debugging">Меню разработчика</string>
     <string name="open_settings_manually">Откройте настройки в списке приложений часов.</string>
     <string name="controls">Нажмите на карту для запуска или остановки. Удерживайте для правки. Чтобы удалить карту, смахните влево и отпустите после вибрации. Появится запрос подтверждения.</string>
-    <string name="support_scope">Экспериментальная функция для часов с Android 15 и новее. Если нет API UID от производителя, Emula может с вашего согласия попробовать Raw. Считыватели подтвердили UID длиной 4 байта через API производителя на Samsung SM-L355F и Pixel Watch 3 (luna).</string>
+    <string name="support_scope">Экспериментальная функция для часов с Android 15 и новее. На некоторых часах при первой активации после обновления прошивки потребуется ваше согласие. Считыватели подтвердили UID длиной 4 байта через API производителя на Samsung SM-L355F и Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Диагностика</string>
     <string name="prepare_report">Создать отчёт</string>
     <string name="experimental_nfc">Пробный режим NFC</string>

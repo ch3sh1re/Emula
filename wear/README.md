@@ -22,6 +22,25 @@ The debug build uses the separate package `dev.dunno.emula.watchtest`. Grant tha
 - Hold a card to edit it. To delete, swipe the card left until you feel a vibration, then release and confirm. A shorter swipe returns the card to its original position.
 - Open the **gear** for Setup and Diagnostics. If activation fails, prepare a report on the watch and send it to the paired phone for review. [Watch diagnostics](../docs/watch-diagnostics.md)
 
+## Samsung watches
+
+When you return to the card list, Emula checks untimed cards started through
+the Android OEM interface, including cards started from the tile. If the
+settings changed or the check fails, Emula stops that session. If restoration
+fails, the card stays deselected and you can retry **Restore NFC**.
+
+## Galaxy Watch7
+
+The app and tile automatically use a profile based on [xangin’s Watch7 experiment](https://github.com/ch3sh1re/Emula/issues/25) when raw NFC and background polling control are available. After the usual one-time ADB setup, tap a card to start. Neither the Watch7 profile nor its automatic retry asks for another confirmation.
+
+The selected card supplies the full 4-, 7- or 10-byte UID, even if the watch starts with a different UID length or an empty field. Emula saves the original settings, checks the controller after activation and restores the saved values on Stop.
+
+If the controller rejects the full snapshot request, returns an incomplete snapshot, rejects activation or reports different settings after activation, Emula can try the previous Raw mode once. It first verifies recovery after any write and saves a fresh copy of the six settings that Raw can change. The original tile timer still applies. Diagnostics show the reason for the retry.
+
+A timeout, a storage error or an unverified recovery stops activation. If recovery is pending, use **Restore NFC** before using other NFC apps.
+
+The watch cannot tell whether a reader accepted the card. Check the transmitted UID with an independent reader. Changing UID length while preserving the other NFC-A settings still needs device testing.
+
 ## Wear OS tile
 
 Add **Emula → Emula cards** to the watch’s tile carousel. Tap **Next** to choose a saved card. Tap the colored card to start, then tap it again to stop. A light outline marks the active card. The tile and the watch app control the same active card. Watches that require foreground NFC control or first-time experimental consent will direct you to Emula.

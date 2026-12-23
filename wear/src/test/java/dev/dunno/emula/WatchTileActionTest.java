@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 
 public class WatchTileActionTest {
     @Test public void passiveRefreshAndInvalidIdsHaveNoAction() {
-        for (String id : new String[]{"", "open", "START:invalid:a", "START:0:", "OTHER:2:a"}) {
+        for (String id : new String[]{"", "open", "START:invalid:a", "START:0:", "OTHER:2:a", "PROFILE:12:card", "profile-settings"}) {
             assertNull(WatchTileAction.parse(id));
         }
     }

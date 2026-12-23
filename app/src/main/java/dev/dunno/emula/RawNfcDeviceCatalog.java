@@ -32,6 +32,12 @@ final class RawNfcDeviceCatalog {
 
     private RawNfcDeviceCatalog() {}
 
+    // Wear-only selection. Do not change the Samsung phone profile.
+    static boolean isGalaxyWatch7(String manufacturer, String model) {
+        return "samsung".equalsIgnoreCase(manufacturer) && model != null
+                && model.matches("(?i)SM-L3(00|10|05|15)[A-Z]?");
+    }
+
     /** Watch firmware is unverified even when its manufacturer matches a phone profile. */
     static boolean prefersWatchDiscoveryControl(int sdkInt, boolean watch,
             boolean allowUnverified) {
