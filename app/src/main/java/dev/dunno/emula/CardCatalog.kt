@@ -17,4 +17,12 @@ internal object CardCatalog {
     @JvmStatic
     fun delete(cards: List<SavedCard>, id: String): List<SavedCard> =
         cards.filterNot { it.id == id }
+
+    /** Place the dragged record at the target's slot, shifting intervening cards by one. */
+    fun move(cards: List<SavedCard>, id: String, targetId: String): List<SavedCard> {
+        val from = cards.indexOfFirst { it.id == id }
+        val to = cards.indexOfFirst { it.id == targetId }
+        if (from < 0 || to < 0 || from == to) return cards
+        return cards.toMutableList().apply { add(to, removeAt(from)) }
+    }
 }

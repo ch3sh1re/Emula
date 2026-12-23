@@ -14,14 +14,24 @@ import java.util.concurrent.Executors;
 final class WatchNfcRuntime {
     static final ExecutorService WORK = Executors.newSingleThreadExecutor();
 
+    // Separate from the activation report, including when the tile started the card.
+    static volatile String lastResume = "";
+
     private WatchNfcRuntime() {}
 
+    static boolean isGalaxyWatch7() {
+        return WatchActivationPolicy.cataloguedWatch7(Build.MANUFACTURER, Build.MODEL);
+    }
+
     static WatchNfcSession.Path path(Context context) {
+        boolean watch7 = isGalaxyWatch7();
+        // The tile and timed recovery have no foreground Activity.
+        Context pollingContext = watch7 ? context.getApplicationContext() : context;
         return WatchActivationPolicy.select(Build.VERSION.SDK_INT,
                 context.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
                 OemNfcController.inspectCapabilities(context).androidOemExtension,
                 LegacyNfcDiagnostics.isRawNciApiAvailable(context),
-                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context)));
+                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(pollingContext)), watch7);
     }
 
     static boolean hasRawConsent(Context context) {

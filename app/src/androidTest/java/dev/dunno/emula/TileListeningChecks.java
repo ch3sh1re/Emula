@@ -19,6 +19,8 @@ final class TileListeningChecks {
         try {
             shell(test, "cmd statusbar add-tile " + component);
             shell(test, "cmd statusbar expand-settings");
+            // Ignore the transient binding during the collapsed-to-expanded panel animation.
+            Thread.sleep(500);
             await(test, () -> {
                 CardTileService service = CardTileService.listeningService();
                 if (service == null || service.getQsTile() == null) return false;
@@ -38,8 +40,9 @@ final class TileListeningChecks {
             // Allow System UI to process updateTile. An active-mode tile would end its
             // listening window here even though QS is still visible.
             Thread.sleep(250);
-            test.runOnMainSync(() -> check(CardTileService.listeningService() == visible.get(),
-                    "Updating a visible tile must retain listening until QS closes"));
+            AtomicBoolean stillListening = new AtomicBoolean();
+            test.runOnMainSync(() -> stillListening.set(CardTileService.listeningService() == visible.get()));
+            check(stillListening.get(), "Updating a visible tile must retain listening until QS closes");
             shell(test, "cmd statusbar collapse");
             await(test, () -> CardTileService.listeningService() == null);
             shell(test, "cmd statusbar expand-settings");

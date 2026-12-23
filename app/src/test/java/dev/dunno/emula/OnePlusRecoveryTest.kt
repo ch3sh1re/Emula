@@ -19,6 +19,12 @@ class OnePlusRecoveryTest {
             0x32 to byteArrayOf(0x28), 0x33 to originalUid.copyOf(),
         )
         var deny = false
+        var reject: (() -> Unit)? = null
+        var checks = 0
+        var unavailableCheck = 0
+        override fun checkIdleRejection() = reject != null
+        override fun trialConfiguration(): Map<Int, ByteArray>? =
+            if (++checks == unavailableCheck) null else config.mapValues { it.value.clone() }
         var readFails = false
         var clearFails = false
         var failGuardWrite = false
@@ -53,6 +59,7 @@ class OnePlusRecoveryTest {
             vendorCalls++
             assertNotNull("Persist recovery before a vendor call", saved)
             if (deny) throw SecurityException("OplusNfcAdapterService requires com.oplus.permission.safe.NFC")
+            reject?.let { it(); return false }
             if (enable) {
                 seenUids.add(uid!!.copyOf())
                 config[0x30] = byteArrayOf(atqa!![0])
@@ -60,7 +67,14 @@ class OnePlusRecoveryTest {
                 config[0x32] = sak!!.copyOf()
                 config[0x33] = uid.copyOf()
                 values["hce_access_card_mode"] = "1"
-            } else afterDisable?.invoke(this)
+            } else {
+                assertNull(atqa)
+                assertNull(sak)
+                assertNull(uid)
+                values["hce_access_card_mode"] = "0"
+                for (field in listOf("atqa", "sak", "uid")) values["hce_access_card_$field"] = ""
+                afterDisable?.invoke(this)
+            }
             return true
         }
         fun retainOldMarker() {
@@ -173,6 +187,52 @@ class OnePlusRecoveryTest {
         assertThrows(IllegalStateException::class.java) { restore(device) }
         assertEquals(3, device.vendorCalls)
         assertNotNull(device.saved)
+    }
+
+    private fun idleOppo() = Device().apply {
+        values["hce_access_card_mode"] = null
+        config[0x58] = byteArrayOf(0x74)
+        config[0x59] = byteArrayOf()
+        config[0x85] = byteArrayOf(1)
+        reject = {}
+    }
+
+    @Test fun verifiedOppoRejectionRequiresTwoSamplesAndAClearedFreshMarker() {
+        for (mode in listOf(null, "0")) {
+            val device = idleOppo().apply { values["hce_access_card_mode"] = mode }
+            val rejection = assertThrows(OnePlusVendorNfcController.UnchangedRejection::class.java) {
+                activate(device)
+            }
+            assertEquals(7, rejection.original.size)
+            assertEquals(mode, rejection.settings.mode)
+            assertEquals(2, device.checks)
+            assertNull(device.saved)
+            assertEquals(1, device.vendorCalls)
+            assertEquals(0, device.settingsWrites)
+            assertEquals(false, rejection.report.vendorCallSucceeded)
+        }
+    }
+
+    @Test fun noRetryOnDriftMissingEvidenceOrExistingRecovery() {
+        for (scenario in listOf("before", "after", "settings", "config", "firmware", "clear", "pending", "active")) {
+            val device = idleOppo().apply {
+                when (scenario) {
+                    "before" -> unavailableCheck = 1
+                    "after" -> unavailableCheck = 2
+                    "settings" -> reject = { values["hce_access_card_sak"] = "20" }
+                    "config" -> reject = { config[0x59] = byteArrayOf(1) }
+                    "firmware" -> reject = { currentFirmware += "-new" }
+                    "clear" -> clearFails = true
+                    "pending" -> retainOldMarker()
+                    "active" -> values["hce_access_card_mode"] = "1"
+                }
+            }
+            val failure = assertThrows(IllegalStateException::class.java) { activate(device) }
+            assertFalse(scenario, failure is OnePlusVendorNfcController.UnchangedRejection)
+            assertEquals(scenario, scenario !in listOf("active", "before"), device.saved != null)
+            assertEquals(1, device.vendorCalls)
+            assertEquals(0, device.settingsWrites)
+        }
     }
 
     @Test fun freshPermissionDenialClearsOnlyTheMarkerCreatedBeforeTheRejectedCall() {
@@ -302,6 +362,29 @@ class OnePlusRecoveryTest {
         assertThrows(IllegalStateException::class.java) { activate(device) }
         assertNotNull(device.saved)
         assertEquals(1, device.vendorCalls)
+    }
+
+    @Test fun cph2745AutoSessionRestoresIdleSettingsAcrossProducts() {
+        for (product in listOf("CPH2745IN", "CPH2745EEA", "CPH2745Future")) {
+            val device = Device().apply {
+                currentFirmware = "OnePlus/$product/OP611FL1:16/test/build:user/release-keys"
+                values["hce_access_card_mode"] = "0"
+                values["hce_access_card_uid"] = null
+            }
+            val before = device.values.toMap()
+            val result = activate(device)
+            assertEquals(OemOperationReport.Path.ONEPLUS_VENDOR_HCE, result.path)
+            assertEquals(device.currentFirmware, device.saved!!.fingerprint)
+            assertArrayEquals(byteArrayOf(0x20), device.config[0x32])
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4), device.config[0x33])
+
+            val stop = OemOperationReport(OemOperationReport.Operation.DEACTIVATE)
+            OnePlusVendorNfcController.setCardEnabled(device, ByteArray(4), false, stop)
+            assertEquals("SUCCESS", stop.result)
+            assertEquals(2, device.vendorCalls)
+            assertEquals(before, device.values)
+            assertNull(device.saved)
+        }
     }
 
     @Test fun successfulCardSwitchesRetainTheFirstBaselineAndRestoreIt() {

@@ -28,14 +28,27 @@ final class PocoTmsClient implements PocoTmsSession.Controller {
         configure = api.getMethod("setHceTypeAConfig", boolean.class, byte[].class, byte[].class, byte[].class);
     }
 
-    static boolean targets(String manufacturer, String device) {
+    static boolean targetsMalachite(String manufacturer, String device) {
         return "malachite".equalsIgnoreCase(device) && ("xiaomi".equalsIgnoreCase(manufacturer)
                 || "poco".equalsIgnoreCase(manufacturer) || "redmi".equalsIgnoreCase(manufacturer));
     }
 
+    static boolean lapis(String manufacturer, String model, String device, String hardware, int sdk) {
+        return sdk >= 36 && "Xiaomi".equalsIgnoreCase(manufacturer) && "25080RABDG".equals(model)
+                && "lapis".equals(device) && "mt6878".equalsIgnoreCase(hardware);
+    }
+
+    static boolean lapis() {
+        return lapis(Build.MANUFACTURER, Build.MODEL, Build.DEVICE, Build.HARDWARE, Build.VERSION.SDK_INT);
+    }
+
+    static boolean targets() {
+        return targetsMalachite(Build.MANUFACTURER, Build.DEVICE) || lapis();
+    }
+
     static PocoTmsClient connect(Context context, Consumer<String> log) throws Exception {
-        if (!targets(Build.MANUFACTURER, Build.DEVICE)) {
-            throw new Unavailable("This device is outside the POCO TMS scope.");
+        if (!targets()) {
+            throw new Unavailable("This device is outside the TMS trial.");
         }
         if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
             throw new IllegalStateException("Grant Emula permission from your computer:\nadb shell pm grant "

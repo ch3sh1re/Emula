@@ -10,6 +10,24 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class LegacyNfcDiagnosticsTest {
+    @Test fun optionalProbeUsesOnlyRemainingBudgetAndNeverWaitsForFailedTransport() {
+        val report = RawOperationReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG)
+        val record = report.addRequest(report.operation, null, "OPTIONAL", "GET_CONFIG", byteArrayOf(1, 0x33))
+        record.frameworkStatus = 0
+        for ((elapsed, remaining) in listOf(0L to 350L, 300L to 50L, 3000L to 0L)) {
+            record.frameworkReturnElapsedNanos = TimeUnit.MILLISECONDS.toNanos(elapsed)
+            val read = LegacyNfcDiagnostics.receiveGetConfig(report, record, { timeout ->
+                assertEquals(remaining, timeout)
+                byteArrayOf(0, 1, 0x33, 1, 1)
+            }, true)
+            assertArrayEquals(byteArrayOf(1), read[0x33])
+        }
+        record.frameworkStatus = 3
+        assertThrows(IllegalStateException::class.java) {
+            LegacyNfcDiagnostics.receiveGetConfig(report, record, { throw AssertionError("extra wait") }, true)
+        }
+    }
+
     private val ids = listOf(0x30, 0x31, 0x32, 0x33, 0x58, 0x59, 0x85)
 
     @Test

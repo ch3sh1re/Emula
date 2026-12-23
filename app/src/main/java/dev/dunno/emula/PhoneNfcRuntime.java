@@ -32,6 +32,7 @@ final class PhoneNfcRuntime {
     private Object uiOwner;
     private BooleanSupplier uiBlocked;
     final NfcUiContext<android.app.Activity> pollingUi = new NfcUiContext<>();
+    private final OnePlusListen<android.app.Activity> listen;
 
     static synchronized PhoneNfcRuntime get(Context context) {
         if (instance == null) instance = new PhoneNfcRuntime(context);
@@ -40,15 +41,18 @@ final class PhoneNfcRuntime {
 
     PhoneNfcRuntime(Context context, PhoneNfcSession.Backend backend) {
         this.context = context.getApplicationContext();
+        listen = null;
         pocoTms = null;
-        session = new PhoneNfcSession(backend);
+        session = new PhoneNfcSession(backend, new PhoneStopAlarm.Scheduler(this.context));
     }
 
     private PhoneNfcRuntime(Context context) {
         this.context = context.getApplicationContext();
-        pocoTms = PocoTmsClient.targets(android.os.Build.MANUFACTURER, android.os.Build.DEVICE)
+        listen = OnePlusListen.forPhone(this.context);
+        pocoTms = PocoTmsClient.targets()
                 ? new PocoTmsController(this.context, PocoTmsClient::connect) : null;
-        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms));
+        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms),
+                new PhoneStopAlarm.Scheduler(this.context));
     }
 
     static synchronized PhoneNfcRuntime installForTest(Context context, PhoneNfcSession.Backend backend) {
@@ -75,6 +79,7 @@ final class PhoneNfcRuntime {
     static synchronized void adapterOff(boolean ownedRestart) {
         if (instance == null) return;
         PhoneNfcRuntime runtime = instance;
+        if (runtime.listen != null) runtime.listen.adapterOff();
         runtime.enqueue(new Job<>(false, false, true, state -> {
             // The NXP setter itself toggles NFC. Evaluate only after its queued transaction.
             android.nfc.NfcAdapter adapter = android.nfc.NfcAdapter.getDefaultAdapter(runtime.context);
@@ -87,24 +92,56 @@ final class PhoneNfcRuntime {
     void removeListener(Runnable listener) { listeners.remove(listener); }
     boolean readerBusy() { return readerBusy; }
     void setReaderBusy(boolean busy) {
+        if (readerBusy == busy) return;
         readerBusy = busy;
+        if (busy && listen != null) listen.release();
+        if (!busy && listen != null) main.post(this::updateListen);
         if (!busy && service != null) service.syncLockCard();
     }
     void attachUi(Object owner, BooleanSupplier blocked) {
+        if (listen != null) listen.releaseActivity();
         uiOwner = owner;
         uiBlocked = blocked;
         if (owner instanceof android.app.Activity) pollingUi.attach((android.app.Activity) owner);
     }
     void detachUi(Object owner) {
+        if (uiOwner == owner && listen != null) listen.releaseActivity();
         if (uiOwner == owner) { uiOwner = null; uiBlocked = null; readerBusy = false; }
         if (owner instanceof android.app.Activity) pollingUi.detach((android.app.Activity) owner);
+        updateListen();
     }
     void resumeUi(android.app.Activity owner) {
+        // A timed quick window may have temporarily owned the foreground.
+        if (uiOwner == owner && pollingUi.attached() != owner) pollingUi.attach(owner);
         pollingUi.resume(owner);
         if (service != null) service.syncLockCard();
+        updateListen();
     }
-    void pauseUi(android.app.Activity owner) { pollingUi.pause(owner); }
-    void focusUi(android.app.Activity owner, boolean focused) { pollingUi.focus(owner, focused); }
+    void pauseUi(android.app.Activity owner) {
+        if (pollingUi.attached() != owner) return;
+        pollingUi.pause(owner);
+        if (listen != null) {
+            listen.releaseActivity();
+            // Let the framework finish clearing the Activity's discovery state first.
+            main.post(this::updateListen);
+        }
+    }
+    void focusUi(android.app.Activity owner, boolean focused) {
+        if (focused && uiOwner == owner && pollingUi.attached() != owner) resumeUi(owner);
+        pollingUi.focus(owner, focused);
+        if (focused) {
+            PhoneAutoStop.Alarm alarm = session.autoStop.pending();
+            if (alarm != null && session.autoStop.due(alarm.id())) autoStop(alarm.id(), null);
+            else updateListen();
+        }
+    }
+
+    void updateListen() {
+        if (listen == null || readerBusy || isBusy()) return;
+        if (session.backend instanceof PhoneNfcBackend phone) {
+            listen.update(pollingUi, phone.listenActivation());
+        }
+    }
 
     String pollingCapabilities(boolean rawApi) {
         android.app.Activity activity = pollingUi.attached();
@@ -128,8 +165,28 @@ final class PhoneNfcRuntime {
         if (rawApi && uidOnly && OnePlusLegacyRecovery.isNord5Stock(android.os.Build.FINGERPRINT)) {
             recovery += "\nOnePlus Nord 5 Raw activation candidate: UID_ONLY";
         }
+        if (rawApi && NfcFirmwareProfiles.foregroundUidTrial()) {
+            uidOnly = !legacy.getBoolean("pending_restore", false)
+                    || legacy.getBoolean("uid_only_session", false);
+            String model = "vivo".equalsIgnoreCase(android.os.Build.MANUFACTURER)
+                    ? "vivo X300 Pro" : "OPPO Find X6 Pro";
+            recovery += "\n" + model + " Raw activation candidate: UID_ONLY (experimental)";
+        }
+        String uidMethod = "DISCOVERY_TECHNOLOGY";
+        if (rawApi && NfcFirmwareProfiles.aristotleUidTrial()) {
+            uidOnly = !legacy.getBoolean("pending_restore", false)
+                    || legacy.getBoolean("uid_only_session", false);
+            if (activity != null) uidMethod = LegacyNfcController.pollingMethod(activity);
+            recovery += "\nXiaomi 13T Raw activation candidate: UID_ONLY (experimental)";
+            recovery += AristotleUidRecovery.status(legacy, android.os.Build.FINGERPRINT);
+        }
+        if (rawApi && uidOnly && activity != null && NfcFirmwareProfiles.vivoX300ProTrial()) {
+            LegacyNfcController.PollingControl control = PhoneNfcBackend.uidPolling(context, legacy)
+                    .resolve(android.nfc.NfcAdapter.getDefaultAdapter(context), activity, null);
+            uidMethod = control == null ? "UNAVAILABLE" : control.method;
+        }
         return "Polling method (foreground): " + (!rawApi || activity == null ? "UNAVAILABLE"
-                : uidOnly ? "DISCOVERY_TECHNOLOGY" : LegacyNfcController.pollingMethod(activity))
+                : uidOnly ? uidMethod : LegacyNfcController.pollingMethod(activity))
                 + "\nPolling method (background): " + (!rawApi || uidOnly ? "UNAVAILABLE"
                 : LegacyNfcController.pollingMethod(context)) + recovery;
     }
@@ -148,6 +205,30 @@ final class PhoneNfcRuntime {
 
     <T> void submit(boolean hardware, Work<T> work, Completion<T> completion) {
         enqueue(new Job<>(hardware, false, work, completion));
+    }
+
+    void autoStop(String token, Runnable finished) {
+        if (!session.autoStop.due(token)) {
+            if (finished != null) finished.run();
+            return;
+        }
+        // A live activation already owns its service. A cold backup receiver keeps
+        // this job alive with goAsync, without starting a background FGS.
+        enqueue(new Job<>(true, false, true, state -> state.stopIfDue(token), (stopped, failure) -> {
+            try {
+                if (failure != null) {
+                    if (!(pollingUi.attached() instanceof TimedCardActivity window
+                            && window.showStopFailure(token, failure))) {
+                        if (service != null) service.reportFailure(failure);
+                        else QuickActionFeedback.show(context, message(context, failure), true);
+                    }
+                } else if (Boolean.TRUE.equals(stopped)) {
+                    QuickActionFeedback.cancelToast();
+                }
+            } finally {
+                if (finished != null) finished.run();
+            }
+        }));
     }
 
     void checkForegroundBootRecord(Completion<Void> completion) {
@@ -202,7 +283,11 @@ final class PhoneNfcRuntime {
     private void pump() {
         if (running) return;
         Job<?> job = queue.peek();
-        if (job == null) { notifyState(); return; }
+        if (job == null) {
+            updateListen();
+            notifyState();
+            return;
+        }
         if ((job.hardware && readerBusy) || (job.quick && uiBlocked != null && uiBlocked.getAsBoolean())) {
             queue.remove();
             job.finish(null, new PhoneNfcSession.Failure(PhoneNfcSession.Reason.BUSY));
@@ -225,14 +310,22 @@ final class PhoneNfcRuntime {
             return;
         }
         queue.remove();
+        // Raw polling and the listen trial share the single discovery request.
+        if (job.hardware && listen != null) listen.release();
         running = true;
         notifyState();
         worker.execute(() -> {
             long started = android.os.SystemClock.elapsedRealtime();
             Object value = null;
             Throwable failure = null;
-            try { value = job.work.run(session); }
-            catch (Throwable error) { failure = error; }
+            try {
+                boolean wasActive = session.autoStop.pending() != null && session.backend.activeId() != null;
+                try { value = job.work.run(session); }
+                finally {
+                    // A foreground UID retry may stop the original activation internally.
+                    if (wasActive && session.backend.activeId() == null) session.autoStop.cancel();
+                }
+            } catch (Throwable error) { failure = error; }
             Object result = value;
             Throwable error = failure;
             long completed = android.os.SystemClock.elapsedRealtime();
@@ -284,6 +377,8 @@ final class PhoneNfcRuntime {
                 case NO_NFC: case UNSUPPORTED: resource = R.string.no_compatible_nfc_interface; break;
                 case SAK_UNAVAILABLE: resource = R.string.card_sak_requires_raw; break;
                 case RAW_SERVICE_UNSUPPORTED: resource = R.string.raw_commands_unsupported; break;
+                case UID_REJECTED: resource = R.string.raw_uid_rejected; break;
+                case UID_RESTART_REQUIRED: resource = R.string.uid_restart_required; break;
                 case DISABLED: resource = R.string.enable_nfc_first; break;
                 case PERMISSION: resource = R.string.permission_required; break;
                 case CONSENT: case POCO_TRIAL_CONSENT: resource = R.string.background_approve_in_app; break;

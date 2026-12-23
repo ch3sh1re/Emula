@@ -83,6 +83,15 @@ internal object CardStore {
 
     @JvmStatic
     @Synchronized
+    fun move(context: Context, id: String, targetId: String) {
+        // A watch transfer or edit may have changed the catalog since the gesture began.
+        val cards = getCards(context)
+        val reordered = CardCatalog.move(cards, id, targetId)
+        if (reordered !== cards) writeCards(context, reordered)
+    }
+
+    @JvmStatic
+    @Synchronized
     fun replaceAll(context: Context, cards: List<SavedCard>) {
         writeCards(context, cards)
     }

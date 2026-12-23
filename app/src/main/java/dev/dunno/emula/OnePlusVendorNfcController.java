@@ -15,7 +15,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Objects;
 
-/** Model-scoped access to the OnePlus global HCE Type-A configuration API. */
+/** Model-scoped access to the shared OnePlus and OPPO HCE Type-A configuration API. */
 @SuppressLint("PrivateApi")
 final class OnePlusVendorNfcController {
     private static final String VENDOR_ADAPTER_CLASS = "com.vendor.nfc.VendorNfcAdapter";
@@ -45,8 +45,19 @@ final class OnePlusVendorNfcController {
     private OnePlusVendorNfcController() {}
 
     static boolean isTargetDevice() {
-        return isTargetDevice(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL,
-                Build.DEVICE);
+        return prefersVendor(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL)
+                || vendorFallback();
+    }
+
+    static boolean prefersVendor(int sdk, String manufacturer, String model) {
+        return sdk >= 36
+                && "oneplus".equalsIgnoreCase(manufacturer)
+                && ("cph2747".equalsIgnoreCase(model)
+                        || "cph2707".equalsIgnoreCase(model));
+    }
+
+    static boolean supportsLockCard() {
+        return supportsLockCard(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
     }
 
     // Regional OnePlus 15 builds share a device ID. OTA builds keep Auto eligibility,
@@ -58,14 +69,28 @@ final class OnePlusVendorNfcController {
                     || "CPH2749".equalsIgnoreCase(model));
     }
 
-    static boolean isTargetDevice(int sdk, String manufacturer, String model, String device) {
-        if (sdk < 36 || !"OnePlus".equalsIgnoreCase(manufacturer)) return false;
-        return "CPH2747".equalsIgnoreCase(model) || "CPH2707".equalsIgnoreCase(model)
-                || supportsLockCard(sdk, manufacturer, model, device);
+    static boolean vendorFallback() {
+        return vendorFallback(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
     }
 
-    static Probe probe(Context context) {
-        if (!isTargetDevice()) return Probe.notTargeted();
+    // On Android 16 the OnePlus 15 rejected the grouped Raw profile and the
+    // Nord 5 also rejected UID alone. Keep Android 17 routing unchanged.
+    static boolean vendorFallback(int sdk, String manufacturer, String model, String device) {
+        // Both OPPO builds expose the OPlus adapter. Raw failed at GET on the Reno
+        // and grouped SET on the Find. Neither failure proves the setter works.
+        if ("OPPO".equalsIgnoreCase(manufacturer)) {
+            return (sdk == 35 && "CPH2505".equalsIgnoreCase(model) && "OP56EDL1".equalsIgnoreCase(device))
+                    || (sdk == 36 && NfcFirmwareProfiles.findX6ProUidTrial(manufacturer, model, device, sdk));
+        }
+        if (sdk != 36 || !"OnePlus".equalsIgnoreCase(manufacturer)) return false;
+        return ("CPH2745".equalsIgnoreCase(model) && "OP611FL1".equalsIgnoreCase(device))
+                || ("CPH2709".equalsIgnoreCase(model) && "OP6131L1".equalsIgnoreCase(device));
+    }
+
+    static Probe probe(Context context, boolean androidAvailable) {
+        if (!isTargetDevice() || (vendorFallback() && androidAvailable && !hasPendingRestore(context))) {
+            return Probe.notTargeted();
+        }
         try {
             Api api = resolveApi(context, null);
             return new Probe(true, true, true, true, null, api);
@@ -120,7 +145,8 @@ final class OnePlusVendorNfcController {
 
     static Api resolveApi(Context context, OemOperationReport report)
             throws ResolutionException {
-        if (!isTargetDevice()) {
+        // The lock-only candidate does not change manual routing on regional builds.
+        if (!isTargetDevice() && !supportsLockCard()) {
             throw new ResolutionException(Probe.notTargeted(),
                     "OnePlus vendor HCE is not enabled for this device");
         }
@@ -153,6 +179,9 @@ final class OnePlusVendorNfcController {
                     boolean.class, byte[].class, byte[].class, byte[].class);
             if (!Modifier.isStatic(getter.getModifiers())) {
                 throw new NoSuchMethodException("getVendorNfcAdapter is not static");
+            }
+            if (setter.getReturnType() != boolean.class && setter.getReturnType() != Boolean.class) {
+                throw new NoSuchMethodException("setHceTypeAConfig must return a boolean");
             }
             if (report != null) report.vendorMethodResolved = true;
         } catch (Throwable failure) {
@@ -196,7 +225,8 @@ final class OnePlusVendorNfcController {
     static void setCardEnabled(Platform platform, byte[] uid, boolean enable,
             OemOperationReport report, boolean lockCard) throws Exception {
         report.path = OemOperationReport.Path.ONEPLUS_VENDOR_HCE;
-        report.profile = "cts-type-4a / OnePlus vendor HCE";
+        report.profile = "OPPO".equalsIgnoreCase(Build.MANUFACTURER)
+                ? "cts-type-4a / OPPO vendor HCE (trial)" : "cts-type-4a / OnePlus vendor HCE";
         report.atqa = OemOperationReport.copy(CTS_ATQA);
         report.sak = OemOperationReport.copy(CTS_SAK);
         report.uid = OemOperationReport.copy(uid);
@@ -230,7 +260,7 @@ final class OnePlusVendorNfcController {
                 throw new IllegalStateException("Restore the previous OnePlus session first");
             }
             String baseline = captureLockBaseline(platform, report);
-            if (!settingsMatch(snapshot, captureSnapshot(platform))) {
+            if (!sameSettings(snapshot, captureSnapshot(platform))) {
                 throw new IllegalStateException("OnePlus settings changed during idle NFC verification");
             }
             snapshot = new Snapshot(snapshot.mode, snapshot.atqa, snapshot.sak, snapshot.uid,
@@ -241,6 +271,11 @@ final class OnePlusVendorNfcController {
             report.snapshotState = "CAPTURED";
         }
 
+        // The OPPO client may also return false on a Binder error. A retry needs
+        // independent evidence that the controller and access-card settings stayed idle.
+        boolean checkIdle = capturedNow && (snapshot.mode == null || "0".equals(snapshot.mode))
+                && platform.checkIdleRejection();
+        Map<Integer, byte[]> before = checkIdle ? platform.trialConfiguration() : null;
         boolean invocationStarted = false;
         try {
             report.stage = "VENDOR_SET_HCE_TYPE_A";
@@ -249,8 +284,7 @@ final class OnePlusVendorNfcController {
             report.vendorCallSucceeded = accepted;
             report.guardModeAfterVendorCall = printable(platform.read(SETTING_MODE));
             if (!accepted) {
-                throw new IllegalStateException(
-                        "OnePlus setHceTypeAConfig returned false");
+                throw new IllegalStateException("OPlus setHceTypeAConfig returned false");
             }
 
             report.stage = "NEUTRALIZE_RF_GUARD";
@@ -283,7 +317,8 @@ final class OnePlusVendorNfcController {
             } else if (!invocationStarted) {
                 if (capturedNow) platform.clear();
             } else if (Boolean.FALSE.equals(report.vendorCallSucceeded)) {
-                if (capturedNow) platform.clear();
+                if (checkIdle) checkRejectedCall(platform, report, snapshot, before, failure);
+                else if (capturedNow) platform.clear();
             } else {
                 try {
                     restore(platform, report, true);
@@ -293,6 +328,29 @@ final class OnePlusVendorNfcController {
             }
             throw asException(failure);
         }
+    }
+
+    private static void checkRejectedCall(Platform platform, OemOperationReport report, Snapshot snapshot,
+            Map<Integer, byte[]> before, Throwable failure) {
+        report.snapshotState = "RETAINED_AFTER_VENDOR_FAILURE";
+        Map<Integer, byte[]> after = before == null ? null : platform.trialConfiguration();
+        if (!report.originalGuardMode.equals(report.guardModeAfterVendorCall)
+                || !sameSettings(snapshot, captureSnapshot(platform))
+                || (before != null && !LegacyNfcController.uidSnapshotEquals(before, after))) {
+            report.notes.add("Could not confirm unchanged OPlus state. Retained recovery. No Raw retry.");
+            return;
+        }
+        if (!platform.clear()) {
+            report.notes.add("Could not clear the vendor recovery marker. No Raw retry.");
+            return;
+        }
+        report.snapshotState = "CLEARED_AFTER_VENDOR_FAILURE";
+        if (before == null) {
+            report.notes.add("No complete pre-call NFC sample. No Raw retry.");
+            return;
+        }
+        report.notes.add("Idle OPlus settings and all seven NFC fields matched before and after the call.");
+        throw new UnchangedRejection(report, snapshot, before, failure);
     }
 
     private static void restore(Platform platform, OemOperationReport report,
@@ -480,11 +538,25 @@ final class OnePlusVendorNfcController {
         parseHexSetting(snapshot.uid, 4, 7, 10);
     }
 
-    private static boolean originalSettingsMatch(Snapshot saved, Snapshot current) {
-        return "1".equals(saved.mode) && settingsMatch(saved, current);
+    static final class UnchangedRejection extends IllegalStateException {
+        final OemOperationReport report;
+        final Snapshot settings;
+        final Map<Integer, byte[]> original;
+
+        UnchangedRejection(OemOperationReport report, Snapshot settings,
+                Map<Integer, byte[]> original, Throwable cause) {
+            super(cause.getMessage(), cause);
+            this.report = report;
+            this.settings = settings;
+            this.original = original;
+        }
     }
 
-    private static boolean settingsMatch(Snapshot saved, Snapshot current) {
+    private static boolean originalSettingsMatch(Snapshot saved, Snapshot current) {
+        return "1".equals(saved.mode) && sameSettings(saved, current);
+    }
+
+    static boolean sameSettings(Snapshot saved, Snapshot current) {
         return saved.fingerprint != null
                 && saved.fingerprint.equals(current.fingerprint)
                 && Objects.equals(saved.mode, current.mode)
@@ -718,6 +790,8 @@ final class OnePlusVendorNfcController {
         boolean clear();
         boolean invoke(boolean enable, byte[] atqa, byte[] sak, byte[] uid) throws Exception;
         Map<Integer, byte[]> configuration(OemOperationReport report) throws Exception;
+        boolean checkIdleRejection();
+        Map<Integer, byte[]> trialConfiguration();
     }
 
     private static final class AndroidPlatform implements Platform {
@@ -733,6 +807,20 @@ final class OnePlusVendorNfcController {
         public boolean clear() { return clearSnapshot(context); }
         public boolean invoke(boolean enable, byte[] atqa, byte[] sak, byte[] uid) throws Exception {
             return OnePlusVendorNfcController.invoke(api, enable, atqa, sak, uid);
+        }
+        public boolean checkIdleRejection() {
+            return NfcFirmwareProfiles.findX6ProUidTrial(Build.MANUFACTURER, Build.MODEL,
+                    Build.DEVICE, Build.VERSION.SDK_INT);
+        }
+        public Map<Integer, byte[]> trialConfiguration() {
+            try {
+                LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(
+                        context, LegacyNfcDiagnostics.ProbeMode.OPTIONAL);
+                return "OK".equals(probe.report.result) ? probe.configuration : null;
+            } catch (Exception | LinkageError unavailable) {
+                if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
+                return null;
+            }
         }
         public Map<Integer, byte[]> configuration(OemOperationReport report) throws Exception {
             LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context);

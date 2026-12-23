@@ -18,6 +18,9 @@ final class NfcActivationPolicy {
     private NfcActivationPolicy() {}
 
     static boolean requiresRawTrial(boolean reviewedOemNoOp) {
+        // Android 17 NQNfcNci logs the flag and ignores the UID. Keep OEM priority
+        // on other platform versions with a usable OEM interface.
+        if (android.os.Build.VERSION.SDK_INT == 37 && NfcFirmwareProfiles.zornTrial()) return true;
         return requiresRawTrial(android.os.Build.MANUFACTURER, android.os.Build.FINGERPRINT, reviewedOemNoOp);
     }
 
@@ -31,13 +34,19 @@ final class NfcActivationPolicy {
         return vendorPending || (modernApi && !rawTrialRequired);
     }
 
-    static boolean canWriteWithSavedSnapshot(boolean pending, String savedFirmware, String currentFirmware) {
-        // Older experimental sessions did not persist a firmware fingerprint.
-        return !pending || savedFirmware == null || savedFirmware.equals(currentFirmware);
+    static boolean canWriteWithSavedSnapshot(boolean pending, String savedFirmware, String currentFirmware,
+            boolean uidOnly) {
+        // Only older full-profile sessions predate firmware binding.
+        return !pending || (savedFirmware == null ? !uidOnly : savedFirmware.equals(currentFirmware));
     }
 
     static boolean usesAutomaticRawTrial(boolean reviewedOemNoOp, boolean vivoX200ProTrial, boolean modernApi) {
         return vivoX200ProTrial && (reviewedOemNoOp || !modernApi);
+    }
+
+    static Path miniUidPath(boolean mismatch, boolean foreground, boolean consent, boolean complete) {
+        if (!mismatch || !foreground || !complete) return Path.OEM;
+        return consent ? Path.EXPERIMENTAL_RAW : Path.CONFIRM_EXPERIMENTAL_RAW;
     }
 
     static boolean showRawModeControl(boolean rawAvailable, boolean automaticRawTrial) {

@@ -3,7 +3,10 @@ package dev.dunno.emula;
 import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
+import android.app.LocaleConfig;
+import android.app.LocaleManager;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -19,6 +22,7 @@ import android.nfc.NfcAdapter;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.LocaleList;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
@@ -60,7 +64,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Manual cards: tap to toggle emulation, hold to edit, swipe left to delete. */
 public final class WatchActivity extends Activity {
-    private enum Screen { CARDS, EDITOR, DELETE, SETTINGS, SETUP, DIAGNOSTICS, RECEIVE, SEND_REPORT }
+    private enum Screen { CARDS, EDITOR, DELETE, SETTINGS, LANGUAGE, SETUP, DIAGNOSTICS, RECEIVE, SEND_REPORT }
     private enum Operation { START, STOP, RESTORE, PREPARE_REPORT, OTHER }
     private static final int RECEIVE_PERMISSION = 0x5744;
     private static final int REPORT_PERMISSION = 0x5745;
@@ -88,6 +92,7 @@ public final class WatchActivity extends Activity {
     private String uidDraft = "";
     private String message = "";
     private String lastResult = "";
+    private Context reportStrings;
     private String reportText = "";
     private String diagnosticEvidence = "";
     private boolean reportPrepared;
@@ -95,15 +100,15 @@ public final class WatchActivity extends Activity {
     private boolean busy;
     private boolean resumed;
     private boolean coldStart;
+    private boolean recovery;
     private final SharedPreferences.OnSharedPreferenceChangeListener sessionChanged = (prefs, key) -> {
-        if (WatchSessionStore.REVISION.equals(key) && resumed && !busy && screen == Screen.CARDS) render();
+        if (WatchSessionStore.REVISION.equals(key) && resumed && !busy && screen == Screen.CARDS) render(!recovery);
     };
     private LinearLayout content;
     private ScrollView scroll;
     private EditText nameInput;
     private EditText uidInput;
     private WatchNfcSession.Pending pending;
-    private boolean recovery;
     private String busyCardId;
     private Screen renderedScreen;
     private int cardsScrollY;
@@ -135,6 +140,7 @@ public final class WatchActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(state);
+        reportStrings = ReportLanguage.english(this);
         coldStart = !STARTED.getAndSet(true);
         store = new WatchSessionStore(this);
         session = new WatchNfcSession(store, new WatchHardwareBackend(this, evidence), Build.FINGERPRINT);
@@ -186,7 +192,7 @@ public final class WatchActivity extends Activity {
                     if (!store.needsStartupRestore()) return null;
                     requireNfc();
                     session.restore();
-                    return getString(R.string.restored);
+                    return R.string.restored;
                 }, null, Operation.RESTORE);
             } catch (Exception failure) {
                 message = getString(R.string.error, describe(failure));
@@ -196,12 +202,41 @@ public final class WatchActivity extends Activity {
         } else if (!busy && screen != Screen.EDITOR) {
             render();
         }
+        if (!busy && !recovery && screen == Screen.CARDS
+                && WatchResumeCheck.eligible(Build.MANUFACTURER, Build.FINGERPRINT, pending)) {
+            checkResumedCard(store.revision());
+        }
         // Wear OS may resume this Activity before its fullscreen IME commits text.
         // Keep the editor and its InputConnection alive across that transition.
         handler.removeCallbacks(permissionRefresh);
         if (!hasPermission()) handler.postDelayed(permissionRefresh, 1000);
         if (!busy && !hasPermission() && screen == Screen.CARDS && uiError == null
                 && (!permissionPromptShown || reopenSetupPrompt)) showSetupPrompt();
+    }
+
+    private void checkResumedCard(long revision) {
+        WatchNfcRuntime.WORK.execute(() -> {
+            if (store.revision() != revision || store.needsStartupRestore()) return;
+            WatchNfcSession.Pending current = store.load();
+            if (!WatchResumeCheck.eligible(Build.MANUFACTURER, Build.FINGERPRINT, current)) return;
+            SavedCard card = findCard(current.cardId);
+            WatchResumeCheck check = WatchHardwareBackend.readOnResume(reportStrings, adapter, revision,
+                    card, activeAndroidReport(current, card));
+            StringBuilder detail = new StringBuilder(check.detail);
+            try {
+                WatchNfcSession checked = new WatchNfcSession(store,
+                        new WatchHardwareBackend(this, detail), Build.FINGERPRINT);
+                if (checked.stopIfUnverified(check, store.revision(), Build.MANUFACTURER, this::requireNfc)) {
+                    detail.append("\nAutomatic Stop: complete");
+                    WatchNfcRuntime.tilePreferences(this).edit().remove("error").apply();
+                }
+            } catch (Exception failure) {
+                detail.append("\nAutomatic Stop failed: ").append(android.util.Log.getStackTraceString(failure));
+            } finally {
+                WatchNfcRuntime.lastResume = detail.toString();
+                if (revision != store.revision()) WatchCardTileService.refresh(this);
+            }
+        });
     }
 
     @Override protected void onPause() {
@@ -310,6 +345,7 @@ public final class WatchActivity extends Activity {
             case EDITOR: renderEditor(); break;
             case DELETE: renderDelete(); break;
             case SETTINGS: renderSettings(); break;
+            case LANGUAGE: renderLanguage(); break;
             case SETUP: renderSetup(); break;
             case DIAGNOSTICS: renderDiagnostics(); break;
             case RECEIVE: renderReceive(); break;
@@ -421,7 +457,8 @@ public final class WatchActivity extends Activity {
         }
 
         void updateSelection() {
-            boolean active = pending != null && pending.active && card.id.equals(pending.cardId);
+            boolean active = pending != null && pending.active && card.id.equals(pending.cardId)
+                    && !recovery && !WatchSessionStore.awaitingStartupRestore(pending);
             if (active == item.isSelected() && item.getContentDescription() != null) return;
             item.setSelected(active);
             face.showSelection(active);
@@ -511,7 +548,7 @@ public final class WatchActivity extends Activity {
             stopIfActive(id);
             CardStore.save(this, existing, name, uid);
             WatchCardTileService.refresh(this);
-            return getString(R.string.saved);
+            return R.string.saved;
         }, () -> { editingId = null; screen = Screen.CARDS; });
     }
 
@@ -531,7 +568,7 @@ public final class WatchActivity extends Activity {
                 stopIfActive(id);
                 CardStore.delete(this, id);
                 WatchCardTileService.refresh(this);
-                return getString(R.string.deleted);
+                return R.string.deleted;
             }, () -> { deletingId = null; editingId = null; screen = Screen.CARDS; });
         });
         remove.setTextColor(Color.rgb(255, 170, 160));
@@ -542,7 +579,8 @@ public final class WatchActivity extends Activity {
         if (busy) return;
         boolean[] consentRequired = {false};
         busyCardId = card.id;
-        Operation requested = pending != null && pending.cardId.equals(card.id)
+        Operation requested = pending != null && (pending.active || pending.path.isRaw())
+                && pending.cardId.equals(card.id)
                 ? Operation.STOP : Operation.START;
         runTask(() -> {
             WatchNfcSession.Pending current = store.load();
@@ -550,24 +588,24 @@ public final class WatchActivity extends Activity {
                 if (current == null || !current.cardId.equals(card.id)) return null;
                 requireNfc();
                 session.restore();
-                return getString(R.string.restored);
+                return R.string.restored;
             }
             if (current != null && current.active && current.cardId.equals(card.id)) return null;
-            if (!UidCodec.isSupportedLength(card.uid.length)) throw new IllegalArgumentException(getString(R.string.uid_error));
+            if (!UidCodec.isSupportedLength(card.uid.length)) throw new IllegalArgumentException(reportStrings.getString(R.string.uid_error));
             requireNfc();
             WatchNfcSession.Path path = activationPath();
             if (path == null) {
                 throw new WatchUiError.Condition(WatchUiError.OEM_UNAVAILABLE,
-                        getString(R.string.emulation_unavailable));
+                        reportStrings.getString(R.string.emulation_unavailable));
             }
             boolean rawConsent = hasRawConsent();
-            if (path == WatchNfcSession.Path.RAW && !rawConsent) {
+            if (path.requiresRawConsent() && !rawConsent) {
                 consentRequired[0] = true;
                 return null;
             }
             if (current != null) session.restore();
             session.activate(card.id, card.uid, path, rawConsent);
-            return getString(R.string.active);
+            return R.string.active;
         }, () -> { if (consentRequired[0]) confirmExperimentalRaw(card); }, requested);
     }
 
@@ -609,7 +647,7 @@ public final class WatchActivity extends Activity {
     }
 
     private void stopEmulation() {
-        runTask(() -> { requireNfc(); session.restore(); return getString(R.string.restored); },
+        runTask(() -> { requireNfc(); session.restore(); return R.string.restored; },
                 null, Operation.RESTORE);
     }
 
@@ -617,20 +655,53 @@ public final class WatchActivity extends Activity {
         addText(getString(R.string.settings), 18, Color.WHITE);
         button(getString(R.string.setup), () -> navigate(Screen.SETUP));
         button(getString(R.string.diagnostics), this::openDiagnostics);
-        if (hasRawConsent()) button(getString(R.string.disable_experimental), () -> runTask(() -> {
-            WatchNfcSession.Pending current = store.load();
-            if (current != null && current.path == WatchNfcSession.Path.RAW) {
-                requireNfc();
-                session.restore();
-            }
-            if (!getSharedPreferences("watch_experiments", MODE_PRIVATE).edit()
-                    .remove("rawFirmware").commit()) throw new IllegalStateException("Could not save preference");
-            return getString(R.string.experimental_disabled);
-        }, null));
+        button(getString(R.string.language), () -> navigate(Screen.LANGUAGE));
+        if (!WatchNfcRuntime.isGalaxyWatch7() && hasRawConsent()) {
+            button(getString(R.string.disable_experimental), () -> runTask(() -> {
+                WatchNfcSession.Pending current = store.load();
+                if (current != null && current.path.isRaw()) {
+                    requireNfc();
+                    session.restore();
+                }
+                if (!getSharedPreferences("watch_experiments", MODE_PRIVATE).edit()
+                        .remove("rawFirmware").commit()) throw new IllegalStateException("Could not save preference");
+                return R.string.experimental_disabled;
+            }, null));
+        }
         addText(getString(R.string.controls), 13, Color.LTGRAY);
         addText(getString(R.string.support_scope), 12, Color.LTGRAY);
         addText(BuildConfig.VERSION_NAME, 11, Color.GRAY);
         button(getString(R.string.back), this::navigateBack);
+    }
+
+    private void renderLanguage() {
+        addText(getString(R.string.language), 18, Color.WHITE);
+        LocaleManager manager = getSystemService(LocaleManager.class);
+        LocaleList current = manager.getApplicationLocales();
+        LocaleList supported = new LocaleConfig(this).getSupportedLocales();
+        languageOption(getString(R.string.system_language), LocaleList.getEmptyLocaleList(), current);
+        if (supported != null) {
+            for (int i = 0; i < supported.size(); i++) {
+                var locale = supported.get(i);
+                languageOption(locale.getDisplayName(locale), new LocaleList(locale), current);
+            }
+        }
+        button(getString(R.string.back), this::navigateBack);
+    }
+
+    private void languageOption(String label, LocaleList choice, LocaleList current) {
+        // Android can qualify an app language with the device region.
+        boolean selected = choice.isEmpty() ? current.isEmpty()
+                : !current.isEmpty() && LocaleList.matchesLanguageAndScript(choice.get(0), current.get(0));
+        Button option = button(selected ? "✓ " + label : label, () -> {
+            if (busy) return;
+            navigate(Screen.SETTINGS);
+            if (!selected) {
+                getSystemService(LocaleManager.class).setApplicationLocales(choice);
+                WatchCardTileService.refresh(this);
+            }
+        });
+        option.setSelected(selected);
     }
 
     private void renderSetup() {
@@ -664,10 +735,11 @@ public final class WatchActivity extends Activity {
             LinearLayout actions = new LinearLayout(this);
             body.addView(actions, new LinearLayout.LayoutParams(-1, -2));
             Button later = button(actions, getString(R.string.later), this::dismissSetupPrompt);
-            Button setup = button(actions, getString(R.string.setup), () -> {
+            Button setup = button(actions, getString(R.string.setup_start), () -> {
                 dismissSetupPrompt(); navigate(Screen.SETUP);
             });
             for (Button action : new Button[]{later, setup}) {
+                action.setPadding(dp(3), dp(4), dp(3), dp(4));
                 action.setMinWidth(0);
                 action.setMinimumWidth(0);
                 LinearLayout.LayoutParams layout = (LinearLayout.LayoutParams) action.getLayoutParams();
@@ -733,7 +805,7 @@ public final class WatchActivity extends Activity {
     }
 
     private void requireNfc() {
-        WatchNfcRuntime.requireNfc(this, adapter);
+        WatchNfcRuntime.requireNfc(reportStrings, adapter);
     }
 
     private void openDiagnostics() {
@@ -856,7 +928,7 @@ public final class WatchActivity extends Activity {
 
     private SavedCard requireCard(String id) {
         SavedCard card = findCard(id);
-        if (card == null) throw new IllegalStateException(getString(R.string.card_missing));
+        if (card == null) throw new IllegalStateException(reportStrings.getString(R.string.card_missing));
         return card;
     }
 
@@ -875,7 +947,8 @@ public final class WatchActivity extends Activity {
         hideKeyboard();
         if (screen == Screen.CARDS) finish();
         else if (screen == Screen.SETUP) navigate(setupParent);
-        else navigate(screen == Screen.DIAGNOSTICS ? Screen.SETTINGS : Screen.CARDS);
+        else if (screen == Screen.LANGUAGE || screen == Screen.DIAGNOSTICS) navigate(Screen.SETTINGS);
+        else navigate(Screen.CARDS);
     }
 
     private void renderReceive() {
@@ -1029,7 +1102,8 @@ public final class WatchActivity extends Activity {
         }
     }
 
-    private interface Job { String run() throws Exception; }
+    /** A null result keeps the previous operation in the report. */
+    private interface Job { Integer run() throws Exception; }
 
     private void runTask(Job job, Runnable success) {
         runTask(job, success, Operation.OTHER);
@@ -1067,28 +1141,27 @@ public final class WatchActivity extends Activity {
         }
         WatchNfcRuntime.WORK.execute(() -> {
             long previousRevision = store.revision();
-            String result = null;
+            Integer result = null;
             boolean completed = false;
             Throwable operationFailure = null;
             try { result = job.run(); completed = true; }
             catch (Throwable failure) {
                 operationFailure = failure;
                 evidence.append("\nOPERATION FAILURE\n").append(android.util.Log.getStackTraceString(failure));
-                result = getString(R.string.error, describe(failure));
-                if (failure.getSuppressed().length > 0) result += "\n" + getString(R.string.recovery);
             }
             if (store.revision() != previousRevision) {
                 if (completed) WatchNfcRuntime.tilePreferences(this).edit().remove("error").apply();
                 WatchCardTileService.refresh(this);
             }
+            String reportResult = resultText(reportStrings, result, operationFailure);
             String report;
             try {
-                report = buildReport(result == null ? lastResult : result);
+                report = buildReport(reportResult == null ? lastResult : reportResult);
                 Files.write(new File(getFilesDir(), "nfc-diagnostics.txt").toPath(), report.getBytes(StandardCharsets.UTF_8));
             } catch (Throwable failure) {
                 report = "REPORT FAILURE\n" + android.util.Log.getStackTraceString(failure) + "\n" + evidence;
             }
-            String finalResult = result;
+            String finalResult = resultText(this, result, operationFailure);
             String finalReport = report;
             boolean succeeded = completed;
             Throwable finalFailure = operationFailure;
@@ -1103,7 +1176,7 @@ public final class WatchActivity extends Activity {
                 busyCardId = null;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (finalResult != null) {
-                    lastResult = finalResult;
+                    lastResult = reportResult;
                     message = succeeded && requested != Operation.OTHER ? "" : finalResult;
                 }
                 reportText = finalReport;
@@ -1155,7 +1228,8 @@ public final class WatchActivity extends Activity {
                 .append("\nWRITE_SECURE_SETTINGS: ").append(hasPermission())
                 .append("\nNFC adapter: ").append(adapter != null).append('\n').append(adapterEvidence)
                 .append("\nNFC enabled: ").append(adapter != null && adapter.isEnabled())
-                .append("\nExperimental raw consent for current firmware: ").append(hasRawConsent())
+                .append("\nExperimental raw consent for current firmware: ")
+                .append(WatchNfcRuntime.isGalaxyWatch7() ? "not required for Watch7" : String.valueOf(hasRawConsent()))
                 .append("\nRaw NCI API: ").append(LegacyNfcDiagnostics.isRawNciApiAvailable(this))
                 .append("\nPolling method (foreground): ").append(LegacyNfcController.pollingMethod(this))
                 .append("\nAvailable activation path: ").append(activationPath())
@@ -1173,6 +1247,8 @@ public final class WatchActivity extends Activity {
                     .append("\nOriginal snapshot: ").append(current.snapshot);
             if (current != null && current.active) output.append("\nExternal reader observation: not recorded");
         } catch (Exception failure) { output.append("\nPending state failure: ").append(failure); }
+        String resume = WatchNfcRuntime.lastResume;
+        if (!resume.isEmpty()) output.append("\n\nLAST SAMSUNG OEM RESUME\n").append(resume);
         String tileOperation = WatchNfcRuntime.tilePreferences(this).getString("lastOperation", "");
         if (!tileOperation.isEmpty()) output.append("\n\nLAST TILE OPERATION\n").append(tileOperation);
         return output.append("\n\nRESULT\n").append(result)
@@ -1283,6 +1359,12 @@ public final class WatchActivity extends Activity {
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private static String resultText(Context strings, Integer result, Throwable failure) {
+        if (failure == null) return result == null ? null : strings.getString(result);
+        String text = strings.getString(R.string.error, describe(failure));
+        return failure.getSuppressed().length == 0 ? text : text + "\n" + strings.getString(R.string.recovery);
+    }
+
     private static String describe(Throwable failure) {
         return failure.getMessage() == null ? failure.toString() : failure.getMessage();
     }

@@ -16,6 +16,7 @@ final class CardQuickActions {
     interface Host {
         boolean canRun();
         void toggle(SavedCard card);
+        void stopUidRetry(String id);
         void message(int resource);
         Dialog chooseCard(List<SavedCard> cards, String selectedId,
                 String query, Consumer<String> queryChanged,
@@ -24,6 +25,8 @@ final class CardQuickActions {
 
     private static final String PENDING = "quick.pending";
     private static final String CARD = "quick.card";
+    private static final String STOP_RETRY = "quick.stop_retry";
+    private String stopRetryId;
     private static final String CHOOSE = "quick.choose";
     private static final String SEARCH = "quick.search";
     private final Activity activity;
@@ -42,6 +45,7 @@ final class CardQuickActions {
             pending = state.getBoolean(PENDING);
             choose = state.getBoolean(CHOOSE);
             cardId = state.getString(CARD);
+            stopRetryId = state.getString(STOP_RETRY);
             search = state.getString(SEARCH, "");
         }
     }
@@ -52,7 +56,8 @@ final class CardQuickActions {
         boolean explicit = QuickAccess.action(activity, "TOGGLE_CARD").equals(action);
         boolean preferences = TileService.ACTION_QS_TILE_PREFERENCES.equals(action)
                 || QuickAccess.action(activity, "CHOOSE_TILE_CARD").equals(action);
-        if (!explicit && !preferences && !QuickAccess.action(activity, "TOGGLE_LAST_CARD").equals(action)) {
+        boolean stop = QuickAccess.action(activity, "STOP_UID_RETRY").equals(action);
+        if (!stop && !explicit && !preferences && !QuickAccess.action(activity, "TOGGLE_LAST_CARD").equals(action)) {
             return false;
         }
         if (!TileService.ACTION_QS_TILE_PREFERENCES.equals(action) && !QuickAccess.trusted(activity, intent)) {
@@ -63,6 +68,11 @@ final class CardQuickActions {
         pending = false;
         cardId = null;
         search = "";
+        stopRetryId = stop ? intent.getIdentifier() : null;
+        if (stop && (stopRetryId == null || stopRetryId.isBlank())) {
+            host.message(R.string.quick_invalid_request);
+            return true;
+        }
         if (explicit) {
             Uri uri = intent.getData();
             if (uri == null || !"emula".equals(uri.getScheme())
@@ -81,6 +91,7 @@ final class CardQuickActions {
 
     void saveState(Bundle state) {
         state.putBoolean(PENDING, pending);
+        if (stopRetryId != null) state.putString(STOP_RETRY, stopRetryId);
         state.putBoolean(CHOOSE, choose);
         if (cardId != null) state.putString(CARD, cardId);
         state.putString(SEARCH, search);
@@ -92,6 +103,7 @@ final class CardQuickActions {
 
     void clear() {
         pending = false;
+        stopRetryId = null;
         cardId = null;
         search = "";
         if (chooser != null) { chooser.dismiss(); chooser = null; }
@@ -99,7 +111,8 @@ final class CardQuickActions {
 
     boolean matches(Intent intent) {
         String action = intent.getAction();
-        return QuickAccess.action(activity, "TOGGLE_CARD").equals(action)
+        return QuickAccess.action(activity, "STOP_UID_RETRY").equals(action)
+                || QuickAccess.action(activity, "TOGGLE_CARD").equals(action)
                 || QuickAccess.action(activity, "TOGGLE_LAST_CARD").equals(action)
                 || QuickAccess.action(activity, "CHOOSE_TILE_CARD").equals(action)
                 || TileService.ACTION_QS_TILE_PREFERENCES.equals(action);
@@ -110,9 +123,15 @@ final class CardQuickActions {
                 || activity.isFinishing() || activity.isDestroyed()) return;
         KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
         if (keyguard != null && keyguard.isKeyguardLocked()) return;
+        if (stopRetryId != null) {
+            String id = stopRetryId;
+            clear();
+            host.stopUidRetry(id);
+            return;
+        }
         List<SavedCard> cards = CardStore.getCards(activity);
         SavedCard card = cardId != null ? QuickCardPolicy.find(cards, cardId)
-                : QuickCardPolicy.tileCard(cards, CardSession.getActiveCardId(), QuickAccess.lastCard(activity));
+                : QuickCardPolicy.tileCard(cards, CardSession.getActiveCardId(), QuickAccess.tileCardId(activity));
         if (cardId != null && card == null) {
             pending = false;
             host.message(R.string.quick_card_removed);
@@ -130,7 +149,8 @@ final class CardQuickActions {
                             host.message(R.string.quick_card_removed);
                             return;
                         }
-                        QuickAccess.remember(activity, selected);
+                        QuickAccess.selectForTile(activity, selected);
+                        CardTileService.refreshListening();
                         if (choose) {
                             pending = false;
                             host.message(R.string.quick_tile_card_saved);

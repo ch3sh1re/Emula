@@ -6,14 +6,18 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.LocaleList;
 import android.os.Parcel;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -42,6 +46,10 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
 
     @Override
     public void onStart() {
+        runTest("localizedUiAndEnglishReports", this::localizedUiAndEnglishReports);
+        runTest("timerDurationInput", this::timerDurationInput);
+        runTest("timerBadgeDuringRestore", this::timerBadgeDuringRestore);
+        runTest("dragCardsAndKeepTileSelection", () -> CardDragChecks.run(getTargetContext()));
         runTest("heldDeleteKeepsOneConnection", this::heldDeleteKeepsOneConnection);
         runTest("typingAndTapsUseActiveByte", this::typingAndTapsUseActiveByte);
         runTest("typingAfterDeletionUsesClearedByte", this::typingAfterDeletionUsesClearedByte);
@@ -108,6 +116,84 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         finish(failures == 0 ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
     }
 
+    private void timerBadgeDuringRestore() {
+        var context = getTargetContext();
+        long now = android.os.SystemClock.elapsedRealtime();
+        String zero = android.text.format.DateUtils.formatElapsedTime(0);
+        var timer = (android.widget.Chronometer) MainActivity.activeBadge(context,
+                new PhoneAutoStop.Alarm("test", now + 60_000));
+        timer.setBase(now);
+        timer.getOnChronometerTickListener().onChronometerTick(timer);
+        check(zero.contentEquals(timer.getText()), "Hold at zero on the last tick");
+        var expired = MainActivity.activeBadge(context, new PhoneAutoStop.Alarm("test", now));
+        check(zero.contentEquals(expired.getText()), "Hold at zero if redrawn during restore");
+        check(context.getString(R.string.card_state_in_use).contentEquals(
+                MainActivity.activeBadge(context, null).getText()), "Untimed active card keeps its label");
+    }
+
+    private void timerDurationInput() {
+        var field = AutoStopDialog.secondsInput(getTargetContext());
+        CharSequence off = getTargetContext().getText(R.string.auto_stop_off);
+        check(off.equals(field.getHint()), "Show Off before editing an empty timer");
+        check(field.requestFocus() && field.getHint() == null, "Hide Off while editing");
+        var digits = field.getText();
+        digits.append("120");
+        check(digits.length() == 0, "A long paste into an empty field must not be truncated");
+        digits.append("99");
+        digits.append("9");
+        digits.insert(1, "7");
+        check("99".contentEquals(digits), "Block a third digit at any position");
+        for (String invalid : List.of("120", "-1", "1.5", "1a")) {
+            digits.replace(0, digits.length(), invalid);
+            check("99".contentEquals(digits), "Reject a bad paste without losing the selected digits: " + invalid);
+        }
+        digits.replace(1, 2, "12");
+        check("99".contentEquals(digits), "A replacement must fit alongside the remaining digits");
+        digits.replace(0, 1, "3");
+        check("39".contentEquals(digits), "Allow replacing a selected digit in a full field");
+        digits.delete(1, 2);
+        check("3".contentEquals(digits), "Allow deleting a digit from a full field");
+        field.clearFocus();
+        check(off.equals(field.getHint()), "Restore the placeholder on focus loss");
+        check(field.requestFocus() && "3".contentEquals(field.getText())
+                && field.getSelectionStart() == 0 && field.getSelectionEnd() == 1,
+                "Focusing an existing duration selects it for replacement");
+    }
+
+    private void localizedUiAndEnglishReports() {
+        String[][] cases = {
+                {"en-GB", "Language", "4 bytes", "7 bytes"},
+                {"ru-GB", "Язык", "4 байта", "7 байт"},
+                {"uk-UA", "Мова", "4 байти", "7 байтів"},
+                {"fr-CA", "Langue", "4 octets", "7 octets"},
+                {"de-DE", "Sprache", "4 Byte", "7 Byte"},
+                {"zh-TW", "語言", "4 位元組", "7 位元組"}
+        };
+        for (String[] row : cases) {
+            Configuration override = new Configuration();
+            override.setLocales(LocaleList.forLanguageTags(row[0]));
+            Context ui = getTargetContext().createConfigurationContext(override);
+            check(row[1].equals(ui.getString(R.string.menu_language)), "Language label for " + row[0]);
+            check(row[2].equals(ui.getResources().getQuantityString(R.plurals.editor_uid_bytes, 4, 4))
+                    && row[3].equals(ui.getResources().getQuantityString(R.plurals.editor_uid_bytes, 7, 7)),
+                    "UID length labels for " + row[0]);
+            String hint = ui.getString(R.string.editor_read_card_hint);
+            int firstLength = hint.indexOf('4');
+            check(firstLength > 0 && hint.substring(0, firstLength).trim().matches(".*[:：]"),
+                    "UID length list punctuation for " + row[0]);
+            TextPaint paint = new TextPaint();
+            paint.setTextLocale(override.getLocales().get(0));
+            paint.setTextSize(13);
+            for (int width : new int[]{200, 236, 280, 320}) {
+                StaticLayout layout = StaticLayout.Builder.obtain(hint, 0, hint.length(), paint, width).build();
+                check(layout.getLineForOffset(firstLength) == layout.getLineForOffset(hint.length() - 1),
+                        "UID length list wraps for " + row[0] + " at width " + width);
+            }
+            check("Check failed: test".equals(ReportLanguage.english(ui).getString(
+                    R.string.diagnostics_failed, "test")), "English diagnostic for " + row[0]);
+        }
+    }
+
     private void diagnosticEmailPreservesCompleteReport() {
         Context context = getTargetContext();
         String report = "RAW_CONFIG_REJECTED — reported parameters=[133, 48]\n"
@@ -164,7 +250,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         status.putString("id", "InstrumentationTestRunner");
         status.putString("class", getClass().getName());
         status.putString("test", name);
-        status.putInt("numtests", xiaomiOnly ? 4 : 25);
+        status.putInt("numtests", xiaomiOnly ? 4 : 29);
         status.putInt("current", ++current);
         sendStatus(1, status);
         AtomicReference<Throwable> failure = new AtomicReference<>();

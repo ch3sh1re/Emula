@@ -13,23 +13,26 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.LocaleList;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.format.DateUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -46,6 +49,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.Chronometer;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -69,7 +73,7 @@ import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(27, 29, 33);
-    private static final int SURFACE = Color.rgb(48, 52, 60);
+    private static final int SURFACE = AppDialogs.FIELD;
     private static final int DIALOG_SURFACE = AppDialogs.SURFACE;
     private static final int TEXT_SECONDARY = AppDialogs.SECONDARY;
     private static final int ACCENT = AppDialogs.ACCENT;
@@ -106,7 +110,9 @@ public final class MainActivity extends Activity {
     private static final int MENU_TILE_CARD = 11;
     private static final int MENU_SEND_WATCH = 12;
     private static final int MENU_WATCH_REPORT = 13;
-    private static final int MENU_LOCK_CARD = 14;
+    private static final int MENU_LANGUAGE = 14;
+    private static final int MENU_FORGET_UID_RETRY = 15;
+    private static final int MENU_LOCK_CARD = 16;
     private static final long NFC_PROGRESS_STATUS_DELAY_MILLIS = 300;
     private static final long PERMISSION_CHECK_INTERVAL_MILLIS = 1_000;
     private static final long SNACKBAR_DURATION_MILLIS = 2_600;
@@ -121,6 +127,7 @@ public final class MainActivity extends Activity {
     private CardQuickActions quickActions;
     private PhoneNfcRuntime nfc;
     private Dialog nfcConsentDialog;
+    private Dialog autoStopDialog;
     private Button pocoProfileApproval;
     private final Runnable nfcStateChanged = () -> {
         if (isFinishing() || isDestroyed()) return;
@@ -131,6 +138,7 @@ public final class MainActivity extends Activity {
     };
     private LinearLayout cardsContainer;
     private ScrollView cardsScroll;
+    private CardDrag cardDrag;
     private List<SavedCard> displayedCards = List.of();
     private final List<View> displayedCardViews = new ArrayList<>();
     private TextView noSearchResults;
@@ -139,6 +147,7 @@ public final class MainActivity extends Activity {
     private EditText mainSearchInput;
     private TextView screenCaption;
     private ImageButton searchButton;
+    private AutoStopButton autoStopButton;
     private LinearLayout hiddenActiveCard;
     private TextView hiddenActiveLabel;
     private Button hiddenActiveStop;
@@ -218,6 +227,16 @@ public final class MainActivity extends Activity {
                         && getWindow().getDecorView().hasWindowFocus();
             }
             @Override public void toggle(SavedCard card) { toggleCard(card); }
+            @Override public void stopUidRetry(String id) {
+                runNfcWork(true, getString(R.string.progress_restore_standard_nfc),
+                        state -> state.stopUidRetry(id), (stopped, failure) -> {
+                            if (failure != null) showNfcFailure(failure, true);
+                            else if (Boolean.TRUE.equals(stopped)) {
+                                showIdleStatus();
+                                showSnackbar(R.string.standard_nfc_restored);
+                            }
+                        });
+            }
             @Override public void message(int resource) { showSnackbar(resource); }
             @Override public Dialog chooseCard(List<SavedCard> cards, String selectedId,
                     String query, Consumer<String> queryChanged,
@@ -284,6 +303,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        autoStopButton.refresh();
         resumed = true;
         nfc.resumeUi(this);
         if (nfc.session.needsForegroundBootCheck()) {
@@ -305,6 +325,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus && cardDrag != null) cardDrag.cancel();
         if (nfc != null) nfc.focusUi(this, hasFocus);
         if (hasFocus && quickActions != null) {
             quickActions.onReady();
@@ -314,6 +335,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        cardDrag.cancel();
         if (pocoProfileApproval != null) setStatus("");
         nfc.pauseUi(this);
         quickActions.pause();
@@ -386,6 +408,7 @@ public final class MainActivity extends Activity {
         nfc.removeListener(nfcStateChanged);
         nfc.detachUi(this);
         if (nfcConsentDialog != null) nfcConsentDialog.dismiss();
+        if (autoStopDialog != null) autoStopDialog.dismiss();
         super.onDestroy();
     }
 
@@ -449,12 +472,12 @@ public final class MainActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText(R.string.screen_title);
         heading.setTextColor(Color.WHITE);
-        heading.setTextSize(30);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        heading.setSingleLine(true);
+        heading.setMaxLines(1);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setAutoSizeTextTypeUniformWithConfiguration(16, 30, 1, TypedValue.COMPLEX_UNIT_SP);
         heading.setEllipsize(TextUtils.TruncateAt.END);
-        header.addView(heading, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        header.addView(heading, new LinearLayout.LayoutParams(0, dp(48), 1));
 
         addButton = iconAction(R.drawable.ic_add_24, R.string.add_card);
         addButton.setOnClickListener(v -> {
@@ -465,6 +488,18 @@ public final class MainActivity extends Activity {
         searchButton = iconAction(R.drawable.ic_search_24, R.string.search_cards);
         searchButton.setOnClickListener(v -> openMainSearch());
         header.addView(searchButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        autoStopButton = new AutoStopButton(this);
+        applyBorderlessRipple(autoStopButton);
+        autoStopButton.setOnClickListener(v -> {
+            if (busy || readerMode || autoStopDialog != null) return;
+            autoStopDialog = AutoStopDialog.show(this);
+            autoStopDialog.setOnDismissListener(d -> {
+                autoStopDialog = null;
+                autoStopButton.refresh();
+            });
+        });
+        header.addView(autoStopButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         appMenuButton = iconAction(R.drawable.ic_more_vert_24, R.string.app_menu);
         appMenuButton.setOnClickListener(this::showAppMenu);
@@ -519,6 +554,8 @@ public final class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         cardsScroll = scroll;
+        cardDrag = new CardDrag(scroll, displayedCardViews,
+                () -> !busy && !readerMode && !mainSearchOpen, this::moveCard);
         scroll.setFillViewport(true);
         cardsContainer = new LinearLayout(this);
         cardsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -558,12 +595,24 @@ public final class MainActivity extends Activity {
         return screen;
     }
 
+    private void moveCard(int from, int to) {
+        try {
+            CardStore.move(this, displayedCards.get(from).id, displayedCards.get(to).id);
+        } catch (IllegalStateException failure) {
+            AppLog.warning("Could not save card order", failure);
+            showSnackbar(R.string.card_move_failed);
+        }
+        renderCards();
+    }
+
     private void renderCards() {
         if (cardsContainer == null) return;
+        cardDrag.cancel();
         cardsContainer.removeAllViews();
         List<SavedCard> cards = CardStore.getCards(this);
         displayedCards = cards;
         displayedCardViews.clear();
+        screenCaption.setText(cards.size() > 1 ? R.string.screen_caption_reorder : R.string.screen_caption);
         QuickAccess.refresh(this, cards);
         if (cards.isEmpty()) {
             cardsContainer.addView(createEmptyCard(), new LinearLayout.LayoutParams(
@@ -571,6 +620,7 @@ public final class MainActivity extends Activity {
         } else {
             for (SavedCard card : cards) {
                 View cardView = createCardView(card);
+                if (cards.size() > 1) cardDrag.bind(cardView, displayedCardViews.size(), card.id);
                 displayedCardViews.add(cardView);
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, dp(132));
@@ -589,6 +639,7 @@ public final class MainActivity extends Activity {
         appMenuButton.setEnabled(controlsEnabled);
         appMenuButton.setAlpha(1f);
         searchButton.setEnabled(controlsEnabled);
+        autoStopButton.setEnabled(controlsEnabled);
         refreshPermissionUi();
         cardsContainer.post(() -> {
             if (cardTransfer != null) cardTransfer.onHostReady();
@@ -598,6 +649,7 @@ public final class MainActivity extends Activity {
 
     private void openMainSearch() {
         if (mainSearchOpen || busy || readerMode) return;
+        cardDrag.cancel();
         mainSearchOpen = true;
         normalHeader.setVisibility(View.GONE);
         screenCaption.setVisibility(View.GONE);
@@ -1000,8 +1052,8 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         if (active || isLockCard(card)) {
-            TextView badge = new TextView(this);
-            badge.setText(active ? R.string.card_state_in_use : R.string.lock_badge);
+            TextView badge = active ? activeBadge(this, nfc.session.autoStop.pending()) : new TextView(this);
+            if (!active) badge.setText(R.string.lock_badge);
             badge.setTextColor(Color.WHITE);
             badge.setTextSize(10);
             badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1053,13 +1105,32 @@ public final class MainActivity extends Activity {
         });
     }
 
+    static TextView activeBadge(Context context, PhoneAutoStop.Alarm alarm) {
+        if (alarm == null || alarm.atElapsed() <= SystemClock.elapsedRealtime()) {
+            TextView badge = new TextView(context);
+            if (alarm == null) badge.setText(R.string.card_state_in_use);
+            else badge.setText(DateUtils.formatElapsedTime(0));
+            return badge;
+        }
+        Chronometer timer = new Chronometer(context);
+        timer.setCountDown(true);
+        timer.setBase(alarm.atElapsed());
+        timer.setOnChronometerTickListener(view -> {
+            if (SystemClock.elapsedRealtime() >= view.getBase()) {
+                view.stop();
+                view.setText(DateUtils.formatElapsedTime(0));
+            }
+        });
+        timer.start();
+        return timer;
+    }
+
     private void toggleCard(SavedCard card) {
         if (busy || readerMode) return;
         if (isLockCard(card)) {
             toggleLockCard(card);
             return;
         }
-        QuickAccess.remember(this, card);
         if (QuickCardPolicy.deactivate(card, CardSession.getActiveCardId())) {
             setActiveCard(null, null, getString(R.string.progress_restore_standard_nfc));
         } else {
@@ -1076,7 +1147,7 @@ public final class MainActivity extends Activity {
                     isLockCard(card) ? R.string.lock_disable : R.string.lock_enable)
                     .setEnabled(isLockCard(card) || (card.sak == null && !isRawModeForced()));
         }
-        boolean selectedForTile = card.id.equals(QuickAccess.lastCard(this));
+        boolean selectedForTile = card.id.equals(QuickAccess.selectedTileCard(this));
         popup.getMenu().add(Menu.NONE, MENU_TILE_CARD, Menu.NONE,
                 selectedForTile ? R.string.quick_tile_card_selected : R.string.quick_use_for_tile)
                 .setEnabled(!selectedForTile);
@@ -1096,7 +1167,7 @@ public final class MainActivity extends Activity {
                 SavedCard current = findSavedCard(card.id);
                 if (current == null) showSnackbar(R.string.quick_card_removed);
                 else {
-                    QuickAccess.remember(this, current);
+                    QuickAccess.selectForTile(this, current);
                     QuickAccess.refresh(this);
                     showSnackbar(R.string.quick_tile_card_saved);
                 }
@@ -1113,7 +1184,7 @@ public final class MainActivity extends Activity {
         boolean modernApi = !rawTrial && OemNfcController.isUidEmulationSupported(this);
         boolean rawAvailable = rawTrial || LegacyNfcController.isExperimentalAvailable(this)
                 || XiaomiNfcController.isTargetDevice() || XiaomiNfcController.hasPendingRestore(this);
-        if (NfcStackDiagnostics.xiaomiRawCandidate()
+        if (NfcStackDiagnostics.xiaomiRawCandidate() || PocoTmsClient.lapis()
                 || MotorolaStNfcController.isTargetDevice() || MotorolaStNfcController.isRawModeTarget()
                 || MotorolaStNfcController.hasPendingRestore(this) || HonorStNfcController.isTargetDevice()
                 || HonorStNfcController.hasPendingRestore(this) || StPhoneNfcController.targets()) {
@@ -1139,6 +1210,10 @@ public final class MainActivity extends Activity {
                 rawMode.setEnabled(false);
             }
         }
+        SharedPreferences settings = getSharedPreferences(APP_PREFS, MODE_PRIVATE);
+        if (OemUidRetry.hasConsent(settings, Build.FINGERPRINT)) {
+            popup.getMenu().add(Menu.NONE, MENU_FORGET_UID_RETRY, Menu.NONE, R.string.forget_uid_retry);
+        }
         popup.getMenu().add(
                 Menu.NONE, MENU_NFC_DIAGNOSTICS, Menu.NONE, R.string.menu_nfc_diagnostics);
         popup.getMenu().add(
@@ -1152,6 +1227,7 @@ public final class MainActivity extends Activity {
         popup.getMenu().add(Menu.NONE, MENU_WATCH_REPORT, Menu.NONE, R.string.watch_report_title);
         popup.getMenu().add(Menu.NONE, MENU_TILE_CARD, Menu.NONE, R.string.quick_tile_card)
                 .setEnabled(!CardStore.getCards(this).isEmpty());
+        popup.getMenu().add(Menu.NONE, MENU_LANGUAGE, Menu.NONE, R.string.menu_language);
         popup.getMenu().add(
                 Menu.NONE, MENU_PRIVACY_POLICY, Menu.NONE, R.string.menu_privacy_policy);
         popup.setOnMenuItemClickListener(item -> {
@@ -1164,6 +1240,9 @@ public final class MainActivity extends Activity {
                 } else {
                     confirmRawModeEnable();
                 }
+            } else if (item.getItemId() == MENU_FORGET_UID_RETRY) {
+                OemUidRetry.forgetConsent(settings);
+                showSnackbar(R.string.uid_retry_forgotten);
             } else if (item.getItemId() == MENU_NFC_DIAGNOSTICS) {
                 showNfcDiagnostics();
             } else if (item.getItemId() == MENU_IMPORT_CSV) {
@@ -1174,6 +1253,13 @@ public final class MainActivity extends Activity {
                 watchCardSender.sendAll();
             } else if (item.getItemId() == MENU_WATCH_REPORT) {
                 watchReportReceiver.open();
+            } else if (item.getItemId() == MENU_LANGUAGE) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APP_LOCALE_SETTINGS,
+                            Uri.fromParts("package", getPackageName(), null)));
+                } catch (ActivityNotFoundException | SecurityException unavailable) {
+                    showSnackbar(R.string.language_settings_unavailable);
+                }
             } else if (item.getItemId() == MENU_PRIVACY_POLICY) {
                 openExternalPage(R.string.privacy_policy_url);
             } else if (item.getItemId() == MENU_ADD_TILE) {
@@ -1253,42 +1339,33 @@ public final class MainActivity extends Activity {
         probeParams.topMargin = dp(8);
         panel.addView(probeButton, probeParams);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
-        actionsParams.topMargin = dp(4);
-        panel.addView(actions, actionsParams);
+        LinearLayout actions = AppDialogs.actionRow(this);
+        actions.setGravity(Gravity.CENTER);
+        panel.addView(actions, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         Button copyButton = dialogAction(R.string.diagnostics_copy);
-        copyButton.setSingleLine(true);
-        copyButton.setEllipsize(TextUtils.TruncateAt.END);
         copyButton.setOnClickListener(v -> copyDiagnostics(detailedSummary[0]));
-        actions.addView(copyButton, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        actions.addView(copyButton);
 
         Button emailButton = dialogAction(R.string.diagnostics_email);
-        emailButton.setSingleLine(true);
-        emailButton.setEllipsize(TextUtils.TruncateAt.END);
         emailButton.setOnClickListener(v -> confirmEmailDiagnostics(detailedSummary[0]));
-        actions.addView(emailButton, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        actions.addView(emailButton);
 
         Button closeButton = dialogAction(R.string.action_close);
-        closeButton.setSingleLine(true);
-        closeButton.setEllipsize(TextUtils.TruncateAt.END);
         closeButton.setOnClickListener(v -> dialog.dismiss());
-        actions.addView(closeButton, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        actions.addView(closeButton);
+        for (Button button : new Button[]{copyButton, emailButton, closeButton}) {
+            button.setPadding(dp(6), 0, dp(6), 0);
+            button.setMinimumWidth(dp(48));
+        }
         setDiagnosticsExportEnabled(copyButton, emailButton, false);
 
         Button activeProbeButton = probeButton;
         activeProbeButton.setOnClickListener(v -> {
             activeProbeButton.setEnabled(false);
             setDiagnosticsExportEnabled(copyButton, emailButton, false);
-            diagnosticsText.setText(initialSummary + "\n\n"
-                    + getString(R.string.diagnostics_reading));
+            diagnosticsText.setText(getString(R.string.diagnostics_reading, initialSummary));
             reportScroll.scrollTo(0, 0);
             Context app = getApplicationContext();
             nfc.submit(false, state -> {
@@ -1309,7 +1386,7 @@ public final class MainActivity extends Activity {
                         && !"RESOLVE_TMS".equals(lastOem.stage) && !isRawModeForced();
                 if (rawApi && enabled && permission && !tmsOperation) {
                     if (stack.rawCommandsUnsupported()) {
-                        probeFailure = getString(R.string.raw_commands_unsupported);
+                        probeFailure = ReportLanguage.english(this).getString(R.string.raw_commands_unsupported);
                     } else {
                         try { probe = LegacyNfcDiagnostics.runReadOnlyProbe(app); }
                         catch (Exception | LinkageError error) { probeFailure = safeMessage(error); }
@@ -1324,8 +1401,7 @@ public final class MainActivity extends Activity {
                 String assessment = NfcDiagnosticAssessment.format(enabled, permission, usableOem,
                         rawApi && !stack.rawCommandsUnsupported(),
                         !active && state.backend.recoveryPending(), lastOem, lastRaw,
-                        probe == null ? null : probe.report, probeFailure)
-                        + "\nEmula shows a card active: " + (active ? "yes" : "no");
+                        probe == null ? null : probe.report, probeFailure, active, activation);
                 if (activation != null) {
                     String uidFinding = activation.currentOemUidFinding(
                             active, lastOem, probe == null ? Map.of() : probe.configuration);
@@ -1333,7 +1409,7 @@ public final class MainActivity extends Activity {
                 }
                 String skipped = tmsOperation ? "READ-ONLY PROBE\nSee the TMS operation for controller observations."
                         : probeFailure == null ? "READ-ONLY PROBE\nNot run"
-                        : getString(R.string.diagnostics_failed, probeFailure);
+                        : ReportLanguage.english(this).getString(R.string.diagnostics_failed, probeFailure);
                 String retained = activation == null ? "" : activation.formatRetained(lastOem, lastRaw, false);
                 String retainedDetails = activation == null ? "" : activation.formatRetained(lastOem, lastRaw, true);
                 String probeText = (probe == null ? skipped : probe.userSummary) + "\n\n" + vendorDetails;
@@ -1351,7 +1427,8 @@ public final class MainActivity extends Activity {
                 } else {
                     String message = getString(R.string.diagnostics_failed, safeMessage(failure));
                     diagnosticsText.setText(diagnosticSummary(oemCapabilities, rawApi, permission, message, null));
-                    detailedSummary[0] = diagnosticDetailedSummary(oemCapabilities, rawApi, permission, message, null);
+                    detailedSummary[0] = diagnosticDetailedSummary(oemCapabilities, rawApi, permission,
+                            ReportLanguage.english(this).getString(R.string.diagnostics_failed, safeMessage(failure)), null);
                 }
                 reportScroll.scrollTo(0, 0);
                 activeProbeButton.setEnabled(true);
@@ -1365,8 +1442,9 @@ public final class MainActivity extends Activity {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             WindowManager.LayoutParams params = window.getAttributes();
-            params.width = getEditorDialogWidth();
-            params.height = getDiagnosticsDialogHeight();
+            Rect bounds = availableDialogBounds();
+            params.width = getDialogWidth(bounds.width());
+            params.height = Math.max(1, Math.min(bounds.height() - dp(36), dp(720)));
             params.dimAmount = 0.68f;
             window.setAttributes(params);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -1380,15 +1458,17 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private int getDiagnosticsDialogHeight() {
-        int availableHeight = getResources().getDisplayMetrics().heightPixels;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
-            Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            availableHeight = metrics.getBounds().height() - safeInsets.top - safeInsets.bottom;
-        }
-        return Math.max(1, Math.min(availableHeight - dp(36), dp(720)));
+    private Rect availableDialogBounds() {
+        WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
+        Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        Rect bounds = new Rect(metrics.getBounds());
+        bounds.inset(safeInsets);
+        return bounds;
+    }
+
+    private int getDialogWidth(int availableWidth) {
+        return Math.max(1, Math.min(availableWidth - dp(36), dp(520)));
     }
 
     private boolean usesAutomaticRawTrial(boolean modernApi) {
@@ -1399,7 +1479,7 @@ public final class MainActivity extends Activity {
     private String pocoTmsRoute() {
         if (nfc.pocoTms == null) return null;
         if (nfc.pocoTms.hasOriginal()) return "POCO_TMS_HCE (session owns restoration)";
-        return isRawModeForced() ? null : "POCO_TMS_HCE (checked on card activation)";
+        return isRawModeForced() || nfc.pocoTms.keepRaw() ? null : "POCO_TMS_HCE (checked on card activation)";
     }
 
     private String diagnosticSummary(OemNfcController.Capabilities oemCapabilities,
@@ -1416,7 +1496,7 @@ public final class MainActivity extends Activity {
                 .append("\n\nCAPABILITIES\n")
                 .append(oemCapabilities.format(false, pocoTmsRoute(),
                         usesAutomaticRawTrial(oemCapabilities.isSupported()), PhoneNfcBackend.requiresRawTrial(this)))
-                .append(sapphirenStHint(oemCapabilities))
+                .append(sapphirenStHint(this, oemCapabilities))
                 .append(OnePlusRecoveryGuidance.describe(this, true))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1444,10 +1524,10 @@ public final class MainActivity extends Activity {
         return summary.toString();
     }
 
-    private String sapphirenStHint(OemNfcController.Capabilities capabilities) {
+    private String sapphirenStHint(Context strings, OemNfcController.Capabilities capabilities) {
         if (isRawModeForced() && "sapphiren".equalsIgnoreCase(Build.DEVICE)
                 && capabilities.phoneSt.available) {
-            return "\n" + getString(R.string.diagnostics_sapphiren_st_hint);
+            return "\n" + strings.getString(R.string.diagnostics_sapphiren_st_hint);
         }
         return "";
     }
@@ -1455,6 +1535,7 @@ public final class MainActivity extends Activity {
     private String diagnosticDetailedSummary(
             OemNfcController.Capabilities oemCapabilities, boolean rawApi,
             boolean permission, String result, String assessment) {
+        Context report = ReportLanguage.english(this);
         StringBuilder summary = new StringBuilder("APP\n")
                 .append(BuildConfig.APPLICATION_ID).append('\n')
                 .append("Version: ").append(BuildConfig.VERSION_NAME)
@@ -1474,8 +1555,8 @@ public final class MainActivity extends Activity {
                 .append("\n\nCAPABILITIES\n")
                 .append(oemCapabilities.format(true, pocoTmsRoute(),
                         usesAutomaticRawTrial(oemCapabilities.isSupported()), PhoneNfcBackend.requiresRawTrial(this)))
-                .append(sapphirenStHint(oemCapabilities))
-                .append(OnePlusRecoveryGuidance.describe(this, false))
+                .append(sapphirenStHint(report, oemCapabilities))
+                .append(OnePlusRecoveryGuidance.describe(report, false))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
                 .append('\n')
@@ -1608,7 +1689,7 @@ public final class MainActivity extends Activity {
         editorName.setTextSize(17);
         editorName.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         editorName.setBackgroundTintList(null);
-        editorName.setBackground(editorFieldBackground(android.R.attr.state_focused));
+        editorName.setBackground(AppDialogs.fieldBackground(this, android.R.attr.state_focused));
         editorName.setPadding(dp(12), 0, dp(12), 0);
         if (card != null) editorName.setText(card.name);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
@@ -1706,9 +1787,7 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout actions = AppDialogs.actionRow(this);
         form.addView(actions);
 
         Button cancel = dialogAction(R.string.action_cancel);
@@ -1717,10 +1796,7 @@ public final class MainActivity extends Activity {
 
         Button save = dialogAction(R.string.action_save);
         save.setOnClickListener(v -> saveEditor());
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
-        saveParams.leftMargin = dp(8);
-        actions.addView(save, saveParams);
+        actions.addView(save);
 
         ScrollView formScroll = new ScrollView(this);
         formScroll.setFillViewport(false);
@@ -1744,23 +1820,13 @@ public final class MainActivity extends Activity {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             WindowManager.LayoutParams params = window.getAttributes();
-            params.width = getEditorDialogWidth();
-            params.height = getEditorDialogHeight();
+            Rect bounds = availableDialogBounds();
+            params.width = getDialogWidth(bounds.width());
+            params.height = getEditorDialogHeight(bounds.height());
             params.dimAmount = 0.68f;
             window.setAttributes(params);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
-    }
-
-    private int getEditorDialogWidth() {
-        int availableWidth = getResources().getDisplayMetrics().widthPixels;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
-            Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            availableWidth = metrics.getBounds().width() - safeInsets.left - safeInsets.right;
-        }
-        return Math.max(1, Math.min(availableWidth - dp(36), dp(520)));
     }
 
     private String[] readEditorUidParts() {
@@ -1786,14 +1852,7 @@ public final class MainActivity extends Activity {
         // Preserve the current status and window bounds; only the byte layout changes.
     }
 
-    private int getEditorDialogHeight() {
-        int availableHeight = getResources().getDisplayMetrics().heightPixels;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
-            Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            availableHeight = metrics.getBounds().height() - safeInsets.top - safeInsets.bottom;
-        }
+    private int getEditorDialogHeight(int availableHeight) {
         // The UID area reserves two rows in every mode. Window height must also stay
         // independent of UID length, including in shorter portrait/landscape windows.
         int requiredHeight = dp(716);
@@ -1884,7 +1943,7 @@ public final class MainActivity extends Activity {
         editorSak.setTypeface(Typeface.MONOSPACE);
         editorSak.setGravity(Gravity.CENTER);
         editorSak.setBackgroundTintList(null);
-        editorSak.setBackground(editorFieldBackground(android.R.attr.state_focused));
+        editorSak.setBackground(AppDialogs.fieldBackground(this, android.R.attr.state_focused));
         editorSak.setPadding(dp(8), 0, dp(8), 0);
         if (card != null && card.sak != null) editorSak.setText(CardSak.hex(card.sak));
         form.addView(editorSak, new LinearLayout.LayoutParams(dp(96), dp(48)));
@@ -1954,12 +2013,10 @@ public final class MainActivity extends Activity {
             }
             return true;
         });
-        if (Build.VERSION.SDK_INT >= 24) {
-            field.setImeHintLocales(new LocaleList(Locale.US));
-        }
+        field.setImeHintLocales(new LocaleList(Locale.US));
         field.setFilters(editorByteFilters());
         field.setBackgroundTintList(null);
-        field.setBackground(editorFieldBackground(android.R.attr.state_activated));
+        field.setBackground(AppDialogs.fieldBackground(this, android.R.attr.state_activated));
         field.addTextChangedListener(new TextWatcher() {
             private boolean deleting;
 
@@ -1972,17 +2029,6 @@ public final class MainActivity extends Activity {
             }
         });
         return field;
-    }
-
-    private StateListDrawable editorFieldBackground(int activeState) {
-        StateListDrawable background = new StateListDrawable();
-        GradientDrawable focused = rounded(SURFACE, 10);
-        focused.setStroke(dp(2), ACCENT);
-        GradientDrawable idle = rounded(SURFACE, 10);
-        idle.setStroke(dp(1), Color.rgb(91, 98, 112));
-        background.addState(new int[] {activeState}, focused);
-        background.addState(new int[0], idle);
-        return background;
     }
 
     private Button dialogAction(int textResource) {
@@ -2111,6 +2157,7 @@ public final class MainActivity extends Activity {
         if (!readerMode || !tagHandled.compareAndSet(false, true)) return;
         byte[] discovered = tag.getId();
         byte[] uid = discovered == null ? null : Arrays.copyOf(discovered, discovered.length);
+        String observation = discoveryDetails(tag);
         runOnUiThread(() -> {
             boolean fillEditor = readerForEditor;
             stopReaderMode();
@@ -2126,8 +2173,19 @@ public final class MainActivity extends Activity {
                         ? String.format(Locale.US, "%02X", uid[i] & 0xFF) : "");
             }
             performConfirmHaptic(editorDialog.getWindow().getDecorView());
-            setEditorMessage(R.string.editor_uid_read, false);
+            int hint = NfcAObservation.randomId(uid) ? R.string.editor_random_uid : R.string.editor_uid_read;
+            setEditorMessage(getString(hint) + observation, false);
         });
+    }
+
+    private static String discoveryDetails(Tag tag) {
+        try {
+            // Cached discovery data only. Keep the saved card's SAK choice independent.
+            android.nfc.tech.NfcA tech = android.nfc.tech.NfcA.get(tag);
+            return tech == null ? "" : NfcAObservation.details(tech.getAtqa(), tech.getSak());
+        } catch (RuntimeException unavailable) {
+            return ""; // An incomplete tech bundle must not break UID capture.
+        }
     }
 
     private void stopReaderMode() {
@@ -2173,8 +2231,10 @@ public final class MainActivity extends Activity {
             if (problem != null && !(confirmed && problem == PhoneNfcSession.Reason.CONSENT)) {
                 throw new PhoneNfcSession.Failure(problem);
             }
+            OemOperationReport previous = OemNfcController.getLastOperationReport();
             state.change(id, confirmed);
-            return null;
+            return current != null && !confirmed && state.backend instanceof PhoneNfcBackend phone
+                    ? phone.checkAndroidUid(current, previous) : null;
         }, (v, failure) -> {
             if (failure instanceof PhoneNfcSession.Failure
                     && ((PhoneNfcSession.Failure) failure).reason == PhoneNfcSession.Reason.CONSENT) {
@@ -2194,9 +2254,35 @@ public final class MainActivity extends Activity {
                     showSnackbar(active == null ? getString(R.string.standard_nfc_restored)
                             : getString(R.string.card_active, active.name));
                 }
-                requestNotificationPermissionIfNeeded();
+                if (v != null && resumed && CardSession.isActive(v.cardId)) {
+                    offerUidRetry(v, progressText);
+                } else {
+                    requestNotificationPermissionIfNeeded();
+                }
             }
         });
+    }
+
+    private void offerUidRetry(OemUidRetry offer, String progressText) {
+        if (nfcConsentDialog != null) return;
+        Runnable keepAndroid = !NfcFirmwareProfiles.vivoX300ProTrial() ? null : () ->
+                nfc.submit(true, state -> {
+                    if (state.backend instanceof PhoneNfcBackend phone) phone.keepAndroidForReader(offer);
+                    return null;
+                }, null);
+        nfcConsentDialog = AppDialogs.uidRetry(this, keepAndroid, () ->
+                runNfcWork(true, progressText, state -> {
+                    if (state.backend instanceof PhoneNfcBackend phone) {
+                        phone.confirmAndroidUidRetry(state.selected(offer.cardId), offer);
+                    }
+                    return null;
+                }, (ignored, failure) -> {
+                    renderCards();
+                    if (failure != null) showNfcFailure(failure, false);
+                    else showIdleStatus();
+                }));
+        nfcConsentDialog.setOnDismissListener(dialog -> nfcConsentDialog = null);
+        nfcConsentDialog.show();
     }
 
     private void showNfcFailure(Throwable failure, boolean deactivating) {
@@ -2210,7 +2296,10 @@ public final class MainActivity extends Activity {
         String message = PhoneNfcRuntime.message(this, failure);
         setStatus(message);
         if (editorMessage != null) setEditorMessage(message, true);
-        if (failure instanceof PhoneNfcSession.Failure
+        if (failure instanceof PhoneNfcSession.Failure issue
+                && issue.reason == PhoneNfcSession.Reason.UID_REJECTED) {
+            showNfcSupportDialog(R.string.nfc_activation_failed, message);
+        } else if (failure instanceof PhoneNfcSession.Failure
                 && ((PhoneNfcSession.Failure) failure).reason == PhoneNfcSession.Reason.FAILED) {
             if (deactivating) showErrorSnackbar(R.string.nfc_deactivation_failed);
             else showNfcSupportDialog(R.string.nfc_activation_failed);
@@ -2279,8 +2368,11 @@ public final class MainActivity extends Activity {
     }
 
     private void showNfcSupportDialog(int titleResource) {
+        showNfcSupportDialog(titleResource, OnePlusRecoveryGuidance.rawModeHint(this));
+    }
+
+    private void showNfcSupportDialog(int titleResource, String guidance) {
         if (isFinishing() || isDestroyed()) return;
-        String guidance = OnePlusRecoveryGuidance.rawModeHint(this);
         String support = getString(R.string.nfc_failure_support_message,
                 getString(R.string.diagnostics_email_address));
         new AppDialogs.Builder(this)
@@ -2546,10 +2638,7 @@ public final class MainActivity extends Activity {
     }
 
     private void performConfirmHaptic(View view) {
-        int feedback = Build.VERSION.SDK_INT >= 30
-                ? HapticFeedbackConstants.CONFIRM
-                : HapticFeedbackConstants.VIRTUAL_KEY;
-        view.performHapticFeedback(feedback);
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
     }
 
     private int dp(int value) {

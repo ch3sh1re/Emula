@@ -30,6 +30,42 @@ class PhoneActivationEvidenceTest {
     }
 
     @Test
+    fun internalStopPreservesTheOemMismatchAlongsideTheRawRetryOrConsentRequest() {
+        val previousOem = OemNfcController.getLastOperationReport()
+        val previousRaw = LegacyNfcController.getLastOperationReport()
+        try {
+            for (retry in listOf(false, true)) {
+                val attempt = PhoneActivationEvidence.Attempt()
+                val activation = androidActivation().apply {
+                    androidReadbackStatus = "MISMATCH"
+                    notes.add("Immediate UID mismatch")
+                }
+                OemNfcController.recordOperation(activation)
+                attempt.retainBeforeStop(activation)
+                val stop = OemOperationReport(OemOperationReport.Operation.DEACTIVATE)
+                OemNfcController.recordOperation(stop)
+                if (retry) LegacyNfcController.recordOperation(
+                    RawOperationReport(RawOperationReport.Operation.ACTIVATE).apply { result = "UID_ONLY_VERIFIED" })
+
+                val history = attempt.finish(retry)!!
+                assertEquals(stop, OemNfcController.getLastOperationReport())
+                assertEquals(activation, history.retainedOem(stop))
+                assertNull(history.currentOemUidFinding(true, stop, mapOf(0x33 to uid)))
+                for (detailed in listOf(false, true)) {
+                    val retained = history.formatRetained(stop, null, detailed)
+                    assertTrue(retained.contains("Immediate Android API readback: MISMATCH"))
+                    if (detailed) assertTrue(retained.contains("Immediate UID mismatch"))
+                    assertEquals(retry, retained.contains("UID_ONLY_VERIFIED"))
+                }
+                assertNull(PhoneActivationEvidence.Attempt().finish(false))
+            }
+        } finally {
+            OemNfcController.recordOperation(previousOem)
+            LegacyNfcController.recordOperation(previousRaw)
+        }
+    }
+
+    @Test
     fun reportFromAnEarlierAttemptAndRestoreDoNotCountAsNewActivation() {
         val oldOem = androidActivation()
         val oldRaw = RawOperationReport(RawOperationReport.Operation.ACTIVATE)

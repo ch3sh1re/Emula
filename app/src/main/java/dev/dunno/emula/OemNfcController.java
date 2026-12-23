@@ -21,6 +21,11 @@ final class OemNfcController {
             (byte) 0x20, PIXEL_PROFILE.rats);
     private static final EmulationProfile CTS_TYPE_4A_PROFILE = new EmulationProfile(
             "cts-type-4a", (byte) 0x06, (byte) 0x0C, (byte) 0x20, (byte) 0x40);
+    // The Dell CV3 stopped reporting a card despite two matching readbacks. Use
+    // single-bit SDD for the four-byte trial, keeping ISO-DEP and RATS unchanged.
+    private static final EmulationProfile NOTHING_TYPE_4A_PROFILE = new EmulationProfile(
+            "nothing-type-4a (trial)", (byte) 0x04, (byte) 0x00,
+            CTS_TYPE_4A_PROFILE.selInfo, CTS_TYPE_4A_PROFILE.rats);
 
     private static volatile OemOperationReport lastOperationReport;
 
@@ -39,8 +44,6 @@ final class OemNfcController {
     }
 
     static Capabilities inspectCapabilities(Context context) {
-        OnePlusVendorNfcController.Probe vendor =
-                OnePlusVendorNfcController.probe(context);
         boolean androidOemExtension;
         String androidFailure = null;
         try {
@@ -50,7 +53,8 @@ final class OemNfcController {
             androidOemExtension = false;
             androidFailure = describe(failure);
         }
-        return new Capabilities(androidOemExtension, androidFailure, vendor,
+        return new Capabilities(androidOemExtension, androidFailure,
+                OnePlusVendorNfcController.probe(context, androidOemExtension),
                 OnePlusVendorNfcController.hasPendingRestore(context),
                 MotorolaStNfcController.probe(context),
                 MotorolaStNfcController.hasPendingRestore(context),
@@ -161,8 +165,22 @@ final class OemNfcController {
                 throw new HonorFallbackException(st.failure);
             }
 
+            // Prefer a backported Android API on fallback models unless a
+            // previous vendor session still owns restoration.
+            EmulationApi api = null;
+            if (!lockCard && OnePlusVendorNfcController.vendorFallback()
+                    && !OnePlusVendorNfcController.hasPendingRestore(context)) {
+                report.stage = "RESOLVE_ANDROID_OEM_EXTENSION";
+                try {
+                    api = resolveAndroidApi(context);
+                } catch (UnsupportedOperationException unavailable) {
+                    report.notes.add("Android NFC-A API unavailable. Trying OPlus vendor HCE.");
+                }
+            }
+
             boolean onePlusAccessDenied = false;
-            if (OnePlusVendorNfcController.isTargetDevice() || OnePlusVendorNfcController.hasPendingRestore(context)) {
+            if (api == null && (lockCard || OnePlusVendorNfcController.isTargetDevice()
+                    || OnePlusVendorNfcController.hasPendingRestore(context))) {
                 try {
                     report.stage = "RESOLVE_ONEPLUS_VENDOR_HCE";
                     OnePlusVendorNfcController.Api vendorApi =
@@ -197,15 +215,15 @@ final class OemNfcController {
 
             report.stage = "RESOLVE_ANDROID_OEM_EXTENSION";
             report.path = OemOperationReport.Path.ANDROID_OEM_EXTENSION;
-            EmulationApi api;
             try {
-                api = resolveAndroidApi(context);
+                if (api == null) api = resolveAndroidApi(context);
             } catch (Exception unavailable) {
                 if (onePlusAccessDenied) throw new OnePlusFallbackException(describe(unavailable));
                 throw unavailable;
             }
-            EmulationProfile profile = resolveProfile(Build.MANUFACTURER,
-                    context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH));
+            EmulationProfile profile = automaticProfile(Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
+                    Build.VERSION.SDK_INT, context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH),
+                    enable, uid.length);
             applyAndroidProfile(api, uid, enable, profile, null, report);
         } catch (Throwable failure) {
             report.failure = describe(failure);
@@ -280,6 +298,16 @@ final class OemNfcController {
         OnePlusFallbackException(String failure) {
             super("OnePlus vendor permission denied and Android OEM API unavailable: " + failure);
         }
+    }
+
+    static EmulationProfile automaticProfile(String manufacturer, String model, String device,
+            int sdk, boolean watch, boolean enable, int uidLength) {
+        if (enable && !watch && uidLength == 4 && sdk == 37
+                && "Nothing".equalsIgnoreCase(manufacturer) && "A059P".equalsIgnoreCase(model)
+                && "Asteroids".equalsIgnoreCase(device)) {
+            return NOTHING_TYPE_4A_PROFILE;
+        }
+        return resolveProfile(manufacturer, watch);
     }
 
     static EmulationProfile resolveProfile(String manufacturer, boolean watch) {
@@ -423,6 +451,8 @@ final class OemNfcController {
         String format(boolean detailed, String phoneRoute, boolean automaticRawTrial, boolean rawTrialRequired) {
             String preferred = preferredPath(automaticRawTrial, rawTrialRequired);
             boolean extraRoute = phoneRoute != null && "UNAVAILABLE".equals(preferred);
+            boolean oppoTrial = onePlusVendor.targeted && "OPPO".equalsIgnoreCase(Build.MANUFACTURER);
+            String vendor = oppoTrial ? "OPPO" : "OnePlus";
             StringBuilder text = new StringBuilder()
                     .append("OEM UID API: ")
                     .append(isSupported() ? "available" : extraRoute ? "candidate" : "unavailable")
@@ -430,11 +460,12 @@ final class OemNfcController {
                     .append("Android OEM extension: ")
                     .append(androidOemExtension ? "available" : "unavailable")
                     .append('\n')
-                    .append("OnePlus vendor HCE: ");
+                    .append(vendor).append(" vendor HCE: ");
             if (!onePlusVendor.targeted) {
                 text.append("not targeted");
             } else {
                 text.append(onePlusVendor.isAvailable() ? "available" : "unavailable");
+                if (oppoTrial) text.append(" (experimental, shared ONEPLUS_VENDOR_HCE path)");
             }
             text.append('\n')
                     .append("Motorola ST vendor HCE: ")
@@ -450,7 +481,7 @@ final class OemNfcController {
                     .append('\n').append("Pending HONOR ST restore: ")
                     .append(pendingHonorStRestore ? "yes" : "no").append('\n')
                     .append("Preferred OEM path: ").append(extraRoute ? phoneRoute : preferred).append('\n')
-                    .append("Pending OnePlus restore: ")
+                    .append("Pending ").append(vendor).append(" restore: ")
                     .append(pendingOnePlusRestore ? "yes" : "no");
             if (phoneSt.targeted || pendingPhoneStRestore) {
                 text.append("\nST phone service: ").append(phoneSt.available ? "available" : "unavailable")
@@ -459,16 +490,16 @@ final class OemNfcController {
             }
             if (detailed && onePlusVendor.targeted) {
                 text.append('\n')
-                        .append("OnePlus library: ")
+                        .append(vendor).append(" library: ")
                         .append(onePlusVendor.libraryAvailable ? "available" : "unavailable")
                         .append('\n')
-                        .append("OnePlus method: ")
+                        .append(vendor).append(" method: ")
                         .append(onePlusVendor.methodResolved ? "resolved" : "unavailable")
                         .append('\n')
-                        .append("OnePlus adapter: ")
+                        .append(vendor).append(" adapter: ")
                         .append(onePlusVendor.adapterResolved ? "resolved" : "unavailable");
                 if (onePlusVendor.failure != null) {
-                    text.append('\n').append("OnePlus probe failure: ")
+                    text.append('\n').append(vendor).append(" probe failure: ")
                             .append(onePlusVendor.failure);
                 }
             }

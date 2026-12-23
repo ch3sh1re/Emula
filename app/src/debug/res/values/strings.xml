@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">Emula Auto</string>
+    <!-- Make side-by-side testing distinguishable from the installed Play build. -->
+    <string name="app_name" translatable="false">Emula Debug</string>
 </resources>

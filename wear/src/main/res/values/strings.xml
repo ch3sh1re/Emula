@@ -9,7 +9,7 @@
     <string name="receive_failed">Could not complete the transfer. Check Bluetooth and try again from the phone. Repeating a transfer skips matching UIDs.</string>
     <string name="receive_timeout">Waiting timed out. Tap Try again, then send cards from the phone.</string>
     <string name="receive_stopped">Receiving stopped. Tap Try again to receive cards.</string>
-    <string name="app_name">Emula</string>
+    <string name="app_name" translatable="false">Emula</string>
     <string name="tile_label">Emula cards</string>
     <string name="tile_no_cards">Add your first card</string>
     <string name="tile_open">Open Emula</string>
@@ -26,7 +26,7 @@
     <string name="edit_card">Edit card</string>
     <string name="delete_card">Delete card</string>
     <string name="name">Name</string>
-    <string name="uid">UID</string>
+    <string name="uid" translatable="false">UID</string>
     <string name="uid_error">Enter 8, 14, or 20 HEX characters</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
@@ -59,7 +59,10 @@
     <string name="error_generic">Send a report to help investigate.</string>
     <string name="open_nfc_settings">Open NFC settings</string>
     <string name="settings">Settings</string>
+    <string name="language">Language</string>
+    <string name="system_language">System default</string>
     <string name="setup">Setup</string>
+    <string name="setup_start">Setup</string>
     <string name="setup_once">One-time setup</string>
     <string name="setup_short">Enable emulation with a one-time ADB permission.</string>
     <string name="later">Later</string>
@@ -69,7 +72,7 @@
     <string name="open_debugging">Open developer options</string>
     <string name="open_settings_manually">Open Settings from the watch’s app list.</string>
     <string name="controls">Tap a card to emulate or stop. Hold to edit. Swipe left and release after the vibration to open the delete confirmation.</string>
-    <string name="support_scope">Experimental on Android 15+ watches. Without the OEM UID API, Emula can try raw NFC with your approval. External readers confirmed a 4-byte UID via the OEM API on Samsung SM-L355F and Pixel Watch 3 (luna).</string>
+    <string name="support_scope">Experimental on Android 15+ watches. Some watches ask for approval before the first activation on each firmware. External readers confirmed a 4-byte UID via the OEM API on Samsung SM-L355F and Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Diagnostics</string>
     <string name="prepare_report">Prepare report</string>
     <string name="experimental_nfc">Experimental NFC</string>
@@ -79,7 +82,7 @@
     <string name="experimental_disabled">Experimental NFC disabled</string>
     <string name="grant_required">Grant the one-time ADB permission to enable emulation.</string>
     <string name="permission_ready">ADB permission granted</string>
-    <string name="grant_command">adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS</string>
+    <string name="grant_command" translatable="false">adb shell pm grant %1$s android.permission.WRITE_SECURE_SETTINGS</string>
     <string name="setup_note">Pair your phone or computer with the watch, then run this command.</string>
     <string name="send_report">Send report to phone</string>
     <string name="report_wait">On your paired phone, open Emula → menu → Get watch diagnostics. Keep both apps open. Bluetooth only.</string>

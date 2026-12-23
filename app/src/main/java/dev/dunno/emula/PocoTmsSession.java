@@ -13,7 +13,7 @@ final class PocoTmsSession {
     }
 
     static final class TrialConsentRequired extends IllegalStateException {
-        TrialConsentRequired() { super("Open Emula to confirm the POCO NFC-A profile trial."); }
+        TrialConsentRequired() { super("Open Emula to confirm the TMS NFC-A profile trial."); }
     }
 
     interface Controller {
@@ -102,17 +102,24 @@ final class PocoTmsSession {
     }
 
     void activate(PocoTmsConfig card, boolean trialApproved) throws Exception {
+        activate(card, trialApproved, false);
+    }
+
+    void activate(PocoTmsConfig card, boolean trialApproved, boolean requireTrial) throws Exception {
         if (journal.pending() != null) throw new IllegalStateException("Restore the previous session first.");
         PocoTmsConfig before = read("Before activation");
-        if (!before.isStockIdle()) {
+        if (requireTrial || !before.isStockIdle()) {
             log.accept("TMS baseline · selected UID " + (before.uid().equals(card.uid()) ? "matches" : "differs"));
             PocoTmsConfig repeat = repeatBaseline(before);
-            if (!isObservedProfile(before) || !before.equals(repeat)) throw new UnrecognizedBaseline();
+            if (!before.equals(repeat) || (!before.isStockIdle() && !isObservedProfile(before))) {
+                throw new UnrecognizedBaseline();
+            }
             if (before.equals(card)) {
-                throw new IllegalStateException("The selected UID already matches the initial POCO profile. Choose a different card.");
+                throw new IllegalStateException("The selected UID already matches the initial TMS profile. Choose a different card.");
             }
             if (!trialApproved) throw new TrialConsentRequired();
-            log.accept("TMS baseline · observed THN31-03 profile trial");
+            log.accept(before.isStockIdle() ? "TMS baseline · idle profile trial"
+                    : "TMS baseline · observed THN31-03 profile trial");
         }
         journal.save(new Original(firmware, before, card, false));
         try {

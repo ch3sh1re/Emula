@@ -8,6 +8,7 @@ import android.os.Build;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Locale;
@@ -49,6 +50,24 @@ final class LegacyNfcController {
         return control == null ? "UNAVAILABLE" : control.method;
     }
 
+    enum UidPolling {
+        DEFAULT, ADAPTER, VIVO_OEM;
+
+        static UidPolling forVivo(Context context) {
+            NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
+            if (PollingControl.adapterPause(adapter, null) != null) return ADAPTER;
+            return PollingControl.vivoOem(adapter, null, null) != null ? VIVO_OEM : DEFAULT;
+        }
+
+        PollingControl resolve(NfcAdapter adapter, Activity activity, RawOperationReport report) {
+            return switch (this) {
+                case ADAPTER -> PollingControl.adapterPause(adapter, activity);
+                case VIVO_OEM -> PollingControl.vivoOem(adapter, activity, report);
+                case DEFAULT -> new DiscoveryTechnologyPollingControl(adapter, activity);
+            };
+        }
+    }
+
     static boolean isCompleteExperimentalSnapshot(Map<Integer, byte[]> configuration) {
         if (configuration == null) return false;
         for (int id : EXPERIMENTAL_SNAPSHOT_PARAMETERS) {
@@ -75,8 +94,13 @@ final class LegacyNfcController {
 
     static void recordAlreadyRestored(RawOperationReport.Operation operation,
             LegacyNfcDiagnostics.ProbeResult probe) {
+        recordAlreadyRestored(operation, probe, RawOperationReport.Candidate.LEGACY_PROFILE);
+    }
+
+    static void recordAlreadyRestored(RawOperationReport.Operation operation,
+            LegacyNfcDiagnostics.ProbeResult probe, RawOperationReport.Candidate candidate) {
         RawOperationReport report = new RawOperationReport(operation);
-        report.candidate = RawOperationReport.Candidate.LEGACY_PROFILE;
+        report.candidate = candidate;
         report.stage = "COMPLETE";
         report.result = "ORIGINAL_CONFIG_ALREADY_PRESENT";
         report.notes.add("Read-only GET_CONFIG matches every saved parameter; no SET was sent.");
@@ -151,11 +175,24 @@ final class LegacyNfcController {
     static ActivationResult setCardEnabled(Context context, byte[] uid, boolean enable,
             RawOperationReport.Operation operation, boolean allowUnverified,
             Map<Integer, byte[]> originalConfiguration, boolean uidSnapshot, Integer sak) throws Exception {
+        return setCardEnabled(context, uid, enable, operation, allowUnverified, originalConfiguration,
+                uidSnapshot, sak, null, UidPolling.DEFAULT, null);
+    }
+
+    static ActivationResult setCardEnabled(Context context, byte[] uid, boolean enable,
+            RawOperationReport.Operation operation, boolean allowUnverified,
+            Map<Integer, byte[]> originalConfiguration, boolean uidSnapshot, Integer sak,
+            byte[] retryTarget, UidPolling uidPolling, UidStartupCheck startupCheck) throws Exception {
         RawOperationReport report = new RawOperationReport(operation);
         lastOperationReport = report;
         try {
             if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
                 throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
+            }
+            if (retryTarget != null && (!allowUnverified || !uidSnapshot
+                    || !UidCodec.isSupportedLength(retryTarget.length)
+                    || (enable && !Arrays.equals(uid, retryTarget)))) {
+                throw new IllegalStateException("Invalid UID retry transaction");
             }
             if (sak != null && (!enable || uidSnapshot || !isCompleteExperimentalSnapshot(originalConfiguration)
                     || RawNfcDeviceCatalog.prefersUidOnly(Build.MANUFACTURER, Build.MODEL))) {
@@ -176,7 +213,8 @@ final class LegacyNfcController {
             }
             boolean onePlusUid = uidSnapshot && OnePlusLegacyRecovery.supportsUidSnapshot(
                     Build.VERSION.SDK_INT, Build.FINGERPRINT);
-            boolean catalogUidTrial = RawNfcDeviceCatalog.supportsUidSnapshotTrial(
+            boolean experimentalUidTrial = allowUnverified && uidSnapshot;
+            boolean catalogUidTrial = experimentalUidTrial || RawNfcDeviceCatalog.supportsUidSnapshotTrial(
                     Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL);
             if (uidSnapshot) report.candidate = RawOperationReport.Candidate.UID_ONLY;
             if (uidSnapshot && ((!onePlusUid && !catalogUidTrial
@@ -195,10 +233,21 @@ final class LegacyNfcController {
                         + Build.MANUFACTURER + " " + Build.MODEL);
             }
 
-            PollingControl pollingControl = uidSnapshot
-                    ? new DiscoveryTechnologyPollingControl(adapter, (Activity) context)
-                    : PollingControl.resolve(context, adapter, allowUnverified);
+            PollingControl pollingControl;
+            if (uidPolling != UidPolling.DEFAULT) {
+                if (!experimentalUidTrial || !NfcFirmwareProfiles.vivoX300ProTrial()
+                        || (uidPolling == UidPolling.VIVO_OEM && retryTarget == null)) {
+                    throw new IllegalStateException("Invalid polling method or missing saved UID for vivo trial");
+                }
+                pollingControl = uidPolling.resolve(adapter, (Activity) context, report);
+                if (pollingControl == null) report.notes.add("Saved polling method unavailable: " + uidPolling);
+            } else if (uidSnapshot && (!experimentalUidTrial || NfcFirmwareProfiles.foregroundUidTrial())) {
+                pollingControl = new DiscoveryTechnologyPollingControl(adapter, (Activity) context);
+            } else {
+                pollingControl = PollingControl.resolve(context, adapter, allowUnverified);
+            }
             report.pollingMethod = pollingControl == null ? "UNAVAILABLE" : pollingControl.method;
+            if (experimentalUidTrial && pollingControl == null) throw new IllegalStateException("Polling control unavailable");
             if (pollingControl == null && RawNfcDeviceCatalog.requiresForegroundDiscoveryControl(
                     Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL)) {
                 throw new IllegalStateException(
@@ -210,12 +259,15 @@ final class LegacyNfcController {
                 if (uidSnapshot) {
                     report.candidate = RawOperationReport.Candidate.UID_ONLY;
                     report.notes.add("Firmware-scoped raw recovery trial; only LA_NFCID1 may be written.");
+                    ConfigurationIo io = retryTarget == null ? session
+                            : new UidRetryGuard(session, originalConfiguration, retryTarget, enable,
+                                    pollingControl::beforeUidWrite, NfcFirmwareProfiles.aristotleUidTrial(), startupCheck);
                     if (enable) {
                         uidOnlyBaseline = copy(originalConfiguration.get(0x33));
-                        result = activateUidOnly(context, session, pollingControl, uid, report,
+                        result = activateUidOnly(context, io, pollingControl, uid, report,
                                 !onePlusUid && !catalogUidTrial);
                     } else {
-                        restoreUidSnapshot(session, pollingControl, report, originalConfiguration,
+                        restoreUidSnapshot(io, pollingControl, report, originalConfiguration,
                                 () -> Thread.sleep(ROUTING_SETTLE_MILLIS), onePlusUid || catalogUidTrial);
                         activeCandidate = null;
                         uidOnlyBaseline = null;
@@ -285,7 +337,7 @@ final class LegacyNfcController {
         }
     }
 
-    private static ActivationResult activateUidOnly(Context context, RawNciSession session,
+    private static ActivationResult activateUidOnly(Context context, ConfigurationIo session,
             PollingControl pollingControl, byte[] uid, RawOperationReport report,
             boolean allowLiveReapply) throws Exception {
         applyUidOnly(session, pollingControl, uid, report, allowLiveReapply);
@@ -551,19 +603,27 @@ final class LegacyNfcController {
         report.candidate = RawOperationReport.Candidate.UID_ONLY;
         if (checkBeforeRestore) {
             report.stage = "CHECK_ORIGINAL_CONFIG";
-            Map<Integer, byte[]> current = session.readConfiguration(ids, report, report.operation,
-                    report.candidate, report.stage);
+            UidRetryGuard retry = session instanceof UidRetryGuard guard ? guard : null;
+            Map<Integer, byte[]> current = retry == null
+                    ? session.readConfiguration(ids, report, report.operation, report.candidate, report.stage)
+                    : retry.readProfile(report);
             if (!isCompleteExperimentalSnapshot(current) || current.get(0x59) == null) {
                 throw new IllegalStateException("The current NFC configuration could not be verified");
             }
             if (Arrays.equals(original.get(0x33), current.get(0x33))) {
-                if (!configurationEquals(original, current) || !Arrays.equals(original.get(0x59), current.get(0x59))) {
+                if (!uidSnapshotEquals(original, current)) {
+                    if (retry != null) {
+                        retry.confirmOriginalUid(current, report);
+                        report.result = "ORIGINAL_UID_CONFIRMED_OTHER_SETTINGS_CHANGED";
+                        return;
+                    }
                     report.result = "UID_SNAPSHOT_RESTORE_MISMATCH";
                     throw new IllegalStateException("Original UID is present but other NFC settings differ");
                 }
                 report.result = "ORIGINAL_CONFIG_ALREADY_PRESENT";
                 return;
             }
+            if (retry != null && retry.archiveOrRequireTarget(current, report)) return;
         }
         executeWithPollingPaused(pollingControl, report, () -> {
             report.stage = "RESTORE_SAVED_NFCID1";
@@ -746,11 +806,220 @@ final class LegacyNfcController {
                 String stage) throws Exception;
     }
 
+    interface ProfileReader {
+        Map<Integer, byte[]> read() throws Exception;
+    }
+
+    // A successful check retires a stale phone journal. The callback has no write access.
+    interface UidStartupCheck {
+        boolean archiveIfIdle(Map<Integer, byte[]> first, ProfileReader confirm, RawOperationReport report)
+                throws Exception;
+    }
+
+    /** The transaction owns only this exact pair of original and active configurations. */
+    static final class UidRetryGuard implements ConfigurationIo {
+        private static final int[] IDS = {0x30, 0x31, 0x32, 0x33, 0x58, 0x59, 0x85};
+        private final ConfigurationIo io;
+        private final Map<Integer, byte[]> original;
+        private final byte[] target;
+        private final boolean activating;
+        private final CheckedAction beforeWrite;
+        private final boolean recheckOriginalUid;
+        private final UidStartupCheck startupCheck;
+        private boolean written;
+
+        UidRetryGuard(ConfigurationIo io, Map<Integer, byte[]> original, byte[] target, boolean activating) {
+            this(io, original, target, activating, () -> {});
+        }
+
+        UidRetryGuard(ConfigurationIo io, Map<Integer, byte[]> original, byte[] target, boolean activating,
+                CheckedAction beforeWrite) {
+            this(io, original, target, activating, beforeWrite, false);
+        }
+
+        UidRetryGuard(ConfigurationIo io, Map<Integer, byte[]> original, byte[] target, boolean activating,
+                CheckedAction beforeWrite, boolean recheckOriginalUid) {
+            this(io, original, target, activating, beforeWrite, recheckOriginalUid, null);
+        }
+
+        UidRetryGuard(ConfigurationIo io, Map<Integer, byte[]> original, byte[] target, boolean activating,
+                CheckedAction beforeWrite, boolean recheckOriginalUid, UidStartupCheck startupCheck) {
+            this.io = io;
+            this.beforeWrite = beforeWrite;
+            this.original = original;
+            this.target = target;
+            this.activating = activating;
+            this.recheckOriginalUid = recheckOriginalUid;
+            this.startupCheck = startupCheck;
+        }
+
+        private Map<Integer, byte[]> readProfile(RawOperationReport report) throws Exception {
+            if (activating || written) throw new IllegalStateException("Invalid UID recovery session");
+            return io.readConfiguration(IDS.clone(), report, report.operation, report.candidate, report.stage);
+        }
+
+        // A guarded transaction can only have written the UID. Never enter the write path
+        // with a changed profile, even when it still contains the target UID.
+        private boolean archiveOrRequireTarget(Map<Integer, byte[]> values, RawOperationReport report) throws Exception {
+            if (startupCheck != null && recheckOriginalUid
+                    && report.operation == RawOperationReport.Operation.STARTUP_PENDING_RESTORE
+                    && !Arrays.equals(target, values.get(0x33))) {
+                noteDifference(values, report);
+                if (startupCheck.archiveIfIdle(values, () -> readProfile(report), report)) return true;
+                throw conflict(report);
+            }
+            requireExpected(values, target, report);
+            return false;
+        }
+
+        private void confirmOriginalUid(Map<Integer, byte[]> first, RawOperationReport report) throws Exception {
+            noteDifference(first, report);
+            if (!recheckOriginalUid || report.operation != RawOperationReport.Operation.STARTUP_PENDING_RESTORE
+                    || validatedSnapshotUid(original) == null || validatedSnapshotUid(first) == null
+                    || Arrays.equals(original.get(0x33), target)
+                    || !Arrays.equals(original.get(0x33), first.get(0x33))) {
+                throw conflict(report);
+            }
+            report.stage = "CONFIRM_ORIGINAL_UID";
+            Map<Integer, byte[]> second = readProfile(report);
+            if (validatedSnapshotUid(second) == null || !uidSnapshotEquals(first, second)) {
+                report.notes.add("The second NFC snapshot differed or was incomplete.");
+                noteDifference(second, report);
+                throw conflict(report);
+            }
+            report.notes.add("Both reads match the saved original UID. Other settings left unchanged. No SET sent.");
+        }
+
+        private void noteDifference(Map<Integer, byte[]> values, RawOperationReport report) {
+            byte[] uid = values.get(0x33);
+            String state = uid == null ? "MISSING" : Arrays.equals(uid, original.get(0x33)) ? "ORIGINAL"
+                    : Arrays.equals(uid, target) ? "TARGET" : "OTHER";
+            StringBuilder changed = new StringBuilder();
+            for (int id : IDS) {
+                if (id == 0x33 || Arrays.equals(original.get(id), values.get(id))) continue;
+                if (changed.length() > 0) changed.append(", ");
+                changed.append(String.format(Locale.ROOT, "0x%02X", id));
+            }
+            report.notes.add(report.stage + " UID retry comparison: UID=" + state
+                    + ", other fields differing from baseline=" + (changed.length() == 0 ? "none" : changed));
+        }
+
+        private static IllegalStateException conflict(RawOperationReport report) {
+            report.result = "UID_RETRY_CONFIG_CHANGED";
+            return new IllegalStateException("NFC configuration no longer matches this UID retry. Further writes blocked.");
+        }
+
+        private void requireExpected(Map<Integer, byte[]> values, byte[] uid, RawOperationReport report) {
+            for (int id : IDS) {
+                byte[] expected = id == 0x33 ? uid : original.get(id);
+                if (values.size() != IDS.length || expected == null || !Arrays.equals(expected, values.get(id))) {
+                    noteDifference(values, report);
+                    throw conflict(report);
+                }
+            }
+        }
+
+        @Override public Map<Integer, byte[]> readConfiguration(int[] ids, RawOperationReport report,
+                RawOperationReport.Operation operation, RawOperationReport.Candidate candidate,
+                String stage) throws Exception {
+            Map<Integer, byte[]> values = io.readConfiguration(IDS.clone(), report, operation, candidate, stage);
+            if (activating && !written) report.uidBefore = copy(values.get(0x33));
+            if (!activating && !written && uidSnapshotEquals(original, values)) return values;
+            boolean expectActive = activating ? written : !written;
+            requireExpected(values, expectActive ? target : original.get(0x33), report);
+            return values;
+        }
+
+        @Override public void setConfig(byte[] payload, RawOperationReport report,
+                RawOperationReport.Operation operation, RawOperationReport.Candidate candidate,
+                String stage) throws Exception {
+            byte[] desired = activating ? target : original.get(0x33);
+            if (written || !Arrays.equals(payload, RawNciCodec.uidOnlyPayload(desired))) {
+                throw new IllegalStateException("Unexpected UID retry payload");
+            }
+            // Polling suspension itself may reconfigure the controller.
+            report.stage = "CHECK_PAUSED_CONFIG";
+            Map<Integer, byte[]> paused = io.readConfiguration(IDS.clone(), report, operation, candidate, report.stage);
+            requireExpected(paused, activating ? original.get(0x33) : target, report);
+            beforeWrite.run();
+            report.stage = stage;
+            io.setConfig(payload, report, operation, candidate, stage);
+            written = true;
+        }
+    }
+
     abstract static class PollingControl {
         final String method;
 
         PollingControl(String method) {
             this.method = method;
+        }
+
+        // The adapter's void pair is distinct from the numeric OEM extension. Resolve
+        // both before starting a session. Never retry a failed call with another API.
+        static PollingControl adapterPause(Object adapter, Activity foreground) {
+            if (adapter == null) return null;
+            try {
+                Method pause = adapter.getClass().getMethod("pausePolling", int.class);
+                Method resume = adapter.getClass().getMethod("resumePolling");
+                if (pause.getReturnType() != void.class || resume.getReturnType() != void.class
+                        || Modifier.isStatic(pause.getModifiers()) || Modifier.isStatic(resume.getModifiers())) {
+                    return null;
+                }
+                return new MethodPollingControl("HIDDEN_ADAPTER_VOID", adapter, pause, resume, 10_000, foreground);
+            } catch (NoSuchMethodException | SecurityException | LinkageError unavailable) {
+                return null;
+            }
+        }
+
+        // The adapter and OEM extension call the same service in AOSP. The reviewed vivo
+        // service returns zero after disabling discovery and after scheduling its restart.
+        // Limit this interpretation to the guarded PD2502 transaction above.
+        static PollingControl vivoOem(Object adapter, Activity foreground, RawOperationReport report) {
+            if (adapter == null) return null;
+            try {
+                Object extension = adapter.getClass().getMethod("getNfcOemExtension").invoke(adapter);
+                if (extension == null) return null;
+                Method pause = extension.getClass().getMethod("pausePolling", long.class);
+                Method resume = extension.getClass().getMethod("resumePolling");
+                if (pause.getReturnType() != int.class || resume.getReturnType() != int.class
+                        || Modifier.isStatic(pause.getModifiers()) || Modifier.isStatic(resume.getModifiers())) {
+                    return null;
+                }
+                return new PollingControl("VIVO_OEM_EXTENSION") {
+                    private static final long TIMEOUT_MS = 10_000L;
+                    private long started;
+
+                    @Override void pause() throws Exception {
+                        if (report == null) throw new IllegalStateException("Missing polling report");
+                        if (foreground != null) DiscoveryTechnologyPollingControl.waitUntilResumed(foreground);
+                        started = System.nanoTime();
+                        check("pause", (int) pause.invoke(extension, TIMEOUT_MS));
+                    }
+
+                    @Override void beforeUidWrite() {
+                        // A slow GET or focus loss must not turn a guarded SET into a live write.
+                        long remaining = TIMEOUT_MS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                        if (remaining <= TimeUnit.SECONDS.toMillis(RESPONSE_TIMEOUT_SECONDS)
+                                || (foreground != null && (!foreground.hasWindowFocus()
+                                    || foreground.isFinishing() || foreground.isDestroyed()))) {
+                            throw new IllegalStateException("vivo polling window expired or app left the foreground");
+                        }
+                    }
+
+                    @Override void resume() throws Exception {
+                        check("resume", (int) resume.invoke(extension));
+                    }
+
+                    private void check(String operation, int status) {
+                        report.notes.add("vivo polling " + operation + " status: " + status
+                                + (status == 0 ? " (experimental vendor result, RF state unverified)" : ""));
+                        if (status != 0) MethodPollingControl.checkStateChangeResult(operation, status);
+                    }
+                };
+            } catch (ReflectiveOperationException | SecurityException | LinkageError unavailable) {
+                return null;
+            }
         }
 
         static PollingControl resolve(Context context, NfcAdapter adapter) {
@@ -810,6 +1079,8 @@ final class LegacyNfcController {
 
         void awaitPauseApplied() throws Exception {}
 
+        void beforeUidWrite() throws Exception {}
+
         abstract void resume() throws Exception;
     }
 
@@ -818,10 +1089,17 @@ final class LegacyNfcController {
         final Method pauseMethod;
         final Method resumeMethod;
         final Object pauseArgument;
+        final Activity foreground;
 
         MethodPollingControl(String method, Object receiver, Method pauseMethod,
                 Method resumeMethod, Object pauseArgument) {
+            this(method, receiver, pauseMethod, resumeMethod, pauseArgument, null);
+        }
+
+        MethodPollingControl(String method, Object receiver, Method pauseMethod,
+                Method resumeMethod, Object pauseArgument, Activity foreground) {
             super(method);
+            this.foreground = foreground;
             this.receiver = receiver;
             this.pauseMethod = pauseMethod;
             this.resumeMethod = resumeMethod;
@@ -830,6 +1108,7 @@ final class LegacyNfcController {
 
         @Override
         void pause() throws Exception {
+            if (foreground != null) DiscoveryTechnologyPollingControl.waitUntilResumed(foreground);
             Object result = invoke(receiver, pauseMethod, pauseArgument);
             checkStateChangeResult("pause", result);
         }
@@ -860,7 +1139,7 @@ final class LegacyNfcController {
 
         @Override
         void pause() throws Exception {
-            waitUntilResumed();
+            waitUntilResumed(activity);
             adapter.setDiscoveryTechnology(activity,
                     NfcAdapter.FLAG_READER_DISABLE,
                     NfcAdapter.FLAG_LISTEN_DISABLE);
@@ -880,7 +1159,7 @@ final class LegacyNfcController {
             AppLog.info("NFC discovery restored with the Android 15 discovery API");
         }
 
-        private void waitUntilResumed() throws Exception {
+        private static void waitUntilResumed(Activity activity) throws Exception {
             long deadlineNanos = System.nanoTime()
                     + TimeUnit.MILLISECONDS.toNanos(ACTIVITY_RESUME_TIMEOUT_MILLIS);
             while (!activity.hasWindowFocus()) {
@@ -894,7 +1173,7 @@ final class LegacyNfcController {
         }
     }
 
-    private static final class RawNciSession implements AutoCloseable, ConfigurationIo {
+    static final class RawNciSession implements AutoCloseable, ConfigurationIo {
         final NfcAdapter adapter;
         final Method sendMethod;
         final Method unregisterMethod;
@@ -1102,6 +1381,21 @@ final class LegacyNfcController {
             }
         }
         return "UID_READBACK_MISMATCH";
+    }
+
+    static byte[] validatedSnapshotUid(Map<Integer, byte[]> values) {
+        if (!isCompleteExperimentalSnapshot(values) || values.get(0x59) == null
+                || values.size() != 7 || values.get(0x59).length > 15) return null;
+        for (int id : new int[] {0x30, 0x31, 0x32, 0x58, 0x85}) {
+            if (values.get(id).length != 1) return null;
+        }
+        byte[] uid = values.get(0x33);
+        return UidCodec.isSupportedLength(uid.length) ? uid : null;
+    }
+
+    static boolean uidSnapshotEquals(Map<Integer, byte[]> expected, Map<Integer, byte[]> actual) {
+        return configurationEquals(expected, actual) && expected.get(0x59) != null
+                && Arrays.equals(expected.get(0x59), actual.get(0x59));
     }
 
     static boolean configurationEquals(
