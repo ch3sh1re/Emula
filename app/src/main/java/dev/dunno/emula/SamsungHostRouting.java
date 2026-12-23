@@ -21,7 +21,7 @@ final class SamsungHostRouting {
     static final int ROUTE_UNCHANGED = -1;
     static final int ROUTE_DH = 0;
     static final int COMMIT_STATUS_OK = 0;
-    static final int COMMIT_STATUS_UNATTRIBUTED = 1;
+    private static final int ONE_UI_8_5 = 170500;
 
     private SamsungHostRouting() {}
 
@@ -83,6 +83,8 @@ final class SamsungHostRouting {
         }
     }
 
+    private static final Routes DH = new Routes(ROUTE_DH, ROUTE_DH, ROUTE_DH);
+
     static final class SavedRecord {
         final String fingerprint;
         final Integer defaultRoute;
@@ -110,6 +112,17 @@ final class SamsungHostRouting {
         Routes readRoutes() throws Exception;
         void writeRoutes(int protocol, int technology, int emptyAid, int systemCode) throws Exception;
         int commitRouting() throws Exception;
+        boolean writeReportsCommit();
+    }
+
+    /**
+     * On One UI 8.5 overwriteRoutingTable waits for the controller commit and throws unless its
+     * status is 0. There, forceRoutingTableCommit returns 1 whenever no routing change is waiting,
+     * even if its own commit worked. Earlier releases return the controller status from it, so
+     * status 1 is a failure.
+     */
+    static boolean writeReportsCommit(int semPlatform) {
+        return semPlatform >= ONE_UI_8_5;
     }
 
     interface Store {
@@ -194,16 +207,11 @@ final class SamsungHostRouting {
             validateRecord(store.loadRecord(), currentFingerprint, sink, "activation");
         }
         if (!current.isAllDh()) {
-            gateway.writeRoutes(ROUTE_DH, ROUTE_DH, ROUTE_DH, ROUTE_UNCHANGED);
-            int status = confirmCommit(gateway, gateway.commitRouting(), sink);
+            String commit = commitRoutes(gateway, DH, "on activation");
             Routes after = gateway.readRoutes();
             if (sink != null) {
                 sink.addNote("Samsung host routing switched " + current + " -> " + after
-                        + " (commit=" + status + ")");
-            }
-            if (status != COMMIT_STATUS_OK) {
-                throw new IllegalStateException(
-                        "Samsung host routing commit failed on activation (commit=" + status + ")");
+                        + " (" + commit + ")");
             }
             if (!after.isAllDh()) {
                 throw new IllegalStateException(
@@ -226,16 +234,11 @@ final class SamsungHostRouting {
         ReportSink sink = sinkOf(report);
         Routes current = gateway.readRoutes();
         if (!current.isAllDh()) {
-            gateway.writeRoutes(ROUTE_DH, ROUTE_DH, ROUTE_DH, ROUTE_UNCHANGED);
-            int status = confirmCommit(gateway, gateway.commitRouting(), sink);
+            String commit = commitRoutes(gateway, DH, "after resume");
             Routes reapplied = gateway.readRoutes();
             if (sink != null) {
                 sink.addNote("Samsung host routing reapplied after resume -> "
-                        + reapplied + " (commit=" + status + ")");
-            }
-            if (status != COMMIT_STATUS_OK) {
-                throw new IllegalStateException(
-                        "Samsung host routing commit failed after resume (commit=" + status + ")");
+                        + reapplied + " (" + commit + ")");
             }
             if (!reapplied.isAllDh()) {
                 throw new IllegalStateException(
@@ -283,66 +286,58 @@ final class SamsungHostRouting {
         if (!store.isPending()) return restoreController.call();
         if (sink != null) sink.setStage("CHECK_SAVED_SAMSUNG_ROUTES");
         SavedRecord record = store.loadRecord();
-        if (record != null && record.hasAllRoutes()
-                && (currentFingerprint == null || currentFingerprint.isEmpty()
-                        || !currentFingerprint.equals(record.fingerprint))) {
-            Routes current = gateway.readRoutes();
-            Routes baseline = record.toRoutes();
-            if (baseline.equals(current)) {
-                T result = restoreController.call();
-                if (sink != null) {
-                    sink.addNote("Samsung host routing: cleared stale firmware record"
-                            + " (routes already match saved baseline " + current + ")");
-                }
-                store.clear();
-                return result;
-            }
-        }
-        Routes baseline = validateRecord(record, currentFingerprint, sink, "restore");
+        // After an update the saved routes may only be compared, never written.
+        boolean updated = record != null && record.hasAllRoutes()
+                && identifiesFirmware(record.fingerprint) && identifiesFirmware(currentFingerprint)
+                && !currentFingerprint.equals(record.fingerprint)
+                && record.toRoutes().equals(gateway.readRoutes());
+        Routes baseline = updated ? record.toRoutes()
+                : validateRecord(record, currentFingerprint, sink, "restore");
         T result = restoreController.call();
         String controllerResult = sink == null ? null : sink.getResult();
         if (sink != null) {
-            sink.setStage("RESTORE_SAMSUNG_ROUTES");
+            sink.setStage(updated ? "VERIFY_SAMSUNG_ROUTES" : "RESTORE_SAMSUNG_ROUTES");
             sink.setResult(null);
         }
-        Routes current = gateway.readRoutes();
-        if (!baseline.equals(current)) {
-            gateway.writeRoutes(baseline.isoDepRoute, baseline.offHostRoute,
-                    baseline.defaultRoute, ROUTE_UNCHANGED);
-        }
-        // A failed commit can leave the service reporting the staged routes on the next launch.
-        int status = confirmCommit(gateway, gateway.commitRouting(), sink);
-        if (status != COMMIT_STATUS_OK) {
-            throw new IllegalStateException(
-                    "Samsung host routing commit failed on restore (commit=" + status + ")");
-        }
+        // Matching routes may only be staged from a failed commit, so always write them again.
+        String commit = updated ? null : commitRoutes(gateway, baseline, "on restore");
         Routes restored = gateway.readRoutes();
-        if (sink != null) sink.addNote("Samsung host routing restored " + restored
-                + " (commit=" + status + ")");
+        if (sink != null) {
+            sink.addNote(updated ? "Samsung host routing after firmware update: " + restored
+                    : "Samsung host routing restored " + restored + " (" + commit + ")");
+        }
         if (!baseline.equals(restored)) {
             throw new IllegalStateException("Samsung host routing did not restore to " + baseline
                     + " (actual " + restored + ")");
         }
         store.clear();
-        if (sink != null) sink.setResult(controllerResult);
+        if (sink != null) {
+            sink.setResult(controllerResult);
+            sink.setStage("COMPLETE");
+        }
         return result;
     }
 
+    private static boolean identifiesFirmware(String fingerprint) {
+        return fingerprint != null && !fingerprint.isBlank()
+                && !"unknown".equalsIgnoreCase(fingerprint);
+    }
+
     /**
-     * Samsung NFC services that commit overwriteRoutingTable synchronously (throwing on failure)
-     * return 1 from forceRoutingTableCommit whenever no routing change is pending. A second idle
-     * commit that also returns 1 identifies that service; any other status keeps its meaning.
+     * Returns only with evidence of a controller commit. getRoutingStatus cannot provide it:
+     * the service updates those values before it commits them.
      */
-    private static int confirmCommit(Gateway gateway, int status, ReportSink sink)
+    private static String commitRoutes(Gateway gateway, Routes target, String phase)
             throws Exception {
-        if (status != COMMIT_STATUS_UNATTRIBUTED) return status;
-        int idle = gateway.commitRouting();
-        if (idle != COMMIT_STATUS_UNATTRIBUTED) return idle;
-        if (sink != null) {
-            sink.addNote("Samsung host routing: forced commit status 1 is not attributable;"
-                    + " overwriteRoutingTable confirmed the commit");
+        gateway.writeRoutes(target.isoDepRoute, target.offHostRoute,
+                target.defaultRoute, ROUTE_UNCHANGED);
+        if (gateway.writeReportsCommit()) return "committed by overwriteRoutingTable";
+        int status = gateway.commitRouting();
+        if (status != COMMIT_STATUS_OK) {
+            throw new IllegalStateException(
+                    "Samsung host routing commit failed " + phase + " (commit=" + status + ")");
         }
-        return COMMIT_STATUS_OK;
+        return "commit=" + status;
     }
 
     private static Routes validateRecord(SavedRecord record, String currentFingerprint,
@@ -480,6 +475,16 @@ final class SamsungHostRouting {
         public int commitRouting() throws Exception {
             Object result = invoke(extension, forceRoutingTableCommit);
             return result instanceof Integer ? (Integer) result : -1;
+        }
+
+        @Override
+        public boolean writeReportsCommit() {
+            try {
+                return SamsungHostRouting.writeReportsCommit(
+                        Build.VERSION.class.getField("SEM_PLATFORM_INT").getInt(null));
+            } catch (ReflectiveOperationException unknown) {
+                return false;
+            }
         }
 
         private static Object invoke(Object receiver, Method method, Object... args)

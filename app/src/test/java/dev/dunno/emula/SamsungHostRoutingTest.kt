@@ -18,7 +18,8 @@ class SamsungHostRoutingTest {
         var writes = 0
         var commits = 0
         var commitStatus = SamsungHostRouting.COMMIT_STATUS_OK
-        val queuedStatuses = ArrayDeque<Int>()
+        var writeReportsCommit = false
+        var failWriteAfterStaging = false
         var failRestoreReadback = false
 
         override fun readRoutes(): SamsungHostRouting.Routes = routes
@@ -28,12 +29,16 @@ class SamsungHostRoutingTest {
             if (!failRestoreReadback) {
                 routes = SamsungHostRouting.Routes(emptyAid, protocol, technology)
             }
+            // The service updates its own fields before it learns whether the commit worked.
+            require(!failWriteAfterStaging) { "onRoutingOverridedOrRecovered() failed" }
         }
 
         override fun commitRouting(): Int {
             commits++
-            return queuedStatuses.removeFirstOrNull() ?: commitStatus
+            return commitStatus
         }
+
+        override fun writeReportsCommit(): Boolean = writeReportsCommit
     }
 
     private class MemoryStore : SamsungHostRouting.Store {
@@ -132,9 +137,20 @@ class SamsungHostRoutingTest {
     }
 
     @Test
-    fun acceptsUnattributedCommitStatusFromSynchronousRoutingService() {
+    fun onlyOneUi85AndLaterReportTheCommitThroughTheWrite() {
+        for (platform in listOf(0, 160000, 170000)) {
+            assertFalse(SamsungHostRouting.writeReportsCommit(platform))
+        }
+        for (platform in listOf(170500, 180000)) {
+            assertTrue(SamsungHostRouting.writeReportsCommit(platform))
+        }
+    }
+
+    @Test
+    fun usesTheWriteAsCommitEvidenceWithoutAnotherForcedCommit() {
         val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1)).apply {
-            commitStatus = SamsungHostRouting.COMMIT_STATUS_UNATTRIBUTED
+            writeReportsCommit = true
+            commitStatus = 1
         }
         val store = MemoryStore()
 
@@ -142,32 +158,75 @@ class SamsungHostRoutingTest {
             gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.ACTIVATE)
         )
         assertEquals(SamsungHostRouting.Routes(0, 0, 0), gateway.routes)
-        assertEquals(2, gateway.commits)
 
         SamsungHostRouting.restore(
             gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
         ) {}
         assertEquals(SamsungHostRouting.Routes(1, 1, 1), gateway.routes)
         assertFalse(store.isPending())
-        assertEquals(4, gateway.commits)
+        assertEquals(2, gateway.writes)
+        assertEquals(0, gateway.commits)
     }
 
     @Test
-    fun keepsFailureWhenIdleCommitAfterStatusOneReportsAnotherError() {
-        val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1)).apply {
-            queuedStatuses.addAll(listOf(SamsungHostRouting.COMMIT_STATUS_UNATTRIBUTED, 3))
-        }
+    fun statusOneKeepsRecoveryPendingWhenTheWriteDoesNotReportTheCommit() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1)).apply { commitStatus = 1 }
         val store = MemoryStore()
-
+        val activation = RawOperationReport(RawOperationReport.Operation.ACTIVATE)
         assertThrows(IllegalStateException::class.java) {
-            SamsungHostRouting.activate(
-                gateway, store, FINGERPRINT, RawOperationReport(RawOperationReport.Operation.ACTIVATE)
-            )
+            SamsungHostRouting.activate(gateway, store, FINGERPRINT, activation)
         }
-        assertTrue(store.isPending())
-        assertEquals(2, gateway.commits)
+        assertEquals(SamsungHostRouting.Routes(0, 0, 0), gateway.routes)
+
+        val stop = RawOperationReport(RawOperationReport.Operation.DEACTIVATE)
+        repeat(2) {
+            assertThrows(IllegalStateException::class.java) {
+                SamsungHostRouting.restore(gateway, store, FINGERPRINT, stop) {}
+            }
+            assertEquals(SamsungHostRouting.Routes(1, 1, 1), gateway.routes)
+            assertTrue(store.isPending())
+        }
+        assertFalse((activation.notes + stop.notes).any { it.contains("confirmed") })
     }
 
+    @Test
+    fun matchingReadbackAfterARejectedWriteNeedsAnotherWrite() {
+        val baseline = SamsungHostRouting.Routes(1, 1, 1)
+        val gateway = FakeGateway(SamsungHostRouting.Routes(0, 0, 0)).apply {
+            writeReportsCommit = true
+            failWriteAfterStaging = true
+        }
+        val store = MemoryStore().apply { saveBaseline(baseline, FINGERPRINT) }
+        fun restore() = SamsungHostRouting.restore(
+            gateway, store, FINGERPRINT, null as RawOperationReport?
+        ) {}
+
+        assertThrows(IllegalArgumentException::class.java) { restore() }
+        assertEquals(baseline, gateway.routes)
+        assertThrows(IllegalArgumentException::class.java) { restore() }
+        assertTrue(store.isPending())
+        gateway.failWriteAfterStaging = false
+        restore()
+        assertFalse(store.isPending())
+        assertEquals(3, gateway.writes)
+    }
+
+    @Test
+    fun verifiedStopIsReportedAsACompletedDeactivation() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(0, 0, 0))
+        val store = MemoryStore().apply { saveBaseline(SamsungHostRouting.Routes(1, 1, 1), FINGERPRINT) }
+        val report = OemOperationReport(OemOperationReport.Operation.DEACTIVATE)
+        report.path = OemOperationReport.Path.ANDROID_OEM_EXTENSION
+
+        SamsungHostRouting.restore(gateway, store, FINGERPRINT, report) {
+            report.androidStatus = 0
+            report.result = "SUCCESS"
+            report.stage = "COMPLETE"
+        }
+
+        assertEquals("COMPLETE", report.stage)
+        assertEquals("OEM_DEACTIVATION_ACCEPTED", NfcDiagnosticAssessment.assessOem(report, true).code)
+    }
     @Test
     fun failsVerifyAfterResumeWhenCommitReturnsNonZero() {
         val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1)).apply {
@@ -223,7 +282,7 @@ class SamsungHostRoutingTest {
         restore()
         restore()
         assertFalse(SamsungHostRouting.PrefsStore(prefs).isPending())
-        assertEquals(1, gateway.writes)
+        assertEquals(3, gateway.writes)
         assertEquals(3, gateway.commits)
     }
 
@@ -277,6 +336,51 @@ class SamsungHostRoutingTest {
         assertEquals(0, gateway.commits)
         assertFalse(store.isPending())
         assertNull(store.saved)
+    }
+
+    @Test
+    fun keepsStaleFirmwareRecordWhenRoutesChangeDuringControllerRestore() {
+        val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1))
+        val store = MemoryStore().apply {
+            saveBaseline(SamsungHostRouting.Routes(1, 1, 1), FINGERPRINT)
+        }
+        val report = OemOperationReport(OemOperationReport.Operation.STARTUP_RESTORE)
+
+        assertThrows(IllegalStateException::class.java) {
+            SamsungHostRouting.restore(gateway, store, "$FINGERPRINT-ota", report) {
+                gateway.routes = SamsungHostRouting.Routes(0, 1, 1)
+                report.result = "SUCCESS"
+                report.stage = "COMPLETE"
+            }
+        }
+
+        assertTrue(store.isPending())
+        assertNull(report.result)
+        assertEquals("VERIFY_SAMSUNG_ROUTES", report.stage)
+        assertEquals(0, gateway.writes)
+        assertEquals(0, gateway.commits)
+    }
+
+    @Test
+    fun keepsRecordUnlessBothFingerprintsIdentifyDifferentFirmware() {
+        val baseline = SamsungHostRouting.Routes(1, 1, 1)
+        val unidentified = listOf(null, "", " ", "unknown")
+        val pairs = unidentified.map { it to FINGERPRINT } + unidentified.map { FINGERPRINT to it } +
+            listOf(null to "unknown", "" to " ")
+        for ((saved, current) in pairs) {
+            val gateway = FakeGateway(baseline)
+            val store = MemoryStore().apply {
+                pending = true
+                this.saved = SamsungHostRouting.SavedRecord(saved, 1, 1, 1)
+            }
+            assertThrows("$saved -> $current", IllegalStateException::class.java) {
+                SamsungHostRouting.restore(gateway, store, current, null as RawOperationReport?) {
+                    throw AssertionError("Controller restore ran for $saved -> $current")
+                }
+            }
+            assertTrue("$saved -> $current", store.isPending())
+            assertEquals(0, gateway.writes)
+        }
     }
 
     @Test
