@@ -10,7 +10,7 @@ Card memory, cryptographic keys, authentication and protected application data a
 [Compatibility](docs/compatibility.md) · [Wear OS](wear/README.md) ·
 [Changelog](CHANGELOG.md) · [GPLv3](LICENSE)
 
-**Current sources** — Android phones 1.0.63 (83) and Wear OS 1.0.7 (10008). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
+**Current sources** — Android phones 1.0.86 (106) and Wear OS 1.0.10 (10011). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
 
 ## Background
 
@@ -20,33 +20,63 @@ NFC access card, without rooting the phone. The
 describes how the project started and includes early compatibility reports and
 feedback.
 
-## Features
+## Cards on your phone
 
-- Read an NFC-A card or enter a 4-, 7-, or 10-byte UID manually.
-- Save, name, edit, and search multiple cards locally.
-- On phones, enter two hexadecimal digits for SAK or leave the field blank for Auto.
-  Existing cards start in Auto after the update, even if an earlier version stored a SAK.
-  Auto follows the current NFC mode and phone profile. Clearing a manual value restores Auto.
-  An explicit value entered in the editor or imported from CSV requires a compatible
-  Android OEM or full Raw profile.
-  Clear the field if the current mode only changes the UID or uses a fixed profile.
-- Tap a card to activate it; tap again to restore ordinary NFC operation.
-- Use launcher shortcuts, home screen widgets, and a Quick Settings tile on phones.
-- Start or stop a saved card from the Emula cards tile on Wear OS, with an optional auto-stop timer.
+- Read an NFC-A card or enter a 4-, 7- or 10-byte UID. **Read from card** shows
+  ATQA and SAK when Android provides them. A four-byte UID beginning with
+  `08` can change between scans. Scanning leaves the SAK setting unchanged.
+- Save, edit and search cards locally. Close search, then hold and drag a card
+  to move it. Pause near an edge to scroll. The first four cards are available
+  as app shortcuts.
+- Leave SAK blank for Auto or enter two hexadecimal digits. Manual SAK,
+  including values imported from CSV, requires a compatible Android OEM or
+  full Raw profile. Clear the field for UID-only modes and fixed profiles.
+- Tap a card to activate it. Tap it again to stop and restore NFC.
+- Start a card from a widget, shortcut or Quick Settings tile. Choose **Use in
+  Quick Settings** from a card’s menu or long-press the tile to select a card.
+  Using another card keeps your tile selection intact.
 - Import and export named UIDs as CSV through Android's file picker or sharing.
-- Send saved cards to a paired watch over direct encrypted Bluetooth. Tap
-  the circular arrows on the watch, then choose Send all cards to watch on the phone.
-  Cards keep their phone colors, and matching UIDs keep their watch names. Both apps
-  need Nearby devices access. See [card transfer](docs/watch-transfer.md).
-- Prepare read-only NFC diagnostics and explicitly transfer watch reports to the
-  paired phone for review, copying or sharing. See [diagnostics](docs/watch-diagnostics.md).
-- Use the standalone Wear OS app on Android 15+ watches with the required NFC
-  capabilities. OEM emulation is primary; experimental raw fallback requires
-  firmware-specific approval and a complete saved configuration for restoration.
 
-Long UIDs can be stored and passed to the controller, but external-reader
-confirmation currently covers four-byte UIDs. Support depends on the device,
-firmware, and reader; an Android version or successful API call alone is not proof.
+### Auto-deactivation
+
+Tap the timer icon next to Search. Enter **1–99 seconds** and save, or clear
+the field to turn the timer off. The timer is off by default. It applies to
+the next activation from the app, a widget, a shortcut or the Quick Settings
+tile. The active card and notification show the countdown. You can stop early.
+
+Some Raw modes need Emula on screen to restore NFC. For these modes, quick
+actions open a small countdown window. Leave it open, or stay on the card list
+when starting from the app. Sleep, locking the screen or leaving Emula can
+delay restoration. Reopen Emula or tap **Deactivate** in the notification if
+the card stays active.
+
+### UID verification
+
+If Android accepts an activation but the controller returns a different UID,
+Emula may offer a UID-only Raw retry. If your reader already works, cancel
+the retry. After a successful retry, Emula remembers approval for Auto SAK
+cards on this firmware. Select **Turn off automatic UID retry** to ask again.
+For these retries, stopping from the notification opens Emula to restore NFC.
+If the settings changed unexpectedly, keep the recovery record and check
+[device compatibility](docs/compatibility.md).
+
+## Wear OS and languages
+
+- Use the [standalone watch app](wear/README.md) or its tile. The tile has
+  its own timer. [Galaxy Watch7](wear/README.md#galaxy-watch7) can use its
+  NFC-A profile automatically. Other watches try the OEM interface first.
+- Send saved cards over a direct encrypted Bluetooth connection. Tap the
+  circular arrows on the watch, then choose **Send all cards to watch** on
+  the phone. Cards keep their colors and matching UIDs keep their watch names.
+  Both apps need Nearby devices access. See [card transfer](docs/watch-transfer.md).
+- Prepare [watch diagnostics](docs/watch-diagnostics.md) and send them to
+  your paired phone for review. Technical reports stay in English.
+- Both apps follow the system language by default. Choose **Language** to set
+  English, Russian, Ukrainian, French, German or Traditional Chinese separately
+  on each device.
+
+Reader compatibility varies by device, firmware and UID length. Check the
+selected UID on an independent reader and verify ordinary NFC after Stop.
 
 ## Requirements and setup
 
