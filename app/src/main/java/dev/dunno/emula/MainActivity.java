@@ -25,6 +25,7 @@ import android.nfc.Tag;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.LocaleList;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -106,6 +107,7 @@ public final class MainActivity extends Activity {
     private static final int MENU_TILE_CARD = 11;
     private static final int MENU_SEND_WATCH = 12;
     private static final int MENU_WATCH_REPORT = 13;
+    private static final int MENU_LANGUAGE = 14;
     private static final long NFC_PROGRESS_STATUS_DELAY_MILLIS = 300;
     private static final long PERMISSION_CHECK_INTERVAL_MILLIS = 1_000;
     private static final long SNACKBAR_DURATION_MILLIS = 2_600;
@@ -1102,6 +1104,7 @@ public final class MainActivity extends Activity {
         popup.getMenu().add(Menu.NONE, MENU_WATCH_REPORT, Menu.NONE, R.string.watch_report_title);
         popup.getMenu().add(Menu.NONE, MENU_TILE_CARD, Menu.NONE, R.string.quick_tile_card)
                 .setEnabled(!CardStore.getCards(this).isEmpty());
+        popup.getMenu().add(Menu.NONE, MENU_LANGUAGE, Menu.NONE, R.string.menu_language);
         popup.getMenu().add(
                 Menu.NONE, MENU_PRIVACY_POLICY, Menu.NONE, R.string.menu_privacy_policy);
         popup.setOnMenuItemClickListener(item -> {
@@ -1124,6 +1127,13 @@ public final class MainActivity extends Activity {
                 watchCardSender.sendAll();
             } else if (item.getItemId() == MENU_WATCH_REPORT) {
                 watchReportReceiver.open();
+            } else if (item.getItemId() == MENU_LANGUAGE) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APP_LOCALE_SETTINGS,
+                            Uri.fromParts("package", getPackageName(), null)));
+                } catch (ActivityNotFoundException | SecurityException unavailable) {
+                    showSnackbar(R.string.language_settings_unavailable);
+                }
             } else if (item.getItemId() == MENU_PRIVACY_POLICY) {
                 openExternalPage(R.string.privacy_policy_url);
             } else if (item.getItemId() == MENU_ADD_TILE) {
@@ -1203,34 +1213,26 @@ public final class MainActivity extends Activity {
         probeParams.topMargin = dp(8);
         panel.addView(probeButton, probeParams);
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
-        actionsParams.topMargin = dp(4);
-        panel.addView(actions, actionsParams);
+        LinearLayout actions = AppDialogs.actionRow(this);
+        actions.setGravity(Gravity.CENTER);
+        panel.addView(actions, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         Button copyButton = dialogAction(R.string.diagnostics_copy);
-        copyButton.setSingleLine(true);
-        copyButton.setEllipsize(TextUtils.TruncateAt.END);
         copyButton.setOnClickListener(v -> copyDiagnostics(detailedSummary[0]));
-        actions.addView(copyButton, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        actions.addView(copyButton);
 
         Button emailButton = dialogAction(R.string.diagnostics_email);
-        emailButton.setSingleLine(true);
-        emailButton.setEllipsize(TextUtils.TruncateAt.END);
         emailButton.setOnClickListener(v -> confirmEmailDiagnostics(detailedSummary[0]));
-        actions.addView(emailButton, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        actions.addView(emailButton);
 
         Button closeButton = dialogAction(R.string.action_close);
-        closeButton.setSingleLine(true);
-        closeButton.setEllipsize(TextUtils.TruncateAt.END);
         closeButton.setOnClickListener(v -> dialog.dismiss());
-        actions.addView(closeButton, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        actions.addView(closeButton);
+        for (Button button : new Button[]{copyButton, emailButton, closeButton}) {
+            button.setPadding(dp(6), 0, dp(6), 0);
+            button.setMinimumWidth(dp(48));
+        }
         setDiagnosticsExportEnabled(copyButton, emailButton, false);
 
         Button activeProbeButton = probeButton;
@@ -1259,7 +1261,7 @@ public final class MainActivity extends Activity {
                         && !"RESOLVE_TMS".equals(lastOem.stage) && !isRawModeForced();
                 if (rawApi && enabled && permission && !tmsOperation) {
                     if (stack.rawCommandsUnsupported()) {
-                        probeFailure = getString(R.string.raw_commands_unsupported);
+                        probeFailure = ReportLanguage.english(this).getString(R.string.raw_commands_unsupported);
                     } else {
                         try { probe = LegacyNfcDiagnostics.runReadOnlyProbe(app); }
                         catch (Exception | LinkageError error) { probeFailure = safeMessage(error); }
@@ -1283,7 +1285,7 @@ public final class MainActivity extends Activity {
                 }
                 String skipped = tmsOperation ? "READ-ONLY PROBE\nSee the TMS operation for controller observations."
                         : probeFailure == null ? "READ-ONLY PROBE\nNot run"
-                        : getString(R.string.diagnostics_failed, probeFailure);
+                        : ReportLanguage.english(this).getString(R.string.diagnostics_failed, probeFailure);
                 String retained = activation == null ? "" : activation.formatRetained(lastOem, lastRaw, false);
                 String retainedDetails = activation == null ? "" : activation.formatRetained(lastOem, lastRaw, true);
                 String probeText = (probe == null ? skipped : probe.userSummary) + "\n\n" + vendorDetails;
@@ -1301,7 +1303,8 @@ public final class MainActivity extends Activity {
                 } else {
                     String message = getString(R.string.diagnostics_failed, safeMessage(failure));
                     diagnosticsText.setText(diagnosticSummary(oemCapabilities, rawApi, permission, message, null));
-                    detailedSummary[0] = diagnosticDetailedSummary(oemCapabilities, rawApi, permission, message, null);
+                    detailedSummary[0] = diagnosticDetailedSummary(oemCapabilities, rawApi, permission,
+                            ReportLanguage.english(this).getString(R.string.diagnostics_failed, safeMessage(failure)), null);
                 }
                 reportScroll.scrollTo(0, 0);
                 activeProbeButton.setEnabled(true);
@@ -1366,7 +1369,7 @@ public final class MainActivity extends Activity {
                 .append("\n\nCAPABILITIES\n")
                 .append(oemCapabilities.format(false, pocoTmsRoute(),
                         usesAutomaticRawTrial(oemCapabilities.isSupported()), PhoneNfcBackend.requiresRawTrial(this)))
-                .append(sapphirenStHint(oemCapabilities))
+                .append(sapphirenStHint(this, oemCapabilities))
                 .append(OnePlusRecoveryGuidance.describe(this, true))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
@@ -1394,10 +1397,10 @@ public final class MainActivity extends Activity {
         return summary.toString();
     }
 
-    private String sapphirenStHint(OemNfcController.Capabilities capabilities) {
+    private String sapphirenStHint(Context strings, OemNfcController.Capabilities capabilities) {
         if (isRawModeForced() && "sapphiren".equalsIgnoreCase(Build.DEVICE)
                 && capabilities.phoneSt.available) {
-            return "\n" + getString(R.string.diagnostics_sapphiren_st_hint);
+            return "\n" + strings.getString(R.string.diagnostics_sapphiren_st_hint);
         }
         return "";
     }
@@ -1405,6 +1408,7 @@ public final class MainActivity extends Activity {
     private String diagnosticDetailedSummary(
             OemNfcController.Capabilities oemCapabilities, boolean rawApi,
             boolean permission, String result, String assessment) {
+        Context report = ReportLanguage.english(this);
         StringBuilder summary = new StringBuilder("APP\n")
                 .append(BuildConfig.APPLICATION_ID).append('\n')
                 .append("Version: ").append(BuildConfig.VERSION_NAME)
@@ -1424,8 +1428,8 @@ public final class MainActivity extends Activity {
                 .append("\n\nCAPABILITIES\n")
                 .append(oemCapabilities.format(true, pocoTmsRoute(),
                         usesAutomaticRawTrial(oemCapabilities.isSupported()), PhoneNfcBackend.requiresRawTrial(this)))
-                .append(sapphirenStHint(oemCapabilities))
-                .append(OnePlusRecoveryGuidance.describe(this, false))
+                .append(sapphirenStHint(report, oemCapabilities))
+                .append(OnePlusRecoveryGuidance.describe(report, false))
                 .append(OppoNxpRawController.diagnosticSummary(this))
                 .append('\n').append(XiaomiNfcController.capabilities(this))
                 .append('\n')
@@ -1656,9 +1660,7 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout actions = AppDialogs.actionRow(this);
         form.addView(actions);
 
         Button cancel = dialogAction(R.string.action_cancel);
@@ -1667,10 +1669,7 @@ public final class MainActivity extends Activity {
 
         Button save = dialogAction(R.string.action_save);
         save.setOnClickListener(v -> saveEditor());
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
-        saveParams.leftMargin = dp(8);
-        actions.addView(save, saveParams);
+        actions.addView(save);
 
         ScrollView formScroll = new ScrollView(this);
         formScroll.setFillViewport(false);

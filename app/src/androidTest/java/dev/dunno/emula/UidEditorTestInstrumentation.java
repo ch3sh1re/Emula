@@ -6,11 +6,13 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.LocaleList;
 import android.os.Parcel;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -42,6 +44,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
 
     @Override
     public void onStart() {
+        runTest("localizedUiAndEnglishReports", this::localizedUiAndEnglishReports);
         runTest("heldDeleteKeepsOneConnection", this::heldDeleteKeepsOneConnection);
         runTest("typingAndTapsUseActiveByte", this::typingAndTapsUseActiveByte);
         runTest("typingAfterDeletionUsesClearedByte", this::typingAfterDeletionUsesClearedByte);
@@ -108,6 +111,28 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         finish(failures == 0 ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
     }
 
+    private void localizedUiAndEnglishReports() {
+        String[][] cases = {
+                {"en-GB", "Language", "4 bytes", "7 bytes"},
+                {"ru-GB", "Язык", "4 байта", "7 байт"},
+                {"uk-UA", "Мова", "4 байти", "7 байтів"},
+                {"fr-CA", "Langue", "4 octets", "7 octets"},
+                {"de-DE", "Sprache", "4 Byte", "7 Byte"},
+                {"zh-TW", "語言", "4 位元組", "7 位元組"}
+        };
+        for (String[] row : cases) {
+            Configuration override = new Configuration();
+            override.setLocales(LocaleList.forLanguageTags(row[0]));
+            Context ui = getTargetContext().createConfigurationContext(override);
+            check(row[1].equals(ui.getString(R.string.menu_language)), "Language label for " + row[0]);
+            check(row[2].equals(ui.getResources().getQuantityString(R.plurals.editor_uid_bytes, 4, 4))
+                    && row[3].equals(ui.getResources().getQuantityString(R.plurals.editor_uid_bytes, 7, 7)),
+                    "UID length labels for " + row[0]);
+            check("Check failed: test".equals(ReportLanguage.english(ui).getString(
+                    R.string.diagnostics_failed, "test")), "English diagnostic for " + row[0]);
+        }
+    }
+
     private void diagnosticEmailPreservesCompleteReport() {
         Context context = getTargetContext();
         String report = "RAW_CONFIG_REJECTED — reported parameters=[133, 48]\n"
@@ -164,7 +189,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         status.putString("id", "InstrumentationTestRunner");
         status.putString("class", getClass().getName());
         status.putString("test", name);
-        status.putInt("numtests", xiaomiOnly ? 4 : 25);
+        status.putInt("numtests", xiaomiOnly ? 4 : 26);
         status.putInt("current", ++current);
         sendStatus(1, status);
         AtomicReference<Throwable> failure = new AtomicReference<>();

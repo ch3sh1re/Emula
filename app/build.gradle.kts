@@ -70,6 +70,9 @@ android {
         buildConfig = true
     }
 
+    // Keep all UI languages available offline when Android switches the app locale.
+    bundle.language.enableSplit = false
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

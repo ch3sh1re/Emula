@@ -33,7 +33,7 @@
     <string name="watch_send_choose_action">Choose device</string>
     <string name="watch_send_limit">Transfer up to 2,000 cards at a time, with names up to 1,024 UTF-8 bytes and a total of 256 KiB. Shorten long names or reduce the list, then try again.</string>
     <!-- English is the default locale. Add translations in values-<language>/strings.xml. -->
-    <string name="app_name">Emula</string>
+    <string name="app_name" translatable="false">Emula</string>
 
     <string name="screen_title">Cards</string>
     <string name="screen_caption">Tap a card to activate or deactivate it.</string>
@@ -59,6 +59,8 @@
     <string name="menu_delete">Delete</string>
     <string name="menu_raw_mode">Raw mode</string>
     <string name="menu_nfc_diagnostics">NFC diagnostics</string>
+    <string name="menu_language">Language</string>
+    <string name="language_settings_unavailable">Open system settings to change the app language.</string>
     <string name="menu_privacy_policy">Privacy policy</string>
     <string name="menu_import_csv">Import CSV</string>
     <string name="menu_export_csv">Export CSV</string>
@@ -123,7 +125,7 @@
     <string name="editor_edit_title">Edit card</string>
     <string name="editor_name_label">Name</string>
     <string name="editor_name_hint">For example, Office</string>
-    <string name="editor_uid_label">UID</string>
+    <string name="editor_uid_label" translatable="false">UID</string>
     <plurals name="editor_uid_bytes">
         <item quantity="one">%1$d byte</item>
         <item quantity="other">%1$d bytes</item>

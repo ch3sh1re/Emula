@@ -45,12 +45,13 @@ val syncWatchSources by tasks.registering(Sync::class) {
             "dev/dunno/emula/LocalWatchLink.java",
             "dev/dunno/emula/WatchReportPacket.java",
             "dev/dunno/emula/WatchReportLink.java",
+            "dev/dunno/emula/ReportLanguage.java",
         )
     }
     into(layout.buildDirectory.dir("generated/sources/watchCore"))
 }
 
-// Share the phone's launcher artwork so both form factors keep the same identity.
+// Both apps share the launcher artwork and the list of supported languages.
 val syncWatchLauncherResources by tasks.registering(Sync::class) {
     from(rootProject.file("app/src/main/res")) {
         include(
@@ -58,6 +59,7 @@ val syncWatchLauncherResources by tasks.registering(Sync::class) {
             "drawable/ic_launcher_monochrome.xml",
             "drawable/ic_add_24.xml",
             "values/colors.xml",
+            "xml/locales_config.xml",
         )
     }
     // Both apps require API 35+, so the API 33 adaptive icon is always selected.
@@ -100,6 +102,8 @@ android {
         }
     }
     buildFeatures { buildConfig = true }
+    // The watch picker must also work offline, without downloading a language split.
+    bundle.language.enableSplit = false
     sourceSets.getByName("main").java.srcDir(
         layout.buildDirectory.dir("generated/sources/watchCore"),
     )

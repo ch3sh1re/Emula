@@ -1,12 +1,15 @@
 package dev.dunno.emula;
 
 import android.app.Activity;
-import android.app.Instrumentation;
 import android.app.Dialog;
-import android.content.Intent;
+import android.app.Instrumentation;
+import android.app.LocaleConfig;
+import android.app.LocaleManager;
 import android.content.Context;
+import android.content.Intent;
 import android.nfc.NfcAdapter;
 import android.os.Bundle;
+import android.os.LocaleList;
 import android.os.SystemClock;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -79,7 +82,13 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             launch();
             check(CardStore.getCards(getTargetContext()).get(0).id.equals(id), "Card survives restart");
             checks++;
-            runOnMainSync(() -> checkActiveAppearance(CardStore.getCards(getTargetContext()).get(0)));
+            runOnMainSync(() -> {
+                // This check renders synthetic state changes explicitly. A foreground preference
+                // callback would replace the rows before we can inspect the original button.
+                callActivityOnPause(activity);
+                try { checkActiveAppearance(CardStore.getCards(getTargetContext()).get(0)); }
+                finally { callActivityOnResume(activity); }
+            });
             runOnMainSync(() -> {
                 checkThresholdHaptic(110, 43);
                 checkThresholdHaptic(130, 51);
@@ -197,7 +206,22 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                     "The ADB command targets the installed watch variant");
             click(getTargetContext().getString(R.string.back));
             check(value("screen").toString().equals("CARDS"), "Setup opened from cards returns to cards");
-            click(getTargetContext().getString(R.string.settings));
+            View gear = findIcon(page, R.string.settings);
+            check(gear != null, "Settings icon is present on the card list");
+            gear.performClick();
+            click(getTargetContext().getString(R.string.language));
+            View languages = activity.getWindow().getDecorView();
+            LocaleList current = activity.getSystemService(LocaleManager.class).getApplicationLocales();
+            checkLanguageOption(languages, activity.getString(R.string.system_language), current.isEmpty());
+            LocaleList locales = new LocaleConfig(activity).getSupportedLocales();
+            check(locales != null && !locales.isEmpty(), "Watch includes the shared locale configuration");
+            for (int i = 0; i < locales.size(); i++) {
+                var locale = locales.get(i);
+                checkLanguageOption(languages, locale.getDisplayName(locale), !current.isEmpty()
+                        && LocaleList.matchesLanguageAndScript(locale, current.get(0)));
+            }
+            click(activity.getString(R.string.back));
+            check(value("screen").toString().equals("SETTINGS"), "Language Back returns to Settings");
             click(getTargetContext().getString(R.string.setup));
             Bundle saved = new Bundle();
             callActivityOnSaveInstanceState(activity, saved);
@@ -366,7 +390,7 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                 if (!finish.await(12, TimeUnit.SECONDS)) throw new AssertionError("Toggle timed out");
                 store.save(new WatchNfcSession.Pending(WatchNfcSession.Path.OEM,
                         android.os.Build.FINGERPRINT, "", id, true));
-                return "Enabled";
+                return R.string.active;
             });
             check(findCard(root) == card && card.getStateDescription() == null, "A quick tap has no busy frame");
         });
@@ -401,7 +425,7 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                     "Successful activation updates the existing card");
         });
         capture("card-active.png");
-        runOnMainSync(() -> runCardJob(id, "STOP", () -> { store.clear(); return "Stopped"; }));
+        runOnMainSync(() -> runCardJob(id, "STOP", () -> { store.clear(); return R.string.restored; }));
         awaitIdle();
         runOnMainSync(() -> {
             check(findCard(root) == card && !card.isSelected() && card.getStateDescription() == null
@@ -412,7 +436,7 @@ public final class WatchFlowInstrumentation extends Instrumentation {
         });
     }
 
-    private void runCardJob(String id, String operation, java.util.concurrent.Callable<String> work) {
+    private void runCardJob(String id, String operation, java.util.concurrent.Callable<Integer> work) {
         try {
             Class<?> jobClass = Class.forName("dev.dunno.emula.WatchActivity$Job");
             Class<?> operationClass = Class.forName("dev.dunno.emula.WatchActivity$Operation");
@@ -565,6 +589,11 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             value.setAccessible(true);
             return (EditText) value.get(activity);
         } catch (Exception failure) { throw new AssertionError(failure); }
+    }
+
+    private void checkLanguageOption(View root, String label, boolean selected) {
+        Button option = findButton(root, selected ? "✓ " + label : label);
+        check(option != null && option.isSelected() == selected, "Language option: " + label);
     }
 
     private void click(String label) {

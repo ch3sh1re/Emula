@@ -246,6 +246,10 @@ final class AppDialogs {
         }
     }
 
+    static LinearLayout actionRow(Activity activity) {
+        return new ActionRow(activity);
+    }
+
     /** Keep complete action labels: stack only when the available width requires it. */
     private static final class ActionRow extends LinearLayout {
         ActionRow(Activity activity) {
