@@ -135,6 +135,7 @@ final class BackgroundNfcChecks {
             }, false);
             check(pollingActivity.get() == main,
                     "The application-owned worker must acquire the resumed Activity for discovery control");
+            test.runOnMainSync(() -> checkUidRetryDialog(main));
             int beforeSearch = backend.writes;
             test.runOnMainSync(() -> {
                 View root = main.getWindow().getDecorView();
@@ -462,6 +463,28 @@ final class BackgroundNfcChecks {
         check(settings.getBoolean(AutoStopDialog.NOTICE_SEEN, false), "Remember the first decision");
         check(!dialog.isShowing() && settings.getInt(PhoneStopAlarm.SECONDS, 0) == 3,
                 "The duration must be saved");
+    }
+
+    private static void checkUidRetryDialog(Activity activity) {
+        AtomicInteger kept = new AtomicInteger();
+        AtomicInteger retried = new AtomicInteger();
+        for (int label : new int[]{0, R.string.uid_keep_active, R.string.uid_allow_raw}) {
+            Dialog dialog = AppDialogs.uidRetry(activity, kept::incrementAndGet, retried::incrementAndGet);
+            dialog.show();
+            if (label == 0) dialog.cancel();
+            else {
+                View row = find(dialog.getWindow().getDecorView(), v -> v.isClickable()
+                        && String.valueOf(v.getContentDescription()).startsWith(activity.getString(label) + ". "));
+                check(row != null && row.performClick(), "Reader check choice");
+            }
+            check(!dialog.isShowing() && kept.get() == (label == 0 ? 0 : 1)
+                    && retried.get() == (label == R.string.uid_allow_raw ? 1 : 0),
+                    "Only explicit Raw consent can retry");
+        }
+        Dialog generic = AppDialogs.uidRetry(activity, null, retried::incrementAndGet);
+        generic.show();
+        generic.cancel();
+        check(retried.get() == 1, "Dismissing the standard prompt does not retry");
     }
 
     private static View find(View root, Predicate<View> match) {

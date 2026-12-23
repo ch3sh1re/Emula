@@ -155,6 +155,7 @@
     <string name="enable_nfc_first">Спершу ввімкніть NFC.</string>
     <string name="no_compatible_nfc_interface">Немає сумісного інтерфейсу для емуляції UID.</string>
     <string name="raw_commands_unsupported">Ця версія служби NFC не передає команди Raw контролеру. На цій прошивці Emula не може активувати UID у режимі Raw.</string>
+    <string name="raw_uid_rejected">Контролер NFC відхилив зміну UID. Emula перевірила, що початкові налаштування NFC збереглися.</string>
     <string name="nfc_activation_failed">Не вдалося ввімкнути картку</string>
     <string name="nfc_failure_support_message">Емуляція UID залежить від моделі телефона й прошивки. Щоб допомогти з перевіркою, відкрийте «Діагностика NFC» і надішліть звіт на %1$s.\n\nОпишіть, що сталося, і вкажіть модель зчитувача, якщо вона відома.</string>
     <string name="nfc_deactivation_failed">Не вдалося вимкнути картку</string>
@@ -214,9 +215,16 @@
     <string name="editor_sak_invalid">Введіть дві шістнадцяткові цифри для SAK або залиште поле порожнім для автовибору.</string>
     <string name="card_sak_requires_raw">Цей режим NFC не підтримує власний SAK. Очистьте поле SAK для автовибору.</string>
     <string name="diagnostics_sapphiren_st_hint">На цьому телефоні режим Raw не використовує службу активації ST. Щоб спробувати ST, вимкніть Raw і торкніться картки.</string>
+    <string name="uid_reader_check_title">Перевірте UID</string>
+    <string name="uid_reader_check_message">Android прийняв запит, але UID у налаштуваннях NFC відрізняється від вибраного.</string>
+    <string name="uid_keep_active">Залишити активною</string>
+    <string name="uid_keep_active_hint">Перевірте UID зовнішнім зчитувачем. Emula ще раз прочитає налаштування NFC без змін.</string>
+    <string name="uid_allow_raw">Дозволити повтор через Raw</string>
+    <string name="uid_allow_raw_hint">Якщо UID досі відрізняється, Emula зупинить емуляцію Android і спробує змінити лише UID. Після успіху повтор буде автоматичним для всіх карток із SAK «Авто» на цій прошивці. Його можна вимкнути в меню.</string>
     <string name="uid_retry_message">Android повідомив про успіх, але UID не збігається. Якщо зчитувач працює, скасуйте дію. Картка залишиться активною. Інакше Emula повторить перевірку, зупинить емуляцію Android і спробує змінити лише UID. Після успіху Emula робитиме це автоматично за повторної невідповідності для всіх карток із SAK «Авто» на цій прошивці. Це можна вимкнути в меню.</string>
     <string name="allow_uid_retry">Дозволити й спробувати</string>
     <string name="forget_uid_retry">Вимкнути автоповтор UID</string>
     <string name="uid_retry_forgotten">За наступної невідповідності UID Emula знову запитає дозволу.</string>
     <string name="editor_random_uid">UID може бути випадковим. Відведіть мітку й піднесіть її знову.</string>
+    <string name="uid_restart_required">Щоб перевірити попередній запис UID, перезавантажте телефон один раз. Потім відкрийте Emula з увімкненим NFC подалі від карток і зчитувачів.</string>
 </resources>

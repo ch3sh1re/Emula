@@ -35,6 +35,7 @@ final class OemOperationReport {
     byte[] uid;
     Integer androidStatus;
     String androidReadbackStatus;
+    String androidUidRecheck;
     volatile String foregroundListenStatus;
     volatile String backgroundListenStatus;
     LegacyNfcDiagnostics.ProbeResult androidReadback;
@@ -138,6 +139,7 @@ final class OemOperationReport {
             appendBytes(text, "RATS TB1", rats);
             append(text, "Android service status", androidStatus == null ? null : androidStatus.toString());
             append(text, "Immediate Android API readback", androidReadbackStatus);
+            append(text, "Android UID recheck", androidUidRecheck);
             append(text, "Foreground NFC-A listen trial", foregroundListenStatus);
             append(text, "Background NFC-A listen trial", backgroundListenStatus);
             if (androidReadback != null) {

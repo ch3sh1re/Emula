@@ -62,6 +62,12 @@ final class NfcDiagnosticAssessment {
                     ? scope : scope + "; " + report.rollbackFailure);
         }
         if (report.failure != null) {
+            if (report.operation == OemOperationReport.Operation.ACTIVATE
+                    && report.path == OemOperationReport.Path.ONEPLUS_VENDOR_HCE
+                    && Boolean.FALSE.equals(report.vendorCallSucceeded)) {
+                return new Finding("OEM_VENDOR_RETURNED_FALSE", scope + "; setHceTypeAConfig returned false"
+                        + "; snapshot=" + report.snapshotState);
+            }
             if (report.path == OemOperationReport.Path.POCO_TMS_HCE && "CHECK_TMS_BASELINE".equals(report.stage)) {
                 return new Finding("OEM_BASELINE_UNRECOGNIZED", scope);
             }
@@ -86,7 +92,8 @@ final class NfcDiagnosticAssessment {
                 return new Finding("OEM_READBACK_MATCH_READER_REQUIRED", scope + "; TMS profile and UID matched");
             }
             if ("MISMATCH".equals(report.androidReadbackStatus)) {
-                return new Finding("OEM_READBACK_MISMATCH", scope + "; Android service status=" + report.androidStatus);
+                return new Finding("OEM_READBACK_MISMATCH", scope + "; Android service status=" + report.androidStatus
+                        + (report.androidUidRecheck == null ? "" : "; initial mismatch, UID recheck=" + report.androidUidRecheck));
             }
             if ("MATCH".equals(report.androidReadbackStatus)) {
                 return new Finding("OEM_READBACK_MATCH_READER_REQUIRED", scope + "; written parameters matched");
@@ -112,10 +119,17 @@ final class NfcDiagnosticAssessment {
         if ("PREPARATION_FAILED".equals(report.result)) return new Finding("RAW_PREPARATION_FAILED",
                 scope + "; " + report.primaryFailure);
         if ("RESTART_REQUIRED".equals(report.result)) return new Finding("RAW_RESTART_REQUIRED", scope);
+        if ("STALE_UID_RECORD_ARCHIVED_AFTER_RESTART".equals(report.result) && report.primaryFailure == null) {
+            return new Finding("RAW_OLD_RECORD_ARCHIVED", scope + "; idle profile confirmed after restart. No SET sent.");
+        }
         if ("OLD_RECORD_ARCHIVED_AFTER_RESTART".equals(report.result)) {
             return new Finding("RAW_OLD_RECORD_ARCHIVED", scope + "; post-restart read matched all seven parameters.");
         }
         if (report.operation != RawOperationReport.Operation.ACTIVATE) {
+            if ("ORIGINAL_UID_CONFIRMED_OTHER_SETTINGS_CHANGED".equals(report.result)
+                    && report.primaryFailure == null) {
+                return new Finding("RAW_ORIGINAL_UID_CONFIRMED", scope + "; other NFC settings left unchanged");
+            }
             String detail = report.result == null ? scope : scope + "; " + report.result;
             return new Finding(report.primaryFailure == null ? "RAW_RESTORE_RECORDED" : "RAW_RESTORE_FAILED",
                     report.primaryFailure == null ? detail : detail + "; " + report.primaryFailure);
@@ -144,12 +158,32 @@ final class NfcDiagnosticAssessment {
             if (transport != null) return transport;
             if ("SET_CONFIG".equals(request.command) && request.controllerStatus != null
                     && request.controllerStatus != 0) {
+                if (report.candidate == RawOperationReport.Candidate.UID_ONLY
+                        && request.candidate == report.candidate && request.operation == report.operation
+                        && "SET_WHILE_PAUSED".equals(request.stage) && Integer.valueOf(0).equals(request.frameworkStatus)
+                        && request.controllerStatus == 9 && request.reportedParameterIds.equals(java.util.List.of(0x33))
+                        && request.tx.length >= 3 && request.tx[0] == 1 && request.tx[1] == 0x33
+                        && request.tx[2] == request.tx.length - 3 && UidCodec.isSupportedLength(request.tx[2])) {
+                    return new Finding("RAW_UID_REJECTED", request.stage
+                            + "; controller INVALID_PARAM for LA_NFCID1 (0x33) alone"
+                            + (originalUidSnapshotConfirmed(report) ? "; original NFC settings verified" : ""));
+                }
                 return new Finding("RAW_CONFIG_REJECTED", request.stage + "; controller "
                                 + RawNciCodec.nciStatusName(request.controllerStatus)
                                 + "; reported parameters=" + request.reportedParameterIds);
             }
         }
         return new Finding("RAW_OPERATION_INCOMPLETE", scope + "; " + report.primaryFailure);
+    }
+
+    static boolean originalUidSnapshotConfirmed(RawOperationReport report) {
+        RawOperationReport check = report.rollback;
+        return Boolean.TRUE.equals(report.pauseSucceeded) && Boolean.TRUE.equals(report.resumeSucceeded)
+                && report.resumeFailure == null && report.rollbackFailure == null && check != null
+                && check.operation == RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE
+                && check.candidate == RawOperationReport.Candidate.UID_ONLY
+                && "COMPLETE".equals(check.stage) && "ORIGINAL_CONFIG_ALREADY_PRESENT".equals(check.result)
+                && check.primaryFailure == null && check.resumeFailure == null;
     }
 
     static Finding assessProbe(RawOperationReport report, String failure) {

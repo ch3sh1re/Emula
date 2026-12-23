@@ -13,6 +13,60 @@ class NfcDiagnosticAssessmentTest {
             rx = controller?.let { byteArrayOf(it.toByte()) }
         }
 
+    @Test fun uidRejectionDoesNotImplySuccessfulRollback() {
+        val report = raw().apply {
+            candidate = RawOperationReport.Candidate.UID_ONLY
+            pauseSucceeded = true
+            resumeSucceeded = true
+            primaryFailure = "rejected"
+            stage = "FAILED"
+        }
+        val request = report.addRequest(report.operation, report.candidate, "SET_WHILE_PAUSED",
+            "SET_CONFIG", RawNciCodec.uidOnlyPayload(byteArrayOf(0x45, 0x4d, 0x55, 0x4c))).apply {
+            frameworkStatus = 0
+            controllerStatus = 9
+            reportedParameterIds = listOf(0x33)
+            rx = byteArrayOf(9, 1, 0x33)
+        }
+        fun finding() = NfcDiagnosticAssessment.assessRaw(report)
+        assertEquals("RAW_UID_REJECTED", finding().code)
+        assertFalse(finding().evidence.contains("verified"))
+        report.rollback = RawOperationReport(RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE).apply {
+            candidate = report.candidate
+            stage = "COMPLETE"
+            result = "ORIGINAL_CONFIG_ALREADY_PRESENT"
+        }
+        assertTrue(finding().evidence.contains("original NFC settings verified"))
+        report.rollbackFailure = "failed"
+        assertEquals("RAW_RECOVERY_FAILED", finding().code)
+        report.rollbackFailure = null
+        request.frameworkStatus = 3
+        assertEquals("RAW_FRAMEWORK_FAILED_WITH_RESPONSE", finding().code)
+        request.frameworkStatus = 0
+        request.tx[0] = 2
+        assertEquals("RAW_CONFIG_REJECTED", finding().code)
+        request.tx[0] = 1
+        request.reportedParameterIds = listOf(0x30, 0x33)
+        assertEquals("RAW_CONFIG_REJECTED", finding().code)
+    }
+
+    @Test fun vendorFalseIsDistinctFromDenialAndRecoveryFailure() {
+        val report = OemOperationReport(OemOperationReport.Operation.ACTIVATE).apply {
+            path = OemOperationReport.Path.ONEPLUS_VENDOR_HCE
+            stage = "FAILED"
+            failure = "setHceTypeAConfig returned false"
+            vendorCallSucceeded = false
+        }
+        fun code() = NfcDiagnosticAssessment.assessOem(report, true).code
+        assertEquals("OEM_VENDOR_RETURNED_FALSE", code())
+        report.rollbackFailure = "restore failed"
+        assertEquals("OEM_RECOVERY_FAILED", code())
+        report.rollbackFailure = null
+        report.vendorCallSucceeded = null
+        report.failure = "SecurityException"
+        assertEquals("OEM_PERMISSION_DENIED", code())
+    }
+
     @Test
     fun report7ControllerRejectionIsNotAnApiOrTransportFailure() {
         val report = raw().apply { stage = "FAILED"; primaryFailure = "SET_CONFIG rejected"; pauseSucceeded = true; resumeSucceeded = true }

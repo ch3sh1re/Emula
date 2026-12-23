@@ -8,6 +8,8 @@ import android.content.pm.PackageManager;
 import android.nfc.NfcAdapter;
 import android.os.Build;
 
+import dev.dunno.emula.LegacyNfcController.UidPolling;
+
 import java.util.List;
 import java.util.function.Function;
 import java.util.Map;
@@ -23,6 +25,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     private final CardSakSession manualSak;
     private final Function<Context, PhoneNfcSession.Reason> adapterReadiness;
     private PhoneActivationEvidence lastActivation;
+    private record OppoRetry(String cardId, OnePlusVendorNfcController.UnchangedRejection rejection) {}
+    private OppoRetry pendingOppoRetry;
 
     PhoneNfcBackend(Context context, NfcUiContext<Activity> pollingUi, PocoTmsController pocoTms) {
         this(context, pollingUi, pocoTms, PhoneNfcBackend::checkAdapter);
@@ -72,6 +76,10 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     private NfcActivationPolicy.Path path(boolean activating) { return path(activating, false); }
 
     private NfcActivationPolicy.Path path(boolean activating, boolean confirmedRawFallback) {
+        // Changing Force Raw while checking a vivo card must not redirect its Android Stop.
+        if (!activating && NfcFirmwareProfiles.vivoX300ProTrial() && lastActivation != null
+                && lastActivation.currentAndroid(activeId() != null, OemNfcController.getLastOperationReport())
+                && !recoveryPending()) return NfcActivationPolicy.Path.OEM;
         // In normal mode a missing ST baseline must end the attempt before any writes.
         if (StPhoneNfcController.hasPendingRestore(context)
                 || (StPhoneNfcController.targets() && !settings.getBoolean("force_raw_mode", false))
@@ -161,7 +169,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         }
         if ((path == NfcActivationPolicy.Path.EXPERIMENTAL_RAW
                 || path == NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW)
-                && (needsForeground() || (NfcFirmwareProfiles.findX6ProUidTrial() && !pollingUi.isResumed()))) {
+                && (needsForeground() || ((NfcFirmwareProfiles.foregroundUidTrial()
+                        || NfcFirmwareProfiles.aristotleUidTrial()) && !pollingUi.isResumed()))) {
             return PhoneNfcSession.Reason.FOREGROUND_REQUIRED;
         }
         // Check for a known NFC service stub before asking for raw consent.
@@ -187,11 +196,25 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 && "UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context));
     }
 
+    private static final String UID_ADAPTER_PAUSE = "uid_adapter_pause";
+    private static final String UID_VIVO_OEM_PAUSE = "uid_vivo_oem_pause";
+
+    static UidPolling uidPolling(Context context, SharedPreferences legacy) {
+        // A saved session owns its polling method, even if a different one now resolves.
+        if (legacy.getBoolean("pending_restore", false)) {
+            if (legacy.getBoolean(UID_VIVO_OEM_PAUSE, false)) return UidPolling.VIVO_OEM;
+            if (legacy.getBoolean(UID_ADAPTER_PAUSE, false)) return UidPolling.ADAPTER;
+            return UidPolling.DEFAULT;
+        }
+        return NfcFirmwareProfiles.vivoX300ProTrial() ? UidPolling.forVivo(context) : UidPolling.DEFAULT;
+    }
+
     private Context pollingContext(boolean unverified, boolean uidOnly) throws Exception {
         Activity activity = pollingUi.acquire(2_000);
         if (uidOnly && activity == null) throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FOREGROUND_REQUIRED);
         Context selected = activity == null ? context : activity;
-        if (unverified && "UNAVAILABLE".equals(LegacyNfcController.pollingMethod(selected))) {
+        if (unverified && !(uidOnly && NfcFirmwareProfiles.foregroundUidTrial())
+                && "UNAVAILABLE".equals(LegacyNfcController.pollingMethod(selected))) {
             throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FOREGROUND_REQUIRED);
         }
         return selected;
@@ -299,7 +322,15 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         PhoneActivationEvidence.Attempt attempt = new PhoneActivationEvidence.Attempt();
         boolean completed = false;
         try {
-            changeController(card, confirmed, attempt);
+            OppoRetry offer = pendingOppoRetry;
+            pendingOppoRetry = null;
+            if (confirmed && offer != null && card != null) {
+                // Consume only the rejection which opened this consent prompt. Never repeat the setter.
+                requireReady();
+                retryOppoUid(card, offer, true);
+            } else {
+                changeController(card, confirmed, attempt);
+            }
             completed = true;
         } finally {
             if (card != null) {
@@ -415,7 +446,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 || path == NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW) {
             boolean unverified = path != NfcActivationPolicy.Path.CATALOG_RAW;
             if (card != null && (supportsCatalogUidSnapshot() || NfcFirmwareProfiles.vivoMiniUidTrial()
-                    || NfcFirmwareProfiles.findX6ProUidTrial()
+                    || NfcFirmwareProfiles.foregroundUidTrial()
                     || OnePlusLegacyRecovery.isNord5Stock(Build.FINGERPRINT))
                     && legacy.getBoolean("pending_restore", false)
                     && !legacy.getBoolean("uid_only_session", false)) {
@@ -429,7 +460,8 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             }
             if (card != null && unverified && legacy.getBoolean("pending_restore", false)) {
                 SavedCard active = QuickCardPolicy.find(cards(), activeId());
-                if (active == null || active.sak != null) {
+                if (active == null || active.sak != null || legacy.getBoolean(UID_VIVO_OEM_PAUSE, false)
+                        || NfcFirmwareProfiles.aristotleUidTrial()) {
                     rawChange(null, RawOperationReport.Operation.DEACTIVATE,
                             legacy.getBoolean("pending_unverified", false), false);
                 }
@@ -464,6 +496,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 OnePlusAndroidRecovery.observe(context, current);
             }
             saveLegacy(false, false, null, false, false);
+        } catch (OnePlusVendorNfcController.UnchangedRejection rejected) {
+            if (card == null) throw rejected;
+            retryOppoUid(card, new OppoRetry(card.id, rejected), confirmed);
         } catch (PhoneNfcSession.Failure failure) {
             throw failure;
         } catch (Throwable error) {
@@ -493,6 +528,32 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             }
             throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, false, error);
         }
+    }
+
+    private void retryOppoUid(SavedCard card, OppoRetry offer, boolean confirmed) throws Exception {
+        OnePlusVendorNfcController.UnchangedRejection rejected = offer.rejection();
+        if (!offer.cardId().equals(card.id) || card.sak != null || activeId() != null || recoveryPending()
+                || rejected.report != OemNfcController.getLastOperationReport()
+                || !java.util.Arrays.equals(rejected.report.uid, card.uid)
+                || !NfcFirmwareProfiles.findX6ProUidTrial(Build.MANUFACTURER, Build.MODEL,
+                        Build.DEVICE, Build.VERSION.SDK_INT)
+                || !Build.FINGERPRINT.equals(rejected.settings.fingerprint)
+                || Build.FINGERPRINT.isBlank() || "unknown".equalsIgnoreCase(Build.FINGERPRINT)
+                || !OemUidRetry.validBaseline(rejected.original, card.uid)
+                || !pollingUi.isResumed() || settings.getBoolean("force_raw_mode", false)
+                || NfcStackDiagnostics.rawCommandsUnsupported(context)
+                || !LegacyNfcDiagnostics.isRawNciApiAvailable(context)) {
+            rejected.report.notes.add("No eligible foreground UID retry. No Raw write.");
+            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, false, rejected);
+        }
+        pollingContext(true, true);
+        if (!confirmed && !Build.FINGERPRINT.equals(settings.getString("experimental_raw_fingerprint", null))) {
+            pendingOppoRetry = offer;
+            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.CONSENT, false, rejected);
+        }
+        rejected.report.notes.add("Approved foreground UID-only trial after OPlus returned false.");
+        rawChange(card, RawOperationReport.Operation.ACTIVATE, true, true, true, rejected);
+        settings.edit().putString("experimental_raw_fingerprint", Build.FINGERPRINT).apply();
     }
 
     private boolean pocoChange(SavedCard card, OemOperationReport.Operation operation) throws Exception {
@@ -567,20 +628,34 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         }
     }
 
-    private boolean retryAndroidUid(SavedCard card, OemUidRetry offer) throws Exception {
-        requireReady();
-        if (offer.activation != OemNfcController.getLastOperationReport() || !canOfferUidRetry()
-                || !OemUidRetry.eligible(card, activeId(), offer.activation)) return false;
-        LegacyNfcDiagnostics.ProbeResult second;
+    // Opting to keep Android never enters the consent, Stop or Raw write paths.
+    void keepAndroidForReader(OemUidRetry offer) {
+        if (!NfcFirmwareProfiles.vivoX300ProTrial() || readiness() != null
+                || !offer.isCurrent(QuickCardPolicy.find(cards(), offer.cardId), activeId(),
+                        OemNfcController.getLastOperationReport()) || !canOfferUidRetry()) return;
+        offer.recordRecheck(readAndroidUidAgain(), true);
+    }
+
+    private LegacyNfcDiagnostics.ProbeResult readAndroidUidAgain() {
         try {
-            second = LegacyNfcDiagnostics.runReadOnlyProbe(context, LegacyNfcDiagnostics.ProbeMode.OPTIONAL);
+            return LegacyNfcDiagnostics.runReadOnlyProbe(context, LegacyNfcDiagnostics.ProbeMode.OPTIONAL);
         } catch (Exception | LinkageError unavailable) {
             if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
-            optionalReadUnavailable = true;
+            return null;
+        }
+    }
+
+    private boolean retryAndroidUid(SavedCard card, OemUidRetry offer) throws Exception {
+        requireReady();
+        if (!offer.isCurrent(card, activeId(), OemNfcController.getLastOperationReport())
+                || !canOfferUidRetry()) return false;
+        LegacyNfcDiagnostics.ProbeResult second = readAndroidUidAgain();
+        if (NfcFirmwareProfiles.vivoX300ProTrial()) offer.recordRecheck(second, false);
+        optionalReadUnavailable = OemUidRetry.completeUid(second) == null;
+        if (second == null) {
             offer.activation.notes.add("UID recheck unavailable. Kept Android activation.");
             return false;
         }
-        optionalReadUnavailable = OemUidRetry.completeUid(second) == null;
         if (!offer.stillApplies(card, activeId(), OemNfcController.getLastOperationReport(), second)
                 || !pollingUi.isResumed()) {
             offer.activation.notes.add("UID mismatch not confirmed. Kept Android activation.");
@@ -670,6 +745,12 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
 
     private void rawChange(SavedCard card, RawOperationReport.Operation operation,
             boolean unverified, boolean probeBeforeWrite, boolean approvedUidRetry) throws Exception {
+        rawChange(card, operation, unverified, probeBeforeWrite, approvedUidRetry, null);
+    }
+
+    private void rawChange(SavedCard card, RawOperationReport.Operation operation,
+            boolean unverified, boolean probeBeforeWrite, boolean approvedUidRetry,
+            OnePlusVendorNfcController.UnchangedRejection oppo) throws Exception {
         if (card == null && !legacy.getBoolean("pending_restore", false)
                 && SamsungHostRouting.hasPendingRestore(context)) {
             // Only the route journal survived. No controller reset belongs to this recovery.
@@ -709,12 +790,16 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             return;
         }
         boolean onePlusUid = !unverified && useOnePlusUidSnapshot(legacy);
-        boolean uidTrial = unverified && (approvedUidRetry || NfcFirmwareProfiles.vivoMiniUidTrial()
-                || NfcFirmwareProfiles.findX6ProUidTrial());
+        boolean aristotle = unverified && NfcFirmwareProfiles.aristotleUidTrial();
+        boolean uidTrial = unverified && (approvedUidRetry || aristotle || NfcFirmwareProfiles.vivoMiniUidTrial()
+                || NfcFirmwareProfiles.foregroundUidTrial());
         boolean pending = legacy.getBoolean("pending_restore", false);
         // An OTA can change device identification. Never downgrade a saved UID-only session.
         boolean experimentalUid = pending ? unverified && legacy.getBoolean("uid_only_session", false)
                 : uidTrial && card != null;
+        UidPolling polling = experimentalUid ? uidPolling(context, legacy) : UidPolling.DEFAULT;
+        boolean newGuardedSession = approvedUidRetry || (!pending && card != null
+                && (aristotle || polling == UidPolling.VIVO_OEM));
         boolean uidOnly = experimentalUid || onePlusUid || (!unverified && RawNfcDeviceCatalog.useUidSnapshotTrial(
                 Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL,
                 pending, legacy.getBoolean("uid_only_session", false)));
@@ -734,7 +819,10 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             if (approvedUidRetry && (pending || card == null || !experimentalUid)) {
                 throw new IllegalStateException("UID retry requires a fresh session");
             }
-            retry = approvedUidRetry ? new UidRetrySession(card.uid) : pending ? UidRetrySession.load(legacy) : null;
+            retry = newGuardedSession ? new UidRetrySession(card.uid) : pending ? UidRetrySession.load(legacy) : null;
+            if (polling == UidPolling.VIVO_OEM && retry == null) {
+                throw new IllegalStateException("Missing vivo recovery target. No NFC write attempted.");
+            }
             if (!unverified) {
                 try {
                     original = OnePlusLegacyRecovery.baseline(Build.MODEL, Build.FINGERPRINT,
@@ -761,15 +849,20 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                 if (card != null && probeBeforeWrite) {
                     boolean garnet = XiaomiNfcController.isGarnet();
                     LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context,
-                            approvedUidRetry || garnet ? LegacyNfcDiagnostics.ProbeMode.SNAPSHOT
+                            newGuardedSession || garnet ? LegacyNfcDiagnostics.ProbeMode.SNAPSHOT
                                     : LegacyNfcDiagnostics.ProbeMode.DIAGNOSTIC);
                     original = probe.configuration;
-                    boolean sameUid = approvedUidRetry && java.util.Arrays.equals(card.uid, original.get(0x33));
+                    boolean sameUid = newGuardedSession && java.util.Arrays.equals(card.uid, original.get(0x33));
+                    boolean changed = oppo != null && (!LegacyNfcController.uidSnapshotEquals(oppo.original, original)
+                            || !OnePlusVendorNfcController.sameSettings(oppo.settings,
+                                    OnePlusVendorNfcController.currentSnapshot(context)));
                     if (!LegacyNfcController.isCompleteExperimentalSnapshot(original)
                             || (experimentalUid && original.get(0x59) == null)
-                            || sameUid || ((approvedUidRetry || garnet) && OemUidRetry.completeUid(probe) == null)) {
-                        IllegalStateException failure = new IllegalStateException(sameUid
-                                ? "Requested UID already present after Android Stop. Raw write skipped."
+                            || changed || sameUid || ((newGuardedSession || garnet) && OemUidRetry.completeUid(probe) == null)) {
+                        IllegalStateException failure = new IllegalStateException(changed
+                                ? "Cannot confirm the original OPlus settings and NFC parameters. Raw write skipped."
+                                : sameUid
+                                ? "Requested UID already present. Raw write skipped."
                                 : "Could not snapshot every NFC parameter before writing");
                         RawOperationReport report = new RawOperationReport(operation);
                         report.stage = "CHECK_RECOVERY_SNAPSHOT";
@@ -793,7 +886,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             if (experimentalUid && sessionOriginal.get(0x59) == null) {
                 throw new IllegalStateException("A complete UID recovery snapshot is required");
             }
-            boolean canWrite = !unverified || ((!experimentalUid || uidTrial || (pending && card == null))
+            // A 13T UID journal without a target cannot establish ownership of a different live UID.
+            boolean missingTarget = aristotle && pending && experimentalUid && retry == null;
+            boolean canWrite = !unverified || (!missingTarget && (!experimentalUid || uidTrial || (pending && card == null))
                     && NfcActivationPolicy.canWriteWithSavedSnapshot(pending,
                             legacy.getString("catalog_snapshot_firmware", null), Build.FINGERPRINT, experimentalUid));
             boolean alreadyRestored = false;
@@ -802,7 +897,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                     && !SamsungHostRouting.hasPendingRestore(context)
                     && operation == RawOperationReport.Operation.STARTUP_PENDING_RESTORE) {
                 LegacyNfcDiagnostics.ProbeResult probe = LegacyNfcDiagnostics.runReadOnlyProbe(context,
-                        retry == null ? LegacyNfcDiagnostics.ProbeMode.DIAGNOSTIC
+                        retry == null && !missingTarget ? LegacyNfcDiagnostics.ProbeMode.DIAGNOSTIC
                                 : LegacyNfcDiagnostics.ProbeMode.SNAPSHOT);
                 alreadyRestored = experimentalUid
                         ? LegacyNfcController.uidSnapshotEquals(original, probe.configuration)
@@ -812,8 +907,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             }
             if (!alreadyRestored) {
                 if (!canWrite) {
-                    IllegalStateException failure = new IllegalStateException(
-                            "Saved NFC recovery belongs to a different firmware build");
+                    IllegalStateException failure = new IllegalStateException(missingTarget
+                            ? "Saved Xiaomi 13T UID target is missing. Recovery remains pending."
+                            : "Saved NFC recovery belongs to a different firmware build");
                     RawOperationReport report = new RawOperationReport(operation);
                     if (experimentalUid) report.candidate = RawOperationReport.Candidate.UID_ONLY;
                     report.stage = "CHECK_RECOVERY_SNAPSHOT";
@@ -821,15 +917,24 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                     throw failure;
                 }
                 Context pollingContext = pollingContext(unverified, uidOnly);
-                if (card != null) saveLegacy(true, unverified, sessionOriginal, uidOnly, sakSnapshot, retry);
+                AristotleUidRecovery stale = aristotle && card == null && pending && experimentalUid
+                        && retry != null && previousId == null && polling == UidPolling.DEFAULT
+                        && operation == RawOperationReport.Operation.STARTUP_PENDING_RESTORE
+                        && !SamsungHostRouting.hasPendingRestore(context)
+                        ? new AristotleUidRecovery(legacy, Build.FINGERPRINT, retry, original,
+                                () -> android.provider.Settings.Global.getInt(context.getContentResolver(),
+                                        android.provider.Settings.Global.BOOT_COUNT, -1))
+                        : null;
+                if (card != null) saveLegacy(true, unverified, sessionOriginal, uidOnly, sakSnapshot, retry, polling);
                 writeAttempted = true;
                 LegacyNfcController.setCardEnabled(pollingContext,
                         card == null ? new byte[UidCodec.DEFAULT_UID_LENGTH] : card.uid,
                         card != null, operation, unverified, original, uidOnly,
-                        card == null ? null : card.sak, retry == null ? null : retry.target);
+                        card == null ? null : card.sak, retry == null ? null : retry.target, polling, stale);
+                if (stale != null && stale.archived()) return;
             }
             if (card == null || !uidOnly) {
-                saveLegacy(card != null, unverified, sessionOriginal, uidOnly, sakSnapshot, retry);
+                saveLegacy(card != null, unverified, sessionOriginal, uidOnly, sakSnapshot, retry, polling);
             }
             CardSession.setActiveCardId(card == null ? null : card.id);
             if (card != null && unverified && !approvedUidRetry && (!NfcStackDiagnostics.targetsVivoX200ProTrial()
@@ -846,9 +951,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             RawOperationReport primaryReport = writeAttempted ? LegacyNfcController.getLastOperationReport() : null;
             RawOperationReport rollbackReport = null;
             Throwable rollbackFailure = null;
-            if (approvedUidRetry && writeAttempted && !UidRetrySession.attemptedSet(primaryReport)) {
+            if (newGuardedSession && writeAttempted && !UidRetrySession.attemptedSet(primaryReport)) {
                 // Refused before the first SET. A compensating write could overwrite a foreign change.
-                try { saveLegacy(false, unverified, sessionOriginal, uidOnly, sakSnapshot, retry); }
+                try { saveLegacy(false, unverified, sessionOriginal, uidOnly, sakSnapshot, retry, polling); }
                 catch (Throwable persistence) { primary.addSuppressed(persistence); }
             } else if (card != null && writeAttempted) {
                 try {
@@ -857,16 +962,16 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
                             restorePrevious ? previous.uid : new byte[UidCodec.DEFAULT_UID_LENGTH],
                             restorePrevious, RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE,
                             unverified, experimentalUid ? sessionOriginal : original, uidOnly, null,
-                            retry == null ? null : retry.target);
+                            retry == null ? null : retry.target, polling, null);
                     rollbackReport = LegacyNfcController.getLastOperationReport();
                     String restoredId = uidOnly ? null : previousId;
-                    saveLegacy(restoredId != null, unverified, sessionOriginal, uidOnly, sakSnapshot, retry);
+                    saveLegacy(restoredId != null, unverified, sessionOriginal, uidOnly, sakSnapshot, retry, polling);
                     CardSession.setActiveCardId(restoredId);
                 } catch (Throwable rollback) {
                     rollbackFailure = rollback;
                     rollbackReport = LegacyNfcController.getLastOperationReport();
                     AppLog.error("Raw NFC activation rollback failed", rollback);
-                    try { saveLegacy(true, unverified, sessionOriginal, uidOnly, sakSnapshot, retry); }
+                    try { saveLegacy(true, unverified, sessionOriginal, uidOnly, sakSnapshot, retry, polling); }
                     catch (Throwable persistence) { rollback.addSuppressed(persistence); }
                 }
             }
@@ -874,7 +979,14 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             if (rollbackReport == primaryReport) rollbackReport = null;
             LegacyNfcController.attachRollback(primaryReport, rollbackReport, rollbackFailure);
             String message = writeAttempted ? LegacyNfcController.lastFailureSummary(primary) : primary.getMessage();
-            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, true,
+            if (aristotle && primaryReport != null && "RESTART_REQUIRED".equals(primaryReport.result)) {
+                throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UID_RESTART_REQUIRED, true, primary);
+            }
+            boolean uidRejected = primaryReport != null && NfcDiagnosticAssessment.originalUidSnapshotConfirmed(primaryReport)
+                    && "RAW_UID_REJECTED".equals(NfcDiagnosticAssessment.assessRaw(primaryReport).code)
+                    && !recoveryPending();
+            throw new PhoneNfcSession.Failure(uidRejected ? PhoneNfcSession.Reason.UID_REJECTED
+                    : PhoneNfcSession.Reason.FAILED, true,
                     new IllegalStateException(message, primary));
         }
     }
@@ -947,11 +1059,11 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     private void saveLegacy(boolean pending, boolean unverified, Map<Integer, byte[]> original, boolean uidOnly, boolean sakSnapshot) {
-        saveLegacy(pending, unverified, original, uidOnly, sakSnapshot, null);
+        saveLegacy(pending, unverified, original, uidOnly, sakSnapshot, null, UidPolling.DEFAULT);
     }
 
     private void saveLegacy(boolean pending, boolean unverified, Map<Integer, byte[]> original,
-            boolean uidOnly, boolean sakSnapshot, UidRetrySession retry) {
+            boolean uidOnly, boolean sakSnapshot, UidRetrySession retry, UidPolling polling) {
         SharedPreferences.Editor edit = legacy.edit()
                 .putBoolean("pending_restore", pending)
                 .putBoolean("pending_unverified", pending && unverified);
@@ -960,6 +1072,10 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         else edit.remove("manual_sak");
         if (pending && uidOnly) edit.putBoolean("uid_only_session", true);
         else edit.remove("uid_only_session");
+        if (pending && uidOnly && polling == UidPolling.ADAPTER) edit.putBoolean(UID_ADAPTER_PAUSE, true);
+        else edit.remove(UID_ADAPTER_PAUSE);
+        if (pending && uidOnly && polling == UidPolling.VIVO_OEM) edit.putBoolean(UID_VIVO_OEM_PAUSE, true);
+        else edit.remove(UID_VIVO_OEM_PAUSE);
         OnePlusLegacyRecovery profile = OnePlusLegacyRecovery.forDevice(Build.MODEL, Build.FINGERPRINT);
         if (profile != null) edit.remove(profile.checkpointKey);
         if (pending && original != null) {
@@ -974,7 +1090,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         if (!edit.commit()) {
             // SharedPreferences can change its in-memory map even when a disk commit fails.
             if (!pending && (uidOnly || sakSnapshot) && original != null) {
-                saveLegacy(true, unverified, original, uidOnly, sakSnapshot, retry);
+                saveLegacy(true, unverified, original, uidOnly, sakSnapshot, retry, polling);
             }
             throw new IllegalStateException("Could not retain NFC recovery state");
         }

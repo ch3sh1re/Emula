@@ -35,6 +35,7 @@ final class UidRetrySession {
     }
 
     static void store(SharedPreferences.Editor edit, UidRetrySession retry) {
+        AristotleUidRecovery.clearCheckpoint(edit);
         if (retry == null) edit.remove(ID).remove(TARGET);
         else edit.putString(ID, retry.id).putString(TARGET, Hex.bytes(retry.target));
     }

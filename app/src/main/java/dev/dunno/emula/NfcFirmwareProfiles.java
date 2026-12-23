@@ -20,6 +20,9 @@ final class NfcFirmwareProfiles {
             "c676a8ff66607498e3d64a76044e8f482484048c3aeb6ef66675988fabff16b5";
     private static final String KLIMT_NFC_APK =
             "76fe9301e5d6bb35e4a4cef31804c27a4fa473fe0ff89951e21ebb196a300ced";
+    private static final String ARISTOTLE_NFC_APK =
+            "ce3dbef06706ecca1277e4e98e6905ec5aa307425d2cac4c841bf707b20926b4";
+    static final long ARISTOTLE_NFC_APK_BYTES = 18_400_448L;
     private static final String VIVO_X200_PRO_NFC_APK =
             "219808a699ff84e51ff347eaa4795d1533c42df5556daea1c68290e91b11d315";
     static final long VIVO_X200_PRO_NFC_APK_BYTES = 26_337_300L;
@@ -61,7 +64,18 @@ final class NfcFirmwareProfiles {
 
     static boolean xiaomiOemIsNoOp(String device, String hash) {
         return ("warhol".equals(device) && warholOemIsNoOp(hash))
+                || ("aristotle".equalsIgnoreCase(device) && ARISTOTLE_NFC_APK.equals(hash))
                 || ("klimt".equals(device) && KLIMT_NFC_APK.equals(hash));
+    }
+
+    static boolean aristotleUidTrial() {
+        return aristotleUidTrial(android.os.Build.MANUFACTURER, android.os.Build.DEVICE,
+                android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
+    }
+
+    static boolean aristotleUidTrial(String manufacturer, String device, String hardware, int api) {
+        return api >= 35 && "Xiaomi".equalsIgnoreCase(manufacturer)
+                && "aristotle".equalsIgnoreCase(device) && "mt6895".equalsIgnoreCase(hardware);
     }
 
     static boolean zornTrial(String manufacturer, String model, String device, String hardware, int api) {
@@ -75,9 +89,27 @@ final class NfcFirmwareProfiles {
                 android.os.Build.DEVICE, android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
     }
 
-    static boolean findX6ProUidTrial() {
-        return findX6ProUidTrial(android.os.Build.MANUFACTURER, android.os.Build.MODEL,
-                android.os.Build.DEVICE, android.os.Build.VERSION.SDK_INT);
+    // Both trials require the foreground. PD2502 has its own guarded polling selection.
+    static boolean foregroundUidTrial() {
+        return foregroundUidTrial(android.os.Build.MANUFACTURER, android.os.Build.MODEL,
+                android.os.Build.DEVICE, android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
+    }
+
+    static boolean foregroundUidTrial(String manufacturer, String model, String device,
+            String hardware, int api) {
+        return findX6ProUidTrial(manufacturer, model, device, api)
+                || vivoX300ProTrial(manufacturer, device, hardware, api);
+    }
+
+    static boolean vivoX300ProTrial() {
+        return vivoX300ProTrial(android.os.Build.MANUFACTURER, android.os.Build.DEVICE,
+                android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
+    }
+
+    static boolean vivoX300ProTrial(String manufacturer, String device, String hardware, int api) {
+        return api >= 35 && "vivo".equalsIgnoreCase(manufacturer)
+                && "mt6993".equalsIgnoreCase(hardware)
+                && device != null && device.matches("(?i)PD2502[A-Z]*");
     }
 
     static boolean findX6ProUidTrial(String manufacturer, String model, String device, int api) {
@@ -118,6 +150,10 @@ final class NfcFirmwareProfiles {
             source = "Redmi Note 13 Pro 5G (garnet) OS3.0.303.0.WNREUXM and OS3.0.304.0.WNRMIXM / NQNfcNci";
             finding = "NXP setConfig can return 255 after a file change. Restart checks the caller UID "
                     + "against the NFC service package. Raw commands are forwarded. Reader result unverified.";
+        } else if (ARISTOTLE_NFC_APK.equals(sha256)) {
+            source = "Xiaomi 13T (aristotle) OS4.0.2.0.XMFEUXM / NQNfcNci";
+            finding = "ANDROID_OEM_NO_OP: emulateNfcATag checks permission and returns 0 without applying the UID. "
+                    + "The service forwards Raw commands. UID writes and reader behavior need verification.";
         } else if ("6888e64fdde8c0cd5bd84d8f27c9e1b60c14c4c693f56a9c93d5dd7b434a37e4".equals(sha256)) {
             source = "POCO F7 Pro (zorn) OS4.0.4.0.XOKMIXM / NQNfcNci";
             finding = "ANDROID_OEM_NO_OP: emulateNfcATag only logs and returns 0. Raw controller behavior unverified.";

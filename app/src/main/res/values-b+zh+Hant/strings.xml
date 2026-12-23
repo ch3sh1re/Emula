@@ -152,6 +152,7 @@
     <string name="enable_nfc_first">請先開啟 NFC。</string>
     <string name="no_compatible_nfc_interface">找不到支援 UID 模擬的介面。</string>
     <string name="raw_commands_unsupported">此版本的 NFC 服務無法將 Raw 指令傳送至控制器。使用此韌體時，Emula 無法在 Raw 模式下啟用 UID。</string>
+    <string name="raw_uid_rejected">NFC 控制器拒絕變更 UID。Emula 已確認原本的 NFC 設定維持不變。</string>
     <string name="nfc_activation_failed">無法啟用卡片</string>
     <string name="nfc_failure_support_message">UID 模擬取決於手機型號和韌體。請開啟「NFC 診斷」並將報告寄至 %1$s，協助我們調查。\n\n請說明發生的狀況，如知道讀卡機型號，也請一併提供。</string>
     <string name="nfc_deactivation_failed">無法停用卡片</string>
@@ -211,9 +212,16 @@
     <string name="editor_sak_invalid">請輸入兩位十六進位數字作為 SAK，或留空以自動設定。</string>
     <string name="card_sak_requires_raw">此 NFC 模式不支援自訂 SAK。請清空 SAK 欄位以使用自動設定。</string>
     <string name="diagnostics_sapphiren_st_hint">這支手機在 Raw 模式下不會使用 ST 啟用服務。若要試用 ST，請關閉 Raw 模式並輕觸卡片。</string>
+    <string name="uid_reader_check_title">檢查 UID</string>
+    <string name="uid_reader_check_message">Android 已接受要求，但 NFC 設定中的 UID 與您選取的不同。</string>
+    <string name="uid_keep_active">保持卡片啟用</string>
+    <string name="uid_keep_active_hint">請用外部讀卡機檢查 UID。Emula 會再次讀取 NFC 設定，不會變更設定。</string>
+    <string name="uid_allow_raw">允許使用 Raw 模式重試</string>
+    <string name="uid_allow_raw_hint">如果 UID 仍然不同，Emula 會停止 Android 模擬，並嘗試只變更 UID。若成功，在此韌體上，所有 SAK 設為自動的卡片都會自動重試。您可以在選單中關閉此功能。</string>
     <string name="uid_retry_message">Android 回報成功，但 UID 不符。若讀卡機運作正常，請按「取消」以保持卡片啟用。否則，Emula 會再次檢查，停止 Android 模擬，並嘗試只變更 UID。成功後，在此韌體上，所有 SAK 設為自動的卡片只要再次確認 UID 不符，Emula 就會自動重試。您可以在選單中關閉此功能。</string>
     <string name="allow_uid_retry">允許並試用</string>
     <string name="forget_uid_retry">關閉 UID 自動重試</string>
     <string name="uid_retry_forgotten">下次 UID 不符時，Emula 會再次詢問。</string>
     <string name="editor_random_uid">此 UID 可能是隨機產生的。請移開標籤後再次掃描。</string>
+    <string name="uid_restart_required">請重新啟動手機一次，以檢查先前的 UID 記錄。接著開啟 NFC，遠離卡片與讀卡機，再開啟 Emula。</string>
 </resources>

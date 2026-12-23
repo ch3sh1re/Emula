@@ -162,13 +162,28 @@ final class PhoneNfcRuntime {
         if (rawApi && uidOnly && OnePlusLegacyRecovery.isNord5Stock(android.os.Build.FINGERPRINT)) {
             recovery += "\nOnePlus Nord 5 Raw activation candidate: UID_ONLY";
         }
-        if (rawApi && NfcFirmwareProfiles.findX6ProUidTrial()) {
+        if (rawApi && NfcFirmwareProfiles.foregroundUidTrial()) {
             uidOnly = !legacy.getBoolean("pending_restore", false)
                     || legacy.getBoolean("uid_only_session", false);
-            recovery += "\nOPPO Find X6 Pro Raw activation candidate: UID_ONLY (experimental)";
+            String model = "vivo".equalsIgnoreCase(android.os.Build.MANUFACTURER)
+                    ? "vivo X300 Pro" : "OPPO Find X6 Pro";
+            recovery += "\n" + model + " Raw activation candidate: UID_ONLY (experimental)";
+        }
+        String uidMethod = "DISCOVERY_TECHNOLOGY";
+        if (rawApi && NfcFirmwareProfiles.aristotleUidTrial()) {
+            uidOnly = !legacy.getBoolean("pending_restore", false)
+                    || legacy.getBoolean("uid_only_session", false);
+            if (activity != null) uidMethod = LegacyNfcController.pollingMethod(activity);
+            recovery += "\nXiaomi 13T Raw activation candidate: UID_ONLY (experimental)";
+            recovery += AristotleUidRecovery.status(legacy, android.os.Build.FINGERPRINT);
+        }
+        if (rawApi && uidOnly && activity != null && NfcFirmwareProfiles.vivoX300ProTrial()) {
+            LegacyNfcController.PollingControl control = PhoneNfcBackend.uidPolling(context, legacy)
+                    .resolve(android.nfc.NfcAdapter.getDefaultAdapter(context), activity, null);
+            uidMethod = control == null ? "UNAVAILABLE" : control.method;
         }
         return "Polling method (foreground): " + (!rawApi || activity == null ? "UNAVAILABLE"
-                : uidOnly ? "DISCOVERY_TECHNOLOGY" : LegacyNfcController.pollingMethod(activity))
+                : uidOnly ? uidMethod : LegacyNfcController.pollingMethod(activity))
                 + "\nPolling method (background): " + (!rawApi || uidOnly ? "UNAVAILABLE"
                 : LegacyNfcController.pollingMethod(context)) + recovery;
     }
@@ -359,6 +374,8 @@ final class PhoneNfcRuntime {
                 case NO_NFC: case UNSUPPORTED: resource = R.string.no_compatible_nfc_interface; break;
                 case SAK_UNAVAILABLE: resource = R.string.card_sak_requires_raw; break;
                 case RAW_SERVICE_UNSUPPORTED: resource = R.string.raw_commands_unsupported; break;
+                case UID_REJECTED: resource = R.string.raw_uid_rejected; break;
+                case UID_RESTART_REQUIRED: resource = R.string.uid_restart_required; break;
                 case DISABLED: resource = R.string.enable_nfc_first; break;
                 case PERMISSION: resource = R.string.permission_required; break;
                 case CONSENT: case POCO_TRIAL_CONSENT: resource = R.string.background_approve_in_app; break;

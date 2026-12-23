@@ -123,6 +123,22 @@ final class AppDialogs {
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
     }
 
+    static Dialog uidRetry(Activity activity, Runnable keepAndroid, Runnable retry) {
+        Builder dialog = new Builder(activity);
+        if (keepAndroid != null) {
+            return dialog.setTitle(R.string.uid_reader_check_title)
+                    .setMessage(R.string.uid_reader_check_message)
+                    .addChoice(R.string.uid_keep_active, R.string.uid_keep_active_hint, false, keepAndroid)
+                    .addChoice(R.string.uid_allow_raw, R.string.uid_allow_raw_hint, false, retry)
+                    .create();
+        }
+        return dialog.setTitle(R.string.experimental_raw_dialog_title)
+                .setMessage(R.string.uid_retry_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.allow_uid_retry, (dialogInterface, which) -> retry.run())
+                .create();
+    }
+
     static final class Builder {
         private final Activity activity;
         private CharSequence title;

@@ -38,7 +38,10 @@ final class NfcStackDiagnostics {
 
     static boolean reviewedOemIsNoOp(Context context) {
         boolean vivo = targetsVivoX200ProTrial();
-        long size = vivo ? NfcFirmwareProfiles.VIVO_X200_PRO_NFC_APK_BYTES : xiaomiServiceBytes();
+        // Keep the normal Android UID retry available on unreviewed 13T services.
+        long size = vivo ? NfcFirmwareProfiles.VIVO_X200_PRO_NFC_APK_BYTES
+                : NfcFirmwareProfiles.aristotleUidTrial() ? NfcFirmwareProfiles.ARISTOTLE_NFC_APK_BYTES
+                : xiaomiServiceBytes();
         if (size == 0) return false;
         try {
             ApplicationInfo app = context.getPackageManager().getApplicationInfo("com.android.nfc", 0);

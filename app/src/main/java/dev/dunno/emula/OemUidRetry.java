@@ -39,6 +39,7 @@ final class OemUidRetry {
     final String cardId;
     private final byte[] requested;
     private final byte[] observed;
+    private final long firstReadNanos = System.nanoTime();
 
     private OemUidRetry(SavedCard card, OemOperationReport report, byte[] uid) {
         activation = report;
@@ -59,31 +60,35 @@ final class OemUidRetry {
         return uid == null || Arrays.equals(uid, card.uid) ? null : new OemUidRetry(card, report, uid);
     }
 
+    boolean isCurrent(SavedCard card, String activeId, OemOperationReport current) {
+        return activation == current && eligible(card, activeId, current) && cardId.equals(card.id)
+                && Arrays.equals(requested, card.uid);
+    }
+
     boolean stillApplies(SavedCard card, String activeId, OemOperationReport current,
             LegacyNfcDiagnostics.ProbeResult second) {
-        return activation == current && eligible(card, activeId, current) && cardId.equals(card.id)
-                && Arrays.equals(requested, card.uid) && Arrays.equals(observed, completeUid(second))
+        return isCurrent(card, activeId, current) && Arrays.equals(observed, completeUid(second))
                 && LegacyNfcController.uidSnapshotEquals(activation.androidReadback.configuration, second.configuration);
+    }
+
+    // Keep this separate from the initial profile comparison and from external reader evidence.
+    void recordRecheck(LegacyNfcDiagnostics.ProbeResult second, boolean keepAndroid) {
+        byte[] uid = completeUid(second);
+        String outcome = uid == null ? "UNAVAILABLE"
+                : Arrays.equals(uid, requested) ? "UID_MATCH"
+                : Arrays.equals(uid, observed) ? "UNCHANGED_MISMATCH" : "CHANGED_MISMATCH";
+        long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - firstReadNanos);
+        activation.androidUidRecheck = outcome + " (" + (keepAndroid ? "KEEP_ANDROID" : "BEFORE_RAW_RETRY")
+                + ", " + elapsed + " ms after first read)";
     }
 
     static byte[] completeUid(LegacyNfcDiagnostics.ProbeResult probe) {
         if (probe == null || probe.report == null || !"OK".equals(probe.report.result)) return null;
-        return validatedUid(probe.configuration);
+        return LegacyNfcController.validatedSnapshotUid(probe.configuration);
     }
 
     static boolean validBaseline(Map<Integer, byte[]> values, byte[] target) {
-        byte[] uid = validatedUid(values);
+        byte[] uid = LegacyNfcController.validatedSnapshotUid(values);
         return uid != null && !Arrays.equals(uid, target);
-    }
-
-    private static byte[] validatedUid(Map<Integer, byte[]> values) {
-        if (!LegacyNfcController.isCompleteExperimentalSnapshot(values) || values.get(0x59) == null) return null;
-        // Historic bytes (0x59) may be empty. The other non-UID fields are single octets.
-        if (values.size() != 7 || values.get(0x59).length > 15) return null;
-        for (int id : new int[] {0x30, 0x31, 0x32, 0x58, 0x85}) {
-            if (values.get(id).length != 1) return null;
-        }
-        byte[] uid = values.get(0x33);
-        return uid != null && UidCodec.isSupportedLength(uid.length) ? uid : null;
     }
 }

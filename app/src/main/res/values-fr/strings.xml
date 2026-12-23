@@ -154,6 +154,7 @@
     <string name="enable_nfc_first">Activez d’abord le NFC.</string>
     <string name="no_compatible_nfc_interface">Aucune interface compatible avec l’émulation d’UID.</string>
     <string name="raw_commands_unsupported">Cette version du service NFC ne transmet pas les commandes Raw au contrôleur. Emula ne peut pas activer d’UID en mode Raw avec ce micrologiciel.</string>
+    <string name="raw_uid_rejected">Le contrôleur NFC a refusé la modification de l’UID. Emula a vérifié que les paramètres NFC d’origine sont toujours en place.</string>
     <string name="nfc_activation_failed">Échec de l’activation</string>
     <string name="nfc_failure_support_message">L’émulation d’UID dépend du téléphone et du micrologiciel. Pour faciliter l’analyse, ouvrez Diagnostic NFC et envoyez le rapport à %1$s.\n\nDécrivez le problème et précisez le modèle du lecteur si vous le connaissez.</string>
     <string name="nfc_deactivation_failed">Échec de la désactivation</string>
@@ -213,9 +214,16 @@
     <string name="editor_sak_invalid">Saisissez deux chiffres hexadécimaux pour le SAK ou laissez le champ vide pour le mode Auto.</string>
     <string name="card_sak_requires_raw">Ce mode NFC ne prend pas en charge un SAK personnalisé. Videz le champ SAK pour revenir au mode Auto.</string>
     <string name="diagnostics_sapphiren_st_hint">Sur ce téléphone, le mode Raw ignore le service d’activation ST. Pour essayer ST, désactivez le mode Raw et touchez la carte.</string>
+    <string name="uid_reader_check_title">Vérifiez l’UID</string>
+    <string name="uid_reader_check_message">Android a accepté la demande, mais l’UID des paramètres NFC diffère de celui que vous avez choisi.</string>
+    <string name="uid_keep_active">Garder la carte active</string>
+    <string name="uid_keep_active_hint">Vérifiez l’UID avec un lecteur externe. Emula relira les paramètres NFC sans les modifier.</string>
+    <string name="uid_allow_raw">Autoriser un essai en mode Raw</string>
+    <string name="uid_allow_raw_hint">Si l’UID diffère toujours, Emula arrêtera l’émulation Android et tentera de modifier uniquement l’UID. En cas de succès, les essais seront automatiques pour toutes les cartes avec SAK automatique sur ce micrologiciel. Vous pouvez les désactiver dans le menu.</string>
     <string name="uid_retry_message">Android signale un succès, mais l’UID diffère. Si le lecteur fonctionne, annulez pour garder la carte active. Sinon, Emula vérifiera à nouveau, arrêtera l’émulation Android et tentera de modifier uniquement l’UID. Après un succès, Emula le fera automatiquement si l’écart se confirme, pour toutes les cartes avec SAK auto sur ce micrologiciel. Vous pouvez désactiver cette option dans le menu.</string>
     <string name="allow_uid_retry">Autoriser et essayer</string>
     <string name="forget_uid_retry">Désactiver le nouvel essai automatique de l’UID</string>
     <string name="uid_retry_forgotten">Emula demandera de nouveau votre accord si l’UID diffère.</string>
     <string name="editor_random_uid">Ce UID peut être aléatoire. Éloignez le tag et relisez-le.</string>
+    <string name="uid_restart_required">Pour vérifier l’ancien enregistrement de l’UID, redémarrez votre téléphone une fois. Ouvrez ensuite Emula avec le NFC activé, à distance des cartes et des lecteurs.</string>
 </resources>

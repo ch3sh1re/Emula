@@ -19,6 +19,8 @@ class UidRetrySessionTest {
     private var paused = false
     private var live: Map<Int, ByteArray> = baseline
     private var changeOnPause: Map<Int, ByteArray>? = null
+    private var secondRead: Map<Int, ByteArray>? = null
+    private val reads = mutableListOf<String>()
     private val writes = mutableListOf<ByteArray>()
     private val polling = object : LegacyNfcController.PollingControl("test") {
         override fun pause() {
@@ -31,6 +33,8 @@ class UidRetrySessionTest {
         override fun readConfiguration(ids: IntArray, r: RawOperationReport, op: Operation,
                 candidate: Candidate, stage: String): Map<Int, ByteArray> {
             assertEquals(baseline.keys, ids.toSet())
+            reads.add(stage)
+            if (stage == "CONFIRM_ORIGINAL_UID") return secondRead ?: live
             return live
         }
         override fun setConfig(payload: ByteArray, r: RawOperationReport, op: Operation,
@@ -55,6 +59,55 @@ class UidRetrySessionTest {
         assertFalse(UidRetrySession.attemptedSet(report))
         assertTrue(writes.isEmpty())
         assertFalse(paused)
+    }
+
+    private fun recover(r: RawOperationReport, original: Map<Int, ByteArray> = baseline) =
+        LegacyNfcController.restoreUidSnapshot(
+            LegacyNfcController.UidRetryGuard(io, original, target, false, {}, true),
+            polling, r, original, { fail("unexpected SET") }, true)
+
+    @Test fun startupCanRetireOnlyTheUidAfterTwoIdenticalCompleteReads() {
+        val r = RawOperationReport(Operation.STARTUP_PENDING_RESTORE)
+        val original = baseline + (0x33 to byteArrayOf(4, 5, 6, 7, 8, 9, 10))
+        live = original + (0x58 to byteArrayOf(0x40)) + (0x59 to byteArrayOf(1))
+        recover(r, original)
+        assertEquals(listOf("CHECK_ORIGINAL_CONFIG", "CONFIRM_ORIGINAL_UID"), reads)
+        assertEquals("ORIGINAL_UID_CONFIRMED_OTHER_SETTINGS_CHANGED", r.result)
+        assertTrue(r.notes.first().contains("UID=ORIGINAL, other fields differing from baseline=0x58, 0x59"))
+        assertFalse(r.notes.joinToString().contains("04 05 06 07"))
+        assertTrue(writes.isEmpty())
+        assertNull(r.pauseSucceeded)
+        assertNull(r.resumeSucceeded)
+    }
+
+    @Test fun driftDuringRecheckOrInvalidReadKeepsTheGuardInPlace() {
+        live = baseline + (0x58 to byteArrayOf(0x40))
+        for (next in listOf(baseline, live - 0x59, live + (0x33 to foreign), live + (0x33 to target),
+                live + (0x59 to ByteArray(16)), live + (0x31 to ByteArray(0)))) {
+            secondRead = next
+            val r = RawOperationReport(Operation.STARTUP_PENDING_RESTORE)
+            assertThrows(IllegalStateException::class.java) { recover(r) }
+            assertEquals("UID_RETRY_CONFIG_CHANGED", r.result)
+            assertNull(r.pauseSucceeded)
+        }
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun exactOriginalUidRequiredAndStopRollbackAndOtherDevicesStayStrict() {
+        val startup = Operation.STARTUP_PENDING_RESTORE
+        live = baseline + (0x58 to byteArrayOf(0x40))
+        for (op in listOf(Operation.DEACTIVATE, Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE))
+            assertThrows(IllegalStateException::class.java) { recover(RawOperationReport(op)) }
+        assertThrows(IllegalStateException::class.java) { restore(RawOperationReport(startup)) }
+        val other = RawOperationReport(startup)
+        assertThrows(IllegalStateException::class.java) { recover(other, baseline + (0x33 to foreign)) }
+        assertTrue(other.notes.single().contains("UID=OTHER"))
+        live = active + (0x32 to byteArrayOf(8))
+        val selected = RawOperationReport(startup)
+        assertThrows(IllegalStateException::class.java) { recover(selected) }
+        assertTrue(selected.notes.single().contains("UID=TARGET, other fields differing from baseline=0x32"))
+        assertFalse("CONFIRM_ORIGINAL_UID" in reads)
+        assertTrue(writes.isEmpty())
     }
 
     @Test fun driftDuringPauseAbortsBothDirectionsAndResumesPolling() {

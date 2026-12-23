@@ -134,4 +134,44 @@ class OemUidRetryTest {
         assertFalse(offer.stillApplies(card, null, current, probe()))
         assertFalse(offer.stillApplies(SavedCard("a", "Test", marker), "a", current, probe()))
     }
+
+    @Test fun keepAndroidRecordsOnlyTheUidComparisonAndRetainsItAfterStop() {
+        val current = report().apply { androidReadbackStatus = "MISMATCH" }
+        val offer = OemUidRetry.offer(card, card.id, current)!!
+        val history = PhoneActivationEvidence.capture(null, null, current, null, true)!!
+        assertTrue(offer.isCurrent(card, card.id, current))
+        assertFalse(offer.isCurrent(card, null, current))
+        assertFalse(offer.isCurrent(card, card.id, report()))
+        assertFalse(offer.isCurrent(SavedCard("a", "Changed", marker), card.id, current))
+        assertFalse(offer.isCurrent(SavedCard("a", "Manual", card.uid, sak = 8), card.id, current))
+        val stop = OemOperationReport(OemOperationReport.Operation.DEACTIVATE)
+        offer.recordRecheck(probe(card.uid), true)
+        val summary = current.androidUidRecheck
+        assertTrue(summary.matches(Regex("UID_MATCH \\(KEEP_ANDROID, [0-9]+ ms after first read\\)")))
+        assertTrue(history.formatRetained(stop, null, true).contains("Android UID recheck: $summary"))
+        assertTrue(history.formatRetained(stop, null, false).contains(summary))
+        assertEquals("MISMATCH", current.androidReadbackStatus)
+        assertArrayEquals(marker, current.androidReadback.configuration[0x33])
+        assertNull(history.currentOemUidFinding(false, stop, probe().configuration))
+        val text = NfcDiagnosticAssessment.format(true, true, true, true, false, stop, null,
+            probe().report, null, false, history)
+        assertTrue(text.contains("External reader: not verified"))
+        assertTrue(text.contains("initial mismatch, UID recheck=$summary"))
+    }
+
+    @Test fun repeatedMismatchAndUnavailableRechecksDoNotImplyAReaderResult() {
+        for ((second, expected) in listOf(
+            probe() to "UNCHANGED_MISMATCH",
+            probe(byteArrayOf(5, 6, 7, 8)) to "CHANGED_MISMATCH",
+            probe(missing = 0x59) to "UNAVAILABLE",
+            probe(result = "FAILED") to "UNAVAILABLE",
+            null to "UNAVAILABLE"
+        )) {
+            val current = report()
+            val offer = OemUidRetry.offer(card, card.id, current)!!
+            offer.recordRecheck(second, false)
+            assertTrue(current.androidUidRecheck.startsWith("$expected (BEFORE_RAW_RETRY, "))
+            assertEquals(expected == "UNCHANGED_MISMATCH", offer.stillApplies(card, card.id, current, second))
+        }
+    }
 }

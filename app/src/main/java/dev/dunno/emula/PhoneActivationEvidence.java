@@ -58,7 +58,7 @@ final class PhoneActivationEvidence {
         return text.toString();
     }
 
-    private boolean currentAndroid(boolean active, OemOperationReport latestOem) {
+    boolean currentAndroid(boolean active, OemOperationReport latestOem) {
         return active && completed && raw == null && oem != null && oem == latestOem
                 && oem.isCompletedAndroidCall() && oem.uid != null;
     }

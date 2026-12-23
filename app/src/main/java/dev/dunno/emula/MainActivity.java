@@ -2230,22 +2230,22 @@ public final class MainActivity extends Activity {
 
     private void offerUidRetry(OemUidRetry offer, String progressText) {
         if (nfcConsentDialog != null) return;
-        nfcConsentDialog = new AppDialogs.Builder(this)
-                .setTitle(R.string.experimental_raw_dialog_title)
-                .setMessage(getString(R.string.uid_retry_message))
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.allow_uid_retry, (dialog, which) ->
-                        runNfcWork(true, progressText, state -> {
-                            if (state.backend instanceof PhoneNfcBackend phone) {
-                                phone.confirmAndroidUidRetry(state.selected(offer.cardId), offer);
-                            }
-                            return null;
-                        }, (ignored, failure) -> {
-                            renderCards();
-                            if (failure != null) showNfcFailure(failure, false);
-                            else showIdleStatus();
-                        }))
-                .create();
+        Runnable keepAndroid = !NfcFirmwareProfiles.vivoX300ProTrial() ? null : () ->
+                nfc.submit(true, state -> {
+                    if (state.backend instanceof PhoneNfcBackend phone) phone.keepAndroidForReader(offer);
+                    return null;
+                }, null);
+        nfcConsentDialog = AppDialogs.uidRetry(this, keepAndroid, () ->
+                runNfcWork(true, progressText, state -> {
+                    if (state.backend instanceof PhoneNfcBackend phone) {
+                        phone.confirmAndroidUidRetry(state.selected(offer.cardId), offer);
+                    }
+                    return null;
+                }, (ignored, failure) -> {
+                    renderCards();
+                    if (failure != null) showNfcFailure(failure, false);
+                    else showIdleStatus();
+                }));
         nfcConsentDialog.setOnDismissListener(dialog -> nfcConsentDialog = null);
         nfcConsentDialog.show();
     }
@@ -2261,7 +2261,10 @@ public final class MainActivity extends Activity {
         String message = PhoneNfcRuntime.message(this, failure);
         setStatus(message);
         if (editorMessage != null) setEditorMessage(message, true);
-        if (failure instanceof PhoneNfcSession.Failure
+        if (failure instanceof PhoneNfcSession.Failure issue
+                && issue.reason == PhoneNfcSession.Reason.UID_REJECTED) {
+            showNfcSupportDialog(R.string.nfc_activation_failed, message);
+        } else if (failure instanceof PhoneNfcSession.Failure
                 && ((PhoneNfcSession.Failure) failure).reason == PhoneNfcSession.Reason.FAILED) {
             if (deactivating) showErrorSnackbar(R.string.nfc_deactivation_failed);
             else showNfcSupportDialog(R.string.nfc_activation_failed);
@@ -2329,8 +2332,11 @@ public final class MainActivity extends Activity {
     }
 
     private void showNfcSupportDialog(int titleResource) {
+        showNfcSupportDialog(titleResource, OnePlusRecoveryGuidance.rawModeHint(this));
+    }
+
+    private void showNfcSupportDialog(int titleResource, String guidance) {
         if (isFinishing() || isDestroyed()) return;
-        String guidance = OnePlusRecoveryGuidance.rawModeHint(this);
         String support = getString(R.string.nfc_failure_support_message,
                 getString(R.string.diagnostics_email_address));
         new AppDialogs.Builder(this)

@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NfcFirmwareProfilesTest {
+    @Test fun aristotleUidTrialIsHardwareScopedAndOnlyReviewedServiceSkipsOem() {
+        for (api in 35..37) assertTrue(NfcFirmwareProfiles.aristotleUidTrial("Xiaomi", "aristotle", "MT6895", api))
+        assertFalse(NfcFirmwareProfiles.aristotleUidTrial("Xiaomi", "aristotle", "mt6895", 34))
+        assertFalse(NfcFirmwareProfiles.aristotleUidTrial("Xiaomi", "aristotle", "qcom", 37))
+        assertFalse(NfcFirmwareProfiles.aristotleUidTrial("Xiaomi", "other", "mt6895", 37))
+        assertFalse(NfcFirmwareProfiles.aristotleUidTrial("other", "aristotle", "mt6895", 37))
+        val hash = "ce3dbef06706ecca1277e4e98e6905ec5aa307425d2cac4c841bf707b20926b4"
+        assertTrue(NfcFirmwareProfiles.xiaomiOemIsNoOp("aristotle", hash))
+        assertFalse(NfcFirmwareProfiles.xiaomiOemIsNoOp("warhol", hash))
+        assertFalse(NfcFirmwareProfiles.xiaomiOemIsNoOp("aristotle", hash.dropLast(1) + "0"))
+        assertTrue(NfcFirmwareProfiles.describe(hash).contains("Xiaomi 13T"))
+        assertTrue(NfcFirmwareProfiles.describe(hash).contains("ANDROID_OEM_NO_OP"))
+        assertFalse(RawNfcDeviceCatalog.isSupported("Xiaomi", "2306EPN60G"))
+    }
+
     @Test fun nothingServiceIdentificationIsIndependentOfTrialEligibility() {
         val hash = "5a28b40259ca5469ab2d85254c3d0676b30b7e46ebefbaef4df7996b0d88c5ed"
         val description = NfcFirmwareProfiles.describe(hash)
@@ -43,6 +58,32 @@ class NfcFirmwareProfilesTest {
             assertEquals("flags=$flags", expected, NfcActivationPolicy.miniUidPath(
                 flags and 1 != 0, flags and 2 != 0, flags and 4 != 0, flags and 8 != 0))
         }
+    }
+
+    @Test fun x300ProUsesForegroundDiscoveryWithoutChangingOemPriorityOrRawConsent() {
+        for (api in 35..37) {
+            for ((model, device) in listOf("V2502DA" to "PD2502", "V2502A" to "PD2502",
+                    "V2514" to "PD2502F", "future" to "pd2502xy")) {
+                assertTrue(NfcFirmwareProfiles.foregroundUidTrial("VIVO", model, device, "MT6993", api))
+                assertTrue(NfcFirmwareProfiles.vivoX300ProTrial("VIVO", device, "MT6993", api))
+                assertFalse(RawNfcDeviceCatalog.isSupported("vivo", model))
+                assertFalse(NfcFirmwareProfiles.targetsVivoX200ProTrial("vivo", model, device, api))
+            }
+            assertTrue(NfcFirmwareProfiles.foregroundUidTrial("oppo", "PGEM10", "OP528BL1", "qcom", api))
+            assertFalse(NfcFirmwareProfiles.vivoX300ProTrial("oppo", "OP528BL1", "qcom", api))
+        }
+        fun trial(brand: String? = "vivo", device: String? = "PD2502", hardware: String? = "mt6993",
+                  api: Int = 37) = NfcFirmwareProfiles.foregroundUidTrial(brand, "V2502DA", device, hardware, api)
+        assertFalse(trial(api = 34))
+        assertFalse(trial(brand = "other"))
+        assertFalse(trial(device = "PD2509"))
+        assertFalse(trial(device = "PD25020"))
+        assertFalse(trial(device = null))
+        assertFalse(trial(hardware = "mt6991"))
+        assertFalse(trial(hardware = null))
+        assertEquals(NfcActivationPolicy.Path.OEM, NfcActivationPolicy.choose(true, true, true, false, false, false))
+        assertEquals(NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW,
+            NfcActivationPolicy.choose(true, true, true, false, true, false))
     }
 
     @Test fun miniUidTrialRequiresMatchingHardwareAndExistingRawConsent() {
