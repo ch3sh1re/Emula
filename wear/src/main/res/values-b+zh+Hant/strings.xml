@@ -72,6 +72,10 @@
     <string name="controls">輕觸卡片即可開始或停止模擬。長按可編輯。向左滑動並在震動後放開，即可開啟刪除確認視窗。</string>
     <string name="support_scope">適用於 Android 15 以上手錶的實驗性功能。部分手錶在每個韌體版本首次啟用時會要求您同意。外部讀卡機已確認 Samsung SM-L355F 和 Pixel Watch 3（luna）可透過原廠 API 使用 4 位元組 UID。</string>
     <string name="diagnostics">診斷</string>
+    <string name="nfc_profile_button">設定檔：%1$s</string>
+    <string name="nfc_profile_default">預設</string>
+    <string name="nfc_profile_mifare">相容於 MIFARE（04 00 / 28）</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP 類型 4A（06 0C / 20）</string>
     <string name="prepare_report">建立報告</string>
     <string name="experimental_nfc">實驗性 NFC</string>
     <string name="experimental_nfc_note">要試用其他模擬方式嗎？尚未驗證此韌體的相容性。Emula 會儲存原始 NFC 設定並在停止時還原。若還原失敗，請先輕觸「還原 NFC」，再使用其他 NFC 應用程式。更新韌體後需重新同意。</string>

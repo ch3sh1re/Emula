@@ -72,6 +72,10 @@
     <string name="controls">Торкніться картки для запуску або зупинки. Утримуйте для редагування. Щоб видалити, проведіть ліворуч і відпустіть після вібрації. З’явиться запит на підтвердження.</string>
     <string name="support_scope">Експериментальна функція для годинників з Android 15 і новіших версій. На деяких годинниках під час першої активації після оновлення прошивки потрібна ваша згода. Зчитувачі підтвердили UID завдовжки 4 байти через API виробника на Samsung SM-L355F і Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Діагностика</string>
+    <string name="nfc_profile_button">Профіль: %1$s</string>
+    <string name="nfc_profile_default">За замовчуванням</string>
+    <string name="nfc_profile_mifare">Сумісний із MIFARE (04 00 / 28)</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP Type 4A (06 0C / 20)</string>
     <string name="prepare_report">Створити звіт</string>
     <string name="experimental_nfc">Пробний режим NFC</string>
     <string name="experimental_nfc_note">Спробувати інший спосіб емуляції? Сумісність із цією прошивкою не перевірено. Emula збереже налаштування NFC й відновить їх після зупинки. Якщо це не вдасться, натисніть «Відновити NFC», перш ніж відкривати інші застосунки NFC. Після оновлення прошивки знову знадобиться згода.</string>

@@ -64,6 +64,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         return manualSak.pending() || (pocoTms != null && pocoTms.hasOriginal())
                 || legacy.getBoolean("pending_restore", false)
                 || SamsungHostRouting.hasPendingRestore(context)
+                || OemNfcController.hasPendingDeactivation(context)
                 || MotorolaStNfcController.hasPendingRestore(context)
                 || OppoNxpRawController.hasPendingRestore(context)
                 || OnePlusRawRecovery.hasPendingRestore(context)
@@ -240,7 +241,11 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             if (!recoveryPending()) return true;
         }
         boolean rawPending = legacy.getBoolean("pending_restore", false);
-        if (rawPending || SamsungHostRouting.hasPendingRestore(context)) {
+        boolean samsungRoutingPending = SamsungHostRouting.hasPendingRestore(context);
+        // Only the OEM interface can retry its own deactivation, even if Raw mode is selected now.
+        boolean oemDeactivationPending = OemNfcController.hasPendingDeactivation(context);
+        if (rawPending || (samsungRoutingPending && !oemDeactivationPending && (settings.getBoolean("force_raw_mode", false)
+                || !OemNfcController.isUidEmulationSupported(context)))) {
             requireReady();
             boolean unverified = legacy.getBoolean("pending_unverified", false);
             if (rawPending && (!LegacyNfcDiagnostics.isRawNciApiAvailable(context) || (!unverified
@@ -249,6 +254,16 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
             }
             rawChange(null, RawOperationReport.Operation.STARTUP_PENDING_RESTORE, unverified, false);
             return true;
+        }
+        if (samsungRoutingPending || oemDeactivationPending) {
+            requireReady();
+            try {
+                OemNfcController.restoreDefaults(context, OemOperationReport.Operation.STARTUP_RESTORE);
+                saveLegacy(false, false, null, false, false);
+                return true;
+            } catch (Throwable error) {
+                throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.FAILED, false, error);
+            }
         }
         if (OppoNxpRawController.hasPendingRestore(context)) {
             requireReady();
@@ -376,7 +391,9 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         // Restoration remains available even when an initial experimental activation failed
         // before firmware consent could be remembered.
         if (card == null && (legacy.getBoolean("pending_restore", false)
-                || SamsungHostRouting.hasPendingRestore(context))) {
+                || (SamsungHostRouting.hasPendingRestore(context)
+                        && (settings.getBoolean("force_raw_mode", false)
+                                || !OemNfcController.isUidEmulationSupported(context))))) {
             rawChange(null, RawOperationReport.Operation.DEACTIVATE,
                     legacy.getBoolean("pending_unverified", false), false);
             return;
@@ -504,6 +521,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         } catch (Throwable error) {
             OemOperationReport report = OemNfcController.getLastOperationReport();
             OemOperationReport st = report == null ? null : report.stAttempt == null ? report : report.stAttempt;
+            if (report != null && report.endedAndroidProfile()) CardSession.clearActiveCard();
             if (st != null && st.path == OemOperationReport.Path.ST_VENDOR_HCE) CardSession.clearActiveCard();
             if (st != null && (st.path == OemOperationReport.Path.MOTOROLA_ST_VENDOR_HCE
                     || st.path == OemOperationReport.Path.HONOR_ST_VENDOR_HCE)

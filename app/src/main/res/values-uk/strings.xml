@@ -58,6 +58,16 @@
     <string name="menu_edit">Змінити</string>
     <string name="menu_delete">Видалити</string>
     <string name="menu_raw_mode">Режим Raw</string>
+    <string name="menu_nfc_profile">Профіль NFC</string>
+    <string name="nfc_profile_dialog_title">Профіль зчитувача NFC</string>
+    <string name="nfc_profile_dialog_message">Параметри ATQA та SAK для зчитувачів. Змінюйте профіль, лише якщо зчитувач не приймає картку зі стандартними налаштуваннями.</string>
+    <string name="nfc_profile_selected_format">%1$s (вибрано)</string>
+    <string name="nfc_profile_default">За замовчуванням (авто)</string>
+    <string name="nfc_profile_default_desc">Стандартний профіль пристрою</string>
+    <string name="nfc_profile_mifare">Сумісний із MIFARE (04 00 / 28)</string>
+    <string name="nfc_profile_mifare_desc">Для зчитувачів MIFARE та SOYAL</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP Type 4A (06 0C / 20)</string>
+    <string name="nfc_profile_iso_dep_desc">Стандартний профіль Type 4A з Android CTS</string>
     <string name="menu_nfc_diagnostics">Діагностика NFC</string>
     <string name="menu_language">Мова</string>
     <string name="language_settings_unavailable">Змініть мову застосунку в системних налаштуваннях.</string>

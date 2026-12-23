@@ -42,7 +42,8 @@ final class CardSakSessionChecks {
         try {
             store.edit().putString("original", ORIGINAL).putString("requested", REQUESTED)
                     .putString("firmware", "same-build").putBoolean("disabled", false).commit();
-            CardSakSession session = new CardSakSession(store, "same-build", OemNfcController.resolveProfile("samsung", false), controller);
+            CardSakSession session = new CardSakSession(store, "same-build",
+                    () -> OemNfcController.resolveProfile("samsung", false), controller);
             controller.current.put(0x32, new byte[]{0x24});
             try {
                 session.change(null, OemOperationReport.Operation.STARTUP_RESTORE);

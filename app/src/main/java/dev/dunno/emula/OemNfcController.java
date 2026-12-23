@@ -1,6 +1,7 @@
 package dev.dunno.emula;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.nfc.NfcAdapter;
 import android.os.Build;
@@ -21,15 +22,28 @@ final class OemNfcController {
             (byte) 0x20, PIXEL_PROFILE.rats);
     private static final EmulationProfile CTS_TYPE_4A_PROFILE = new EmulationProfile(
             "cts-type-4a", (byte) 0x06, (byte) 0x0C, (byte) 0x20, (byte) 0x40);
+    private static final EmulationProfile MIFARE_ISO_DEP_PROFILE = new EmulationProfile(
+            "mifare-iso-dep", (byte) 0x04, (byte) 0x00, (byte) 0x28, (byte) 0x40);
     // The Dell CV3 stopped reporting a card despite two matching readbacks. Use
     // single-bit SDD for the four-byte trial, keeping ISO-DEP and RATS unchanged.
     private static final EmulationProfile NOTHING_TYPE_4A_PROFILE = new EmulationProfile(
             "nothing-type-4a (trial)", (byte) 0x04, (byte) 0x00,
             CTS_TYPE_4A_PROFILE.selInfo, CTS_TYPE_4A_PROFILE.rats);
 
+    private static final String PENDING_DEACTIVATION = "pending_deactivation";
+
     private static volatile OemOperationReport lastOperationReport;
 
     private OemNfcController() {}
+
+    /** A failed rollback can leave the new profile in the controller with its routes restored. */
+    static boolean hasPendingDeactivation(Context context) {
+        return recovery(context).getBoolean(PENDING_DEACTIVATION, false);
+    }
+
+    private static SharedPreferences recovery(Context context) {
+        return context.getSharedPreferences("android_oem_recovery", Context.MODE_PRIVATE);
+    }
 
     /**
      * Checks the API itself rather than SDK_INT: Android 16 QPR2 still reports API level 36,
@@ -211,10 +225,32 @@ final class OemNfcController {
                 if (onePlusAccessDenied) throw new OnePlusFallbackException(describe(unavailable));
                 throw unavailable;
             }
-            EmulationProfile profile = automaticProfile(Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
+            EmulationProfile automatic = automaticProfile(Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
                     Build.VERSION.SDK_INT, context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH),
                     enable, uid.length);
-            applyAndroidProfile(api, uid, enable, profile, null, report);
+            EmulationProfile profile = applyProfileOverride(automatic, NfcProfileOverride.read(context));
+            if (enable) {
+                applyAndroidProfile(api, uid, true, profile, null, report);
+                try {
+                    SamsungHostRouting.activate(context, adapter, report);
+                } catch (Throwable routingFailure) {
+                    final EmulationApi activeApi = api;
+                    OemOperationReport rollback = new OemOperationReport(OemOperationReport.Operation.DEACTIVATE);
+                    rollBackActivation(recovery(context), report, routingFailure,
+                            () -> applyAndroidProfile(activeApi, uid, false, profile, null, rollback),
+                            () -> SamsungHostRouting.restore(context, adapter, rollback, () -> null));
+                    report.notes.addAll(rollback.notes);
+                    throw routingFailure;
+                }
+            } else {
+                final EmulationApi activeApi = api;
+                final OemOperationReport activeReport = report;
+                SamsungHostRouting.restore(context, adapter, activeReport, () -> {
+                    applyAndroidProfile(activeApi, uid, false, profile, null, activeReport);
+                    clearPendingDeactivation(recovery(context));
+                    return null;
+                });
+            }
         } catch (Throwable failure) {
             report.failure = describe(failure);
             if (report.path == OemOperationReport.Path.ST_VENDOR_HCE && !"FAILED".equals(report.stage)) {
@@ -223,6 +259,45 @@ final class OemNfcController {
             report.stage = "FAILED";
             throw asException(failure);
         }
+    }
+
+    interface RollbackStep { void run() throws Exception; }
+
+    /** Runs both steps even if one fails. Each keeps its own recovery record until it succeeds. */
+    static void rollBackActivation(SharedPreferences recovery, OemOperationReport report,
+            Throwable cause, RollbackStep disableProfile, RollbackStep restoreRoutes) {
+        report.rollbackAttempted = true;
+        report.result = null;
+        // Record the attempt first so that a retry also survives the end of the process.
+        if (!recovery.edit().putBoolean(PENDING_DEACTIVATION, true).commit()) {
+            report.notes.add("Could not save the pending NFC-A deactivation.");
+        }
+        String profileFailure = rollBack(disableProfile, cause);
+        if (profileFailure == null) clearPendingDeactivation(recovery);
+        String routeFailure = rollBack(restoreRoutes, cause);
+        report.rollbackProfile = profileFailure == null ? "OK" : "FAILED";
+        report.rollbackRoutes = routeFailure == null ? "OK" : "FAILED";
+        report.rollbackSucceeded = profileFailure == null && routeFailure == null;
+        if (profileFailure != null && routeFailure != null) {
+            report.rollbackFailure = profileFailure + "; " + routeFailure;
+        } else {
+            report.rollbackFailure = profileFailure != null ? profileFailure : routeFailure;
+        }
+    }
+
+    private static String rollBack(RollbackStep step, Throwable cause) {
+        try {
+            step.run();
+            return null;
+        } catch (Throwable failure) {
+            cause.addSuppressed(failure);
+            return describe(failure);
+        }
+    }
+
+    private static void clearPendingDeactivation(SharedPreferences recovery) {
+        // If this is not stored, the next start only repeats the deactivation.
+        if (recovery.contains(PENDING_DEACTIVATION)) recovery.edit().clear().commit();
     }
 
     static void applyAndroidProfile(Context context, byte[] uid, boolean enable,
@@ -298,6 +373,17 @@ final class OemNfcController {
             return NOTHING_TYPE_4A_PROFILE;
         }
         return resolveProfile(manufacturer, watch);
+    }
+
+    static EmulationProfile applyProfileOverride(EmulationProfile automatic, String override) {
+        String normalized = NfcProfileOverride.normalize(override);
+        if (NfcProfileOverride.MIFARE_ISO_DEP.equals(normalized)) {
+            return MIFARE_ISO_DEP_PROFILE;
+        }
+        if (NfcProfileOverride.CTS_TYPE_4A.equals(normalized)) {
+            return CTS_TYPE_4A_PROFILE;
+        }
+        return automatic;
     }
 
     static EmulationProfile resolveProfile(String manufacturer, boolean watch) {

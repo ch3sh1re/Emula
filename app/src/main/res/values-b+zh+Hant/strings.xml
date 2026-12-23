@@ -58,6 +58,16 @@
     <string name="menu_edit">編輯</string>
     <string name="menu_delete">刪除</string>
     <string name="menu_raw_mode">Raw 模式</string>
+    <string name="menu_nfc_profile">NFC 設定檔</string>
+    <string name="nfc_profile_dialog_title">NFC 讀卡機設定檔</string>
+    <string name="nfc_profile_dialog_message">選擇讀卡機使用的 ATQA 和 SAK 參數。只有在讀卡機無法接受使用預設設定檔的卡片時，才需要變更設定檔。</string>
+    <string name="nfc_profile_selected_format">%1$s（已選取）</string>
+    <string name="nfc_profile_default">預設（自動）</string>
+    <string name="nfc_profile_default_desc">使用裝置的標準設定檔</string>
+    <string name="nfc_profile_mifare">相容於 MIFARE（04 00 / 28）</string>
+    <string name="nfc_profile_mifare_desc">適用於 MIFARE 和 SOYAL 讀卡機</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP 類型 4A（06 0C / 20）</string>
+    <string name="nfc_profile_iso_dep_desc">Android CTS 標準類型 4A 設定檔</string>
     <string name="menu_nfc_diagnostics">NFC 診斷</string>
     <string name="menu_language">語言</string>
     <string name="language_settings_unavailable">請在系統設定中變更應用程式語言。</string>

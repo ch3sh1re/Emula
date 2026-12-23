@@ -58,6 +58,16 @@
     <string name="menu_edit">Bearbeiten</string>
     <string name="menu_delete">Löschen</string>
     <string name="menu_raw_mode">Raw-Modus</string>
+    <string name="menu_nfc_profile">NFC-Profil</string>
+    <string name="nfc_profile_dialog_title">Profil für NFC-Lesegeräte</string>
+    <string name="nfc_profile_dialog_message">Hier legen Sie ATQA und SAK fest. Ändern Sie das Profil nur, wenn das Lesegerät die Karte mit dem Standardprofil ablehnt.</string>
+    <string name="nfc_profile_selected_format">%1$s (ausgewählt)</string>
+    <string name="nfc_profile_default">Standard (automatisch)</string>
+    <string name="nfc_profile_default_desc">Standardprofil des Geräts verwenden</string>
+    <string name="nfc_profile_mifare">MIFARE-kompatibel (04 00 / 28)</string>
+    <string name="nfc_profile_mifare_desc">Für MIFARE- und SOYAL-Lesegeräte</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP Typ 4A (06 0C / 20)</string>
+    <string name="nfc_profile_iso_dep_desc">Standardprofil Typ 4A aus der Android CTS</string>
     <string name="menu_nfc_diagnostics">NFC-Diagnose</string>
     <string name="menu_language">Sprache</string>
     <string name="language_settings_unavailable">Ändern Sie die App-Sprache in den Systemeinstellungen.</string>
