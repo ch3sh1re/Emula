@@ -195,9 +195,13 @@ final class RawNciCodec {
                 throw new IllegalArgumentException(String.format(Locale.US,
                         "truncated value for parameter 0x%02X", id));
             }
+            if (values.containsKey(id)) {
+                throw new IllegalArgumentException(String.format(Locale.US, "duplicate parameter 0x%02X", id));
+            }
             values.put(id, Arrays.copyOfRange(response, offset, offset + length));
             offset += length;
         }
+        if (offset != response.length) throw new IllegalArgumentException("unexpected trailing GET_CONFIG data");
         return values;
     }
 

@@ -16,6 +16,8 @@ import android.os.LocaleList;
 import android.os.Parcel;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -128,6 +130,18 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
             check(row[2].equals(ui.getResources().getQuantityString(R.plurals.editor_uid_bytes, 4, 4))
                     && row[3].equals(ui.getResources().getQuantityString(R.plurals.editor_uid_bytes, 7, 7)),
                     "UID length labels for " + row[0]);
+            String hint = ui.getString(R.string.editor_read_card_hint);
+            int firstLength = hint.indexOf('4');
+            check(firstLength > 0 && hint.substring(0, firstLength).trim().matches(".*[:：]"),
+                    "UID length list punctuation for " + row[0]);
+            TextPaint paint = new TextPaint();
+            paint.setTextLocale(override.getLocales().get(0));
+            paint.setTextSize(13);
+            for (int width : new int[]{200, 236, 280, 320}) {
+                StaticLayout layout = StaticLayout.Builder.obtain(hint, 0, hint.length(), paint, width).build();
+                check(layout.getLineForOffset(firstLength) == layout.getLineForOffset(hint.length() - 1),
+                        "UID length list wraps for " + row[0] + " at width " + width);
+            }
             check("Check failed: test".equals(ReportLanguage.english(ui).getString(
                     R.string.diagnostics_failed, "test")), "English diagnostic for " + row[0]);
         }

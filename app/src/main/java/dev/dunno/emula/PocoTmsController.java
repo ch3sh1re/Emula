@@ -32,6 +32,17 @@ final class PocoTmsController implements PocoTmsSession.Journal {
 
     boolean hasOriginal() { return originalFile.getBaseFile().isFile(); }
 
+    static boolean keepRaw(boolean lapis, boolean pending, String previous, String firmware) {
+        return lapis && (pending || (previous != null && previous.equals(firmware)));
+    }
+
+    boolean keepRaw() {
+        return keepRaw(PocoTmsClient.lapis(),
+                context.getSharedPreferences("legacy_nfc", Context.MODE_PRIVATE).getBoolean("pending_restore", false),
+                context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+                        .getString("experimental_raw_fingerprint", null), Build.FINGERPRINT);
+    }
+
     void approveProfileTrial() {
         history.edit().putString("profile_trial_firmware", Build.FINGERPRINT).apply();
     }
@@ -68,7 +79,7 @@ final class PocoTmsController implements PocoTmsSession.Journal {
                 report.sak = new byte[] {0x20};
                 report.stage = "ACTIVATE";
                 boolean trialApproved = Build.FINGERPRINT.equals(history.getString("profile_trial_firmware", null));
-                session.activate(PocoTmsConfig.forCard(uid), trialApproved);
+                session.activate(PocoTmsConfig.forCard(uid), trialApproved, PocoTmsClient.lapis());
                 report.result = "TMS_CONFIG_READBACK_VERIFIED";
             }
             report.stage = "COMPLETE";

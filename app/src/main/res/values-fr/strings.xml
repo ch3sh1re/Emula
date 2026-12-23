@@ -126,7 +126,7 @@
     <string name="editor_uid_byte_hint">Octet %1$d</string>
     <string name="editor_uid_byte_number">Nº %1$d</string>
     <string name="editor_read_card">Lire la carte</string>
-    <string name="editor_read_card_hint">La lecture détecte automatiquement la longueur de l’UID (4, 7 ou 10 octets).</string>
+    <string name="editor_read_card_hint">À la lecture de la carte, Emula détecte la longueur de l’UID : 4, 7 ou 10 octets.</string>
     <string name="editor_hold_card">Approchez la carte du téléphone…</string>
     <string name="editor_hold_card_instruction">Placez la carte au dos du téléphone.</string>
     <string name="editor_name_required">Saisissez un nom de carte.</string>
@@ -135,7 +135,7 @@
     <string name="progress_disable_edited_card">Désactivation de la carte en cours de modification…</string>
     <string name="progress_disable_before_reading">Désactivation de la carte avant lecture…</string>
     <string name="editor_reader_failed">Impossible de lancer la lecture de la carte : %1$s</string>
-    <string name="editor_uid_length_error">Longueurs d’UID acceptées : 4, 7 ou 10 octets. Longueur reçue : %1$d.</string>
+    <string name="editor_uid_length_error">Longueurs d’UID acceptées : 4, 7 ou 10 octets. Longueur reçue : %1$d.</string>
     <string name="editor_uid_read">UID lu. Vérifiez les valeurs et enregistrez la carte.</string>
     <string name="progress_restore_standard_nfc">Rétablissement du NFC standard…</string>
     <string name="progress_activate_card">Activation de « %1$s »…</string>
@@ -200,4 +200,9 @@
     <string name="editor_sak_invalid">Saisissez deux chiffres hexadécimaux pour le SAK ou laissez le champ vide pour le mode Auto.</string>
     <string name="card_sak_requires_raw">Ce mode NFC ne prend pas en charge un SAK personnalisé. Videz le champ SAK pour revenir au mode Auto.</string>
     <string name="diagnostics_sapphiren_st_hint">Sur ce téléphone, le mode Raw ignore le service d’activation ST. Pour essayer ST, désactivez le mode Raw et touchez la carte.</string>
+    <string name="uid_retry_message">Android signale un succès, mais l’UID diffère. Si le lecteur fonctionne, annulez pour garder la carte active. Sinon, Emula vérifiera à nouveau, arrêtera l’émulation Android et tentera de modifier uniquement l’UID. Après un succès, Emula le fera automatiquement si l’écart se confirme, pour toutes les cartes avec SAK auto sur ce micrologiciel. Vous pouvez désactiver cette option dans le menu.</string>
+    <string name="allow_uid_retry">Autoriser et essayer</string>
+    <string name="forget_uid_retry">Désactiver le nouvel essai automatique de l’UID</string>
+    <string name="uid_retry_forgotten">Emula demandera de nouveau votre accord si l’UID diffère.</string>
+    <string name="editor_random_uid">Ce UID peut être aléatoire. Éloignez le tag et relisez-le.</string>
 </resources>

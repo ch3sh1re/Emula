@@ -249,6 +249,18 @@ class LegacyNfcControllerTest {
     }
 
     @Test
+    fun uidRecoveryAfterFirmwareChangeRequiresAllSevenFieldsIncludingEmptyHistoricalBytes() {
+        val saved = RawNciCodec.decodeConfiguration("85=01;30=04;31=00;32=20;33=08000000;58=40;59=")
+        val current = saved.mapValues { it.value.copyOf() }
+        assertTrue(LegacyNfcController.uidSnapshotEquals(saved, current))
+        for (id in saved.keys) {
+            assertFalse(LegacyNfcController.uidSnapshotEquals(saved, current - id))
+            assertFalse(LegacyNfcController.uidSnapshotEquals(saved - id, current - id))
+            assertFalse(LegacyNfcController.uidSnapshotEquals(saved, current + (id to byteArrayOf(2))))
+        }
+    }
+
+    @Test
     fun nothingReadOnlyReportAlreadyMatchesThePendingRestoreSnapshot() {
         // The six parameters in the 1.0.11 STARTUP_PENDING_RESTORE request.
         val saved = RawNciCodec.decodeConfiguration(

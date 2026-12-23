@@ -133,7 +133,7 @@
     <string name="editor_uid_byte_hint">Byte %1$d</string>
     <string name="editor_uid_byte_number">#%1$d</string>
     <string name="editor_read_card">Read from card</string>
-    <string name="editor_read_card_hint">Reading a card automatically selects its UID length: 4, 7 or 10 bytes.</string>
+    <string name="editor_read_card_hint">Reading a card automatically selects its UID length: 4, 7 or 10 bytes.</string>
     <string name="editor_hold_card">Hold card near phone…</string>
     <string name="editor_hold_card_instruction">Hold the card near the back of your phone.</string>
     <string name="editor_name_required">Enter a card name.</string>
@@ -142,7 +142,7 @@
     <string name="progress_disable_edited_card">Deactivating the card being edited…</string>
     <string name="progress_disable_before_reading">Deactivating card before reading…</string>
     <string name="editor_reader_failed">Could not start card reading: %1$s</string>
-    <string name="editor_uid_length_error">Supported UID lengths: 4, 7 or 10 bytes. Received: %1$d.</string>
+    <string name="editor_uid_length_error">Supported UID lengths: 4, 7 or 10 bytes. Received: %1$d.</string>
     <string name="editor_uid_read">UID read. Check the values and save the card.</string>
 
     <string name="progress_restore_standard_nfc">Restoring standard NFC…</string>
@@ -215,4 +215,9 @@
     <string name="editor_sak_invalid">Enter two HEX digits for SAK, or leave it empty for Auto.</string>
     <string name="card_sak_requires_raw">This NFC mode cannot apply a custom SAK. Clear the SAK field to use Auto.</string>
     <string name="diagnostics_sapphiren_st_hint">Raw mode bypasses the ST activation service on this phone. Turn off Raw mode and tap the card to try ST.</string>
+    <string name="uid_retry_message">Android reported success, but the UID differs. If the reader works, cancel to keep Android active. Otherwise, Emula will check again, stop Android emulation and try changing only the UID. After success, Emula will retry automatically on repeated mismatches for all Auto SAK cards on this firmware. You can turn this off in the menu.</string>
+    <string name="allow_uid_retry">Allow and try</string>
+    <string name="forget_uid_retry">Turn off automatic UID retry</string>
+    <string name="uid_retry_forgotten">Emula will ask before retrying the UID again.</string>
+    <string name="editor_random_uid">This UID may be random. Move the tag away and scan again.</string>
 </resources>

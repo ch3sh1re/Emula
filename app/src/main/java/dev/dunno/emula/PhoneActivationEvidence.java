@@ -5,6 +5,23 @@ import java.util.Map;
 
 /** Evidence from one card activation, accessed on the phone NFC worker. */
 final class PhoneActivationEvidence {
+    /** A single worker action can stop OEM before its Raw attempt starts. */
+    static final class Attempt {
+        private final OemOperationReport previousOem = OemNfcController.getLastOperationReport();
+        private final RawOperationReport previousRaw = LegacyNfcController.getLastOperationReport();
+        private OemOperationReport beforeStop;
+
+        void retainBeforeStop(OemOperationReport activation) {
+            beforeStop = activation;
+        }
+
+        PhoneActivationEvidence finish(boolean completed) {
+            return capture(previousOem, previousRaw,
+                    beforeStop != null ? beforeStop : OemNfcController.getLastOperationReport(),
+                    LegacyNfcController.getLastOperationReport(), completed);
+        }
+    }
+
     private final OemOperationReport oem;
     private final RawOperationReport raw;
     private final boolean completed;
@@ -26,9 +43,13 @@ final class PhoneActivationEvidence {
         return oem == null && raw == null ? null : new PhoneActivationEvidence(oem, raw, completed);
     }
 
+    OemOperationReport retainedOem(OemOperationReport latestOem) {
+        return oem == latestOem ? null : oem;
+    }
+
     String formatRetained(OemOperationReport latestOem, RawOperationReport latestRaw, boolean detailed) {
         StringBuilder text = new StringBuilder();
-        if (oem != null && oem != latestOem) {
+        if (retainedOem(latestOem) != null) {
             text.append("\n\n").append(oem.format(detailed, "MOST RECENT CARD ACTIVATION (OEM)"));
         }
         if (raw != null && raw != latestRaw) {
@@ -37,12 +58,18 @@ final class PhoneActivationEvidence {
         return text.toString();
     }
 
+    private boolean currentAndroid(boolean active, OemOperationReport latestOem) {
+        return active && completed && raw == null && oem != null && oem == latestOem
+                && oem.isCompletedAndroidCall() && oem.uid != null;
+    }
+
+    OemOperationReport matchedAndroid(boolean active, OemOperationReport latestOem) {
+        return currentAndroid(active, latestOem) && "MATCH".equals(oem.androidReadbackStatus) ? oem : null;
+    }
+
     String currentOemUidFinding(boolean active, OemOperationReport latestOem,
             Map<Integer, byte[]> configuration) {
-        if (!active || !completed || raw != null || oem == null || oem != latestOem
-                || !oem.isCompletedAndroidCall() || oem.uid == null) {
-            return null;
-        }
+        if (!currentAndroid(active, latestOem)) return null;
         byte[] observed = configuration.get(0x33);
         if (observed == null) return "OEM_UID_READBACK_UNAVAILABLE";
         return Arrays.equals(oem.uid, observed) ? "OEM_UID_MATCH_READER_REQUIRED" : "OEM_UID_MISMATCH";

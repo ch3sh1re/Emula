@@ -124,7 +124,7 @@
     <string name="editor_uid_byte_hint">第 %1$d 個位元組</string>
     <string name="editor_uid_byte_number">#%1$d</string>
     <string name="editor_read_card">讀取卡片</string>
-    <string name="editor_read_card_hint">讀取卡片時會自動判斷 UID 長度（4、7 或 10 個位元組）。</string>
+    <string name="editor_read_card_hint">讀取卡片時會自動判斷 UID 長度：4、&#x2060;7 或 10 位&#x2060;元&#x2060;組。</string>
     <string name="editor_hold_card">請將卡片靠近手機…</string>
     <string name="editor_hold_card_instruction">請將卡片貼近手機背面。</string>
     <string name="editor_name_required">請輸入卡片名稱。</string>
@@ -133,7 +133,7 @@
     <string name="progress_disable_edited_card">正在停用編輯中的卡片…</string>
     <string name="progress_disable_before_reading">讀取前正在停用卡片…</string>
     <string name="editor_reader_failed">無法開始讀取卡片：%1$s</string>
-    <string name="editor_uid_length_error">UID 長度須為 4、7 或 10 個位元組，實際讀到 %1$d 個。</string>
+    <string name="editor_uid_length_error">支援的 UID 長度：4、&#x2060;7 或 10 位&#x2060;元&#x2060;組。讀取到的長度：%1$d 位元組。</string>
     <string name="editor_uid_read">已讀取 UID。請確認數值後儲存卡片。</string>
     <string name="progress_restore_standard_nfc">正在還原標準 NFC…</string>
     <string name="progress_activate_card">正在啟用「%1$s」…</string>
@@ -198,4 +198,9 @@
     <string name="editor_sak_invalid">請輸入兩位十六進位數字作為 SAK，或留空以自動設定。</string>
     <string name="card_sak_requires_raw">此 NFC 模式不支援自訂 SAK。請清空 SAK 欄位以使用自動設定。</string>
     <string name="diagnostics_sapphiren_st_hint">這支手機在 Raw 模式下不會使用 ST 啟用服務。若要試用 ST，請關閉 Raw 模式並輕觸卡片。</string>
+    <string name="uid_retry_message">Android 回報成功，但 UID 不符。若讀卡機運作正常，請按「取消」以保持卡片啟用。否則，Emula 會再次檢查，停止 Android 模擬，並嘗試只變更 UID。成功後，在此韌體上，所有 SAK 設為自動的卡片只要再次確認 UID 不符，Emula 就會自動重試。您可以在選單中關閉此功能。</string>
+    <string name="allow_uid_retry">允許並試用</string>
+    <string name="forget_uid_retry">關閉 UID 自動重試</string>
+    <string name="uid_retry_forgotten">下次 UID 不符時，Emula 會再次詢問。</string>
+    <string name="editor_random_uid">此 UID 可能是隨機產生的。請移開標籤後再次掃描。</string>
 </resources>

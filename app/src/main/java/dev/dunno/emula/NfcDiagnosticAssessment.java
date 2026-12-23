@@ -20,14 +20,25 @@ final class NfcDiagnosticAssessment {
 
     static String format(boolean nfcEnabled, boolean permission, boolean oemApi, boolean rawApi,
             boolean recoveryPending, OemOperationReport oem,
-            RawOperationReport raw, RawOperationReport probe, String probeFailure) {
+            RawOperationReport raw, RawOperationReport probe, String probeFailure,
+            boolean active, PhoneActivationEvidence activation) {
         StringBuilder text = new StringBuilder("EMULATION ASSESSMENT\n");
         text.append(prerequisites(nfcEnabled, permission, oemApi, rawApi, recoveryPending)
                 .format("Current prerequisites"));
         text.append(assessOem(oem, oemApi).format("Last OEM operation"));
         text.append(assessRaw(raw).format("Last raw operation"));
+        if (activation != null) {
+            OemOperationReport previous = activation.retainedOem(oem);
+            if (previous != null) {
+                text.append(assessOem(previous, oemApi).format("Most recent card activation (OEM)"));
+            }
+        }
         text.append(assessProbe(probe, probeFailure).format("Current read-only probe"));
+        if (!active && probe != null && "OK".equals(probe.result)) {
+            text.append("Probe scope: No card active in Emula. This sample cannot verify a previous activation.\n");
+        }
         text.append("External reader: not verified");
+        text.append("\nEmula shows a card active: ").append(active ? "yes" : "no");
         return text.toString();
     }
 
@@ -61,6 +72,9 @@ final class NfcDiagnosticAssessment {
         if (report.path == OemOperationReport.Path.POCO_TMS_HCE && "COMPLETE".equals(report.stage)
                 && report.operation != OemOperationReport.Operation.ACTIVATE && "ORIGINAL_CONFIG_VERIFIED".equals(report.result)) {
             return new Finding("OEM_RESTORE_VERIFIED", scope);
+        }
+        if (report.operation == OemOperationReport.Operation.DEACTIVATE && report.isCompletedAndroidCall()) {
+            return new Finding("OEM_DEACTIVATION_ACCEPTED", scope + "; Android service status=0");
         }
         if (report.operation == OemOperationReport.Operation.ACTIVATE && "COMPLETE".equals(report.stage)) {
             if (report.path == OemOperationReport.Path.ST_VENDOR_HCE

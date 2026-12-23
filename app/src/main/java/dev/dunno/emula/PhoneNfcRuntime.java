@@ -32,6 +32,7 @@ final class PhoneNfcRuntime {
     private Object uiOwner;
     private BooleanSupplier uiBlocked;
     final NfcUiContext<android.app.Activity> pollingUi = new NfcUiContext<>();
+    private final OnePlusForegroundListen<android.app.Activity> foregroundListen;
 
     static synchronized PhoneNfcRuntime get(Context context) {
         if (instance == null) instance = new PhoneNfcRuntime(context);
@@ -40,13 +41,15 @@ final class PhoneNfcRuntime {
 
     PhoneNfcRuntime(Context context, PhoneNfcSession.Backend backend) {
         this.context = context.getApplicationContext();
+        foregroundListen = null;
         pocoTms = null;
         session = new PhoneNfcSession(backend);
     }
 
     private PhoneNfcRuntime(Context context) {
         this.context = context.getApplicationContext();
-        pocoTms = PocoTmsClient.targets(android.os.Build.MANUFACTURER, android.os.Build.DEVICE)
+        foregroundListen = OnePlusForegroundListen.forPhone();
+        pocoTms = PocoTmsClient.targets()
                 ? new PocoTmsController(this.context, PocoTmsClient::connect) : null;
         session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms));
     }
@@ -85,19 +88,40 @@ final class PhoneNfcRuntime {
     boolean activeOrRecovery() { return session.backend.activeId() != null || session.backend.recoveryPending(); }
     void addListener(Runnable listener) { listeners.add(listener); }
     void removeListener(Runnable listener) { listeners.remove(listener); }
-    void setReaderBusy(boolean busy) { readerBusy = busy; }
+    void setReaderBusy(boolean busy) {
+        readerBusy = busy;
+        if (busy && foregroundListen != null) foregroundListen.release();
+    }
     void attachUi(Object owner, BooleanSupplier blocked) {
+        if (foregroundListen != null) foregroundListen.release();
         uiOwner = owner;
         uiBlocked = blocked;
         if (owner instanceof android.app.Activity) pollingUi.attach((android.app.Activity) owner);
     }
     void detachUi(Object owner) {
+        if (uiOwner == owner && foregroundListen != null) foregroundListen.release();
         if (uiOwner == owner) { uiOwner = null; uiBlocked = null; readerBusy = false; }
         if (owner instanceof android.app.Activity) pollingUi.detach((android.app.Activity) owner);
     }
-    void resumeUi(android.app.Activity owner) { pollingUi.resume(owner); }
-    void pauseUi(android.app.Activity owner) { pollingUi.pause(owner); }
-    void focusUi(android.app.Activity owner, boolean focused) { pollingUi.focus(owner, focused); }
+    void resumeUi(android.app.Activity owner) {
+        pollingUi.resume(owner);
+        updateForegroundListen();
+    }
+    void pauseUi(android.app.Activity owner) {
+        pollingUi.pause(owner);
+        if (uiOwner == owner && foregroundListen != null) foregroundListen.release();
+    }
+    void focusUi(android.app.Activity owner, boolean focused) {
+        pollingUi.focus(owner, focused);
+        if (focused) updateForegroundListen();
+    }
+
+    private void updateForegroundListen() {
+        if (foregroundListen == null || readerBusy || isBusy()) return;
+        if (session.backend instanceof PhoneNfcBackend phone) {
+            foregroundListen.update(pollingUi, phone.foregroundListenActivation());
+        }
+    }
 
     String pollingCapabilities(boolean rawApi) {
         android.app.Activity activity = pollingUi.attached();
@@ -195,7 +219,11 @@ final class PhoneNfcRuntime {
     private void pump() {
         if (running) return;
         Job<?> job = queue.peek();
-        if (job == null) { notifyState(); return; }
+        if (job == null) {
+            updateForegroundListen();
+            notifyState();
+            return;
+        }
         if ((job.hardware && readerBusy) || (job.quick && uiBlocked != null && uiBlocked.getAsBoolean())) {
             queue.remove();
             job.finish(null, new PhoneNfcSession.Failure(PhoneNfcSession.Reason.BUSY));
@@ -218,6 +246,8 @@ final class PhoneNfcRuntime {
             return;
         }
         queue.remove();
+        // Raw polling and the foreground trial use the same Activity discovery slot.
+        if (job.hardware && foregroundListen != null) foregroundListen.release();
         running = true;
         notifyState();
         worker.execute(() -> {

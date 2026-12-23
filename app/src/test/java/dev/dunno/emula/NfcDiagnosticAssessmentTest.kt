@@ -34,13 +34,66 @@ class NfcDiagnosticAssessmentTest {
         val probe = RawOperationReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).apply { result = "FAILED" }
         request(probe, 3, 0, "GET_CONFIG")
         assertEquals("RAW_FRAMEWORK_FAILED_WITH_RESPONSE", NfcDiagnosticAssessment.assessProbe(probe, null).code)
-        val text = NfcDiagnosticAssessment.format(true, true, false, true, false, null, null, probe, null)
+        val text = NfcDiagnosticAssessment.format(true, true, false, true, false, null, null,
+            probe, null, false, null)
+        assertFalse(text.contains("Probe scope:"))
         assertTrue(text.contains("RAW_FRAMEWORK_FAILED_WITH_RESPONSE"))
         assertTrue(text.contains("framework FAILED; controller OK"))
         assertTrue(text.contains("Last raw operation: RAW_NOT_TESTED"))
         assertTrue(text.contains("External reader: not verified"))
         assertFalse(text.contains("Next:"))
         assertFalse(text.contains("Checks:"))
+    }
+
+    @Test
+    fun stopDoesNotReplaceActivationOrVerifyItWithAnIdleSample() {
+        val start = OemOperationReport(OemOperationReport.Operation.ACTIVATE).apply {
+            path = OemOperationReport.Path.ANDROID_OEM_EXTENSION
+            stage = "COMPLETE"
+            androidStatus = 0
+            result = "SUCCESS"
+        }
+        val stop = OemOperationReport(OemOperationReport.Operation.DEACTIVATE).apply {
+            path = start.path
+            stage = "COMPLETE"
+            androidStatus = 0
+            result = "SUCCESS"
+        }
+        val history = PhoneActivationEvidence.capture(null, null, start, null, true)
+        val probe = RawOperationReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).apply { result = "OK" }
+        val stopped = NfcDiagnosticAssessment.format(true, true, true, true, false, stop, null,
+            probe, null, false, history)
+        assertTrue(stopped.contains("Last OEM operation: OEM_DEACTIVATION_ACCEPTED"))
+        assertTrue(stopped.contains("Most recent card activation (OEM): OEM_ACCEPTED_READER_REQUIRED"))
+        assertTrue(stopped.contains("Probe scope: No card active in Emula"))
+        assertTrue(stopped.contains("External reader: not verified"))
+        assertFalse(stopped.contains("OEM_ACTIVATION_NOT_ESTABLISHED"))
+        assertFalse(stopped.contains("OEM_RESTORE_VERIFIED"))
+        val active = NfcDiagnosticAssessment.format(true, true, true, true, false, start, null,
+            probe, null, true, history)
+        assertFalse(active.contains("Probe scope:"))
+        assertFalse(active.contains("Most recent card activation"))
+        assertTrue(active.contains("Emula shows a card active: yes"))
+    }
+
+    @Test
+    fun onlyACompletedAndroidStopWithZeroStatusCanBeAccepted() {
+        val stop = OemOperationReport(OemOperationReport.Operation.DEACTIVATE).apply {
+            path = OemOperationReport.Path.ANDROID_OEM_EXTENSION
+            stage = "COMPLETE"
+        }
+        fun code() = NfcDiagnosticAssessment.assessOem(stop, true).code
+        assertNotEquals("OEM_DEACTIVATION_ACCEPTED", code())
+        stop.androidStatus = 1
+        assertNotEquals("OEM_DEACTIVATION_ACCEPTED", code())
+        stop.androidStatus = 0
+        stop.stage = "FAILED"
+        assertNotEquals("OEM_DEACTIVATION_ACCEPTED", code())
+        stop.stage = "COMPLETE"
+        stop.failure = "service error"
+        assertEquals("OEM_OPERATION_FAILED", code())
+        stop.rollbackFailure = "rollback error"
+        assertEquals("OEM_RECOVERY_FAILED", code())
     }
 
     @Test

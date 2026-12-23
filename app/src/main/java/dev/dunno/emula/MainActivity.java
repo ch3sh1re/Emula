@@ -108,6 +108,7 @@ public final class MainActivity extends Activity {
     private static final int MENU_SEND_WATCH = 12;
     private static final int MENU_WATCH_REPORT = 13;
     private static final int MENU_LANGUAGE = 14;
+    private static final int MENU_FORGET_UID_RETRY = 15;
     private static final long NFC_PROGRESS_STATUS_DELAY_MILLIS = 300;
     private static final long PERMISSION_CHECK_INTERVAL_MILLIS = 1_000;
     private static final long SNACKBAR_DURATION_MILLIS = 2_600;
@@ -219,6 +220,16 @@ public final class MainActivity extends Activity {
                         && getWindow().getDecorView().hasWindowFocus();
             }
             @Override public void toggle(SavedCard card) { toggleCard(card); }
+            @Override public void stopUidRetry(String id) {
+                runNfcWork(true, getString(R.string.progress_restore_standard_nfc),
+                        state -> state.stopUidRetry(id), (stopped, failure) -> {
+                            if (failure != null) showNfcFailure(failure, true);
+                            else if (Boolean.TRUE.equals(stopped)) {
+                                showIdleStatus();
+                                showSnackbar(R.string.standard_nfc_restored);
+                            }
+                        });
+            }
             @Override public void message(int resource) { showSnackbar(resource); }
             @Override public Dialog chooseCard(List<SavedCard> cards, String selectedId,
                     String query, Consumer<String> queryChanged,
@@ -1065,7 +1076,7 @@ public final class MainActivity extends Activity {
         boolean modernApi = !rawTrial && OemNfcController.isUidEmulationSupported(this);
         boolean rawAvailable = rawTrial || LegacyNfcController.isExperimentalAvailable(this)
                 || XiaomiNfcController.isTargetDevice() || XiaomiNfcController.hasPendingRestore(this);
-        if (NfcStackDiagnostics.xiaomiRawCandidate()
+        if (NfcStackDiagnostics.xiaomiRawCandidate() || PocoTmsClient.lapis()
                 || MotorolaStNfcController.isTargetDevice() || MotorolaStNfcController.isRawModeTarget()
                 || MotorolaStNfcController.hasPendingRestore(this) || HonorStNfcController.isTargetDevice()
                 || HonorStNfcController.hasPendingRestore(this) || StPhoneNfcController.targets()) {
@@ -1090,6 +1101,10 @@ public final class MainActivity extends Activity {
                     || (XiaomiNfcController.isTargetDevice() && CardSession.getActiveCardId() != null)) {
                 rawMode.setEnabled(false);
             }
+        }
+        SharedPreferences settings = getSharedPreferences(APP_PREFS, MODE_PRIVATE);
+        if (OemUidRetry.hasConsent(settings, Build.FINGERPRINT)) {
+            popup.getMenu().add(Menu.NONE, MENU_FORGET_UID_RETRY, Menu.NONE, R.string.forget_uid_retry);
         }
         popup.getMenu().add(
                 Menu.NONE, MENU_NFC_DIAGNOSTICS, Menu.NONE, R.string.menu_nfc_diagnostics);
@@ -1117,6 +1132,9 @@ public final class MainActivity extends Activity {
                 } else {
                     confirmRawModeEnable();
                 }
+            } else if (item.getItemId() == MENU_FORGET_UID_RETRY) {
+                OemUidRetry.forgetConsent(settings);
+                showSnackbar(R.string.uid_retry_forgotten);
             } else if (item.getItemId() == MENU_NFC_DIAGNOSTICS) {
                 showNfcDiagnostics();
             } else if (item.getItemId() == MENU_IMPORT_CSV) {
@@ -1276,8 +1294,7 @@ public final class MainActivity extends Activity {
                 String assessment = NfcDiagnosticAssessment.format(enabled, permission, usableOem,
                         rawApi && !stack.rawCommandsUnsupported(),
                         !active && state.backend.recoveryPending(), lastOem, lastRaw,
-                        probe == null ? null : probe.report, probeFailure)
-                        + "\nEmula shows a card active: " + (active ? "yes" : "no");
+                        probe == null ? null : probe.report, probeFailure, active, activation);
                 if (activation != null) {
                     String uidFinding = activation.currentOemUidFinding(
                             active, lastOem, probe == null ? Map.of() : probe.configuration);
@@ -1352,7 +1369,7 @@ public final class MainActivity extends Activity {
     private String pocoTmsRoute() {
         if (nfc.pocoTms == null) return null;
         if (nfc.pocoTms.hasOriginal()) return "POCO_TMS_HCE (session owns restoration)";
-        return isRawModeForced() ? null : "POCO_TMS_HCE (checked on card activation)";
+        return isRawModeForced() || nfc.pocoTms.keepRaw() ? null : "POCO_TMS_HCE (checked on card activation)";
     }
 
     private String diagnosticSummary(OemNfcController.Capabilities oemCapabilities,
@@ -2060,6 +2077,7 @@ public final class MainActivity extends Activity {
         if (!readerMode || !tagHandled.compareAndSet(false, true)) return;
         byte[] discovered = tag.getId();
         byte[] uid = discovered == null ? null : Arrays.copyOf(discovered, discovered.length);
+        String observation = discoveryDetails(tag);
         runOnUiThread(() -> {
             boolean fillEditor = readerForEditor;
             stopReaderMode();
@@ -2075,8 +2093,19 @@ public final class MainActivity extends Activity {
                         ? String.format(Locale.US, "%02X", uid[i] & 0xFF) : "");
             }
             performConfirmHaptic(editorDialog.getWindow().getDecorView());
-            setEditorMessage(R.string.editor_uid_read, false);
+            int hint = NfcAObservation.randomId(uid) ? R.string.editor_random_uid : R.string.editor_uid_read;
+            setEditorMessage(getString(hint) + observation, false);
         });
+    }
+
+    private static String discoveryDetails(Tag tag) {
+        try {
+            // Cached discovery data only. Keep the saved card's SAK choice independent.
+            android.nfc.tech.NfcA tech = android.nfc.tech.NfcA.get(tag);
+            return tech == null ? "" : NfcAObservation.details(tech.getAtqa(), tech.getSak());
+        } catch (RuntimeException unavailable) {
+            return ""; // An incomplete tech bundle must not break UID capture.
+        }
     }
 
     private void stopReaderMode() {
@@ -2122,8 +2151,10 @@ public final class MainActivity extends Activity {
             if (problem != null && !(confirmed && problem == PhoneNfcSession.Reason.CONSENT)) {
                 throw new PhoneNfcSession.Failure(problem);
             }
+            OemOperationReport previous = OemNfcController.getLastOperationReport();
             state.change(id, confirmed);
-            return null;
+            return current != null && !confirmed && state.backend instanceof PhoneNfcBackend phone
+                    ? phone.checkAndroidUid(current, previous) : null;
         }, (v, failure) -> {
             if (failure instanceof PhoneNfcSession.Failure
                     && ((PhoneNfcSession.Failure) failure).reason == PhoneNfcSession.Reason.CONSENT) {
@@ -2143,9 +2174,35 @@ public final class MainActivity extends Activity {
                     showSnackbar(active == null ? getString(R.string.standard_nfc_restored)
                             : getString(R.string.card_active, active.name));
                 }
-                requestNotificationPermissionIfNeeded();
+                if (v != null && resumed && CardSession.isActive(v.cardId)) {
+                    offerUidRetry(v, progressText);
+                } else {
+                    requestNotificationPermissionIfNeeded();
+                }
             }
         });
+    }
+
+    private void offerUidRetry(OemUidRetry offer, String progressText) {
+        if (nfcConsentDialog != null) return;
+        nfcConsentDialog = new AppDialogs.Builder(this)
+                .setTitle(R.string.experimental_raw_dialog_title)
+                .setMessage(getString(R.string.uid_retry_message))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.allow_uid_retry, (dialog, which) ->
+                        runNfcWork(true, progressText, state -> {
+                            if (state.backend instanceof PhoneNfcBackend phone) {
+                                phone.confirmAndroidUidRetry(state.selected(offer.cardId), offer);
+                            }
+                            return null;
+                        }, (ignored, failure) -> {
+                            renderCards();
+                            if (failure != null) showNfcFailure(failure, false);
+                            else showIdleStatus();
+                        }))
+                .create();
+        nfcConsentDialog.setOnDismissListener(dialog -> nfcConsentDialog = null);
+        nfcConsentDialog.show();
     }
 
     private void showNfcFailure(Throwable failure, boolean deactivating) {

@@ -25,7 +25,8 @@ import java.util.function.Predicate;
 final class BackgroundNfcChecks {
     private static final class Backend implements PhoneNfcSession.Backend {
         final List<SavedCard> cards;
-        volatile String active, last;
+        volatile String active, last, retryId;
+        public String pendingUidRetryId() { return retryId; }
         volatile boolean pending, fail, flagOnly;
         volatile int bootChecks;
         volatile int restores, writes;
@@ -49,6 +50,7 @@ final class BackgroundNfcChecks {
             writes++;
             if (fail) { pending = true; throw new IllegalStateException("Simulated restoration failure"); }
             active = card == null ? null : card.id;
+            if (card == null) retryId = null;
             pending = false;
             CardSession.setActiveCardId(active);
         }
@@ -105,7 +107,7 @@ final class BackgroundNfcChecks {
             context.startActivity(QuickAccess.launcherIntent(context, first.id));
             await(test, () -> first.id.equals(backend.active) && !runtime.isBusy(), "Router activation");
             check(routerOpened.get() == 1 && mainOpened.get() == 0, "Activation must not open MainActivity");
-            check(notification(context, 201) != null, "Active session must have a foreground notification");
+            await(test, () -> notification(context, 201) != null, "Active session must have a foreground notification");
             job(test, runtime, false, state -> { state.initialize(); return null; }, false);
             check(backend.restores == 1 && first.id.equals(backend.active), "Warm UI startup must retain activation");
             Activity main = test.startActivitySync(new android.content.Intent(context, MainActivity.class)
@@ -149,8 +151,12 @@ final class BackgroundNfcChecks {
                     "Background work must not reuse a destroyed Activity");
             await(test, main::isDestroyed, "Closing MainActivity");
 
+            await(test, () -> {
+                StatusBarNotification current = notification(context, 201);
+                return current != null && current.getNotification().actions != null
+                        && current.getNotification().actions.length == 1;
+            }, "Notification must offer stop");
             StatusBarNotification activeNotification = notification(context, 201);
-            check(activeNotification.getNotification().actions.length == 1, "Notification must offer stop");
             activeNotification.getNotification().actions[0].actionIntent.send();
             await(test, () -> backend.active == null && !runtime.isBusy() && !runtime.serviceRunning(),
                     "Notification stop and idle shutdown");
@@ -225,9 +231,39 @@ final class BackgroundNfcChecks {
             backend.fail = false;
             job(test, runtime, true, state -> { state.toggle(second.id); return null; }, false);
             check(backend.restores == 2 && second.id.equals(backend.active), "Next explicit action must restore before activation");
-            job(test, runtime, true, state -> { state.change(null, false); return null; }, false);
-            await(test, () -> !runtime.serviceRunning(), "Final service shutdown");
-            check(mainOpened.get() == 1, "Only the explicit test launch may open MainActivity");
+            check(mainOpened.get() == 1, "Ordinary background actions must not open MainActivity");
+            backend.retryId = "fake-uid-retry";
+            test.runOnMainSync(runtime::refresh);
+            await(test, () -> {
+                StatusBarNotification current = notification(context, 201);
+                return current != null && current.getNotification().actions != null
+                        && current.getNotification().actions.length == 1
+                        && current.getNotification().actions[0].actionIntent.isActivity();
+            }, "UID retry Stop must launch a foreground Activity");
+            // Simulate System UI retaining the old service action when the final update was dropped.
+            context.getSystemService(NotificationManager.class).notify(201, activeNotification.getNotification());
+            await(test, () -> {
+                StatusBarNotification current = notification(context, 201);
+                return current != null && current.getNotification().actions != null
+                        && current.getNotification().actions.length == 1
+                        && current.getNotification().actions[0].actionIntent.isForegroundService();
+            }, "Reproduce stale service Stop");
+            await(test, () -> {
+                StatusBarNotification current = notification(context, 201);
+                return current != null && current.getNotification().actions != null
+                        && current.getNotification().actions.length == 1
+                        && current.getNotification().actions[0].actionIntent.isActivity();
+            }, "Repair stale UID retry Stop");
+            int beforeRetryStop = backend.writes;
+            notification(context, 201).getNotification().actions[0].actionIntent.send(context, 0,
+                    null, null, null, null, android.app.ActivityOptions.makeBasic()
+                            .setPendingIntentBackgroundActivityStartMode(
+                                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle());
+            await(test, () -> mainOpened.get() == 2 && backend.active == null && !runtime.isBusy()
+                    && !runtime.serviceRunning(), "UID retry Stop opens Emula and restores the active session");
+            check(backend.writes == beforeRetryStop + 1, "Only one restoration after UID retry Stop");
+            test.runOnMainSync(() -> runtime.pollingUi.attached().finish());
+            await(test, () -> runtime.pollingUi.attached() == null, "Close UID retry Stop activity");
         } finally {
             PhoneNfcRuntime runtime = installed.get();
             if (runtime != null) {

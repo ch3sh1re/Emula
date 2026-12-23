@@ -125,7 +125,7 @@
     <string name="editor_uid_byte_hint">Byte %1$d</string>
     <string name="editor_uid_byte_number">#%1$d</string>
     <string name="editor_read_card">Karte lesen</string>
-    <string name="editor_read_card_hint">Beim Lesen wird die UID-Länge automatisch erkannt (4, 7 oder 10 Byte).</string>
+    <string name="editor_read_card_hint">Beim Lesen erkennt Emula die UID-Länge: 4, 7 oder 10 Byte.</string>
     <string name="editor_hold_card">Karte ans Smartphone halten…</string>
     <string name="editor_hold_card_instruction">Halten Sie die Karte an die Rückseite des Smartphones.</string>
     <string name="editor_name_required">Geben Sie einen Kartennamen ein.</string>
@@ -134,7 +134,7 @@
     <string name="progress_disable_edited_card">Bearbeitete Karte wird deaktiviert…</string>
     <string name="progress_disable_before_reading">Karte wird vor dem Lesen deaktiviert…</string>
     <string name="editor_reader_failed">Kartenleser konnte nicht gestartet werden: %1$s</string>
-    <string name="editor_uid_length_error">Zulässige UID-Längen: 4, 7 oder 10 Byte. Gelesen: %1$d.</string>
+    <string name="editor_uid_length_error">Zulässige UID-Längen: 4, 7 oder 10 Byte. Gelesen: %1$d.</string>
     <string name="editor_uid_read">UID gelesen. Prüfen Sie die Werte und speichern Sie die Karte.</string>
     <string name="progress_restore_standard_nfc">Standard-NFC wird wiederhergestellt…</string>
     <string name="progress_activate_card">„%1$s“ wird aktiviert…</string>
@@ -199,4 +199,9 @@
     <string name="editor_sak_invalid">Geben Sie zwei Hexadezimalziffern für SAK ein oder lassen Sie das Feld für Auto leer.</string>
     <string name="card_sak_requires_raw">Dieser NFC-Modus unterstützt keinen eigenen SAK-Wert. Leeren Sie das Feld SAK für Auto.</string>
     <string name="diagnostics_sapphiren_st_hint">Der Raw-Modus verwendet auf diesem Smartphone den ST-Dienst nicht. Um ST zu testen, deaktivieren Sie den Raw-Modus und tippen Sie auf die Karte.</string>
+    <string name="uid_retry_message">Android meldet Erfolg, aber die UID weicht ab. Wenn das Lesegerät funktioniert, bleibt die Karte mit „Abbrechen“ aktiv. Sonst prüft Emula erneut, beendet die Android-Emulation und versucht, nur die UID zu ändern. Nach Erfolg geschieht dies bei wiederholter Abweichung auf dieser Firmware für alle Karten mit automatischem SAK automatisch. Im Menü können Sie das abschalten.</string>
+    <string name="allow_uid_retry">Erlauben und testen</string>
+    <string name="forget_uid_retry">Automatischen UID-Versuch abschalten</string>
+    <string name="uid_retry_forgotten">Bei der nächsten UID-Abweichung fragt Emula erneut.</string>
+    <string name="editor_random_uid">Diese UID kann zufällig sein. Entferne den Tag und lies ihn erneut.</string>
 </resources>

@@ -6,6 +6,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class NfcActivationPolicyTest {
+    @Test fun zornTrialIsIndependentOfRegionalProduct() {
+        fun trial(api: Int, hardware: String = "qcom", device: String = "zorn") =
+            NfcFirmwareProfiles.zornTrial("Xiaomi", "24117RK2CG", device, hardware, api)
+        for (api in 35..37) assertTrue(trial(api))
+        assertFalse(trial(34))
+        assertFalse(trial(37, "mt6991"))
+        assertFalse(trial(37, device = "warhol"))
+        assertEquals(NfcActivationPolicy.Path.UNSUPPORTED,
+            NfcActivationPolicy.choose(true, false, false, false, false, true))
+        assertEquals(NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW,
+            NfcActivationPolicy.choose(true, false, true, false, false, false))
+    }
+
     @Test fun rawModeControlRemainsVisibleWhenRawIsAvailableAndSelectionIsManual() {
         assertTrue(NfcActivationPolicy.showRawModeControl(true, false))
         assertFalse(NfcActivationPolicy.showRawModeControl(true, true))
@@ -102,10 +115,13 @@ class NfcActivationPolicyTest {
 
     @Test
     fun experimentalRecoveryKeepsItsFirmwareOwnerAndReadsOlderRecords() {
-        assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(true, "first", "first"))
-        assertFalse(NfcActivationPolicy.canWriteWithSavedSnapshot(true, "first", "second"))
-        assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(true, null, "second"))
-        assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(false, "first", "second"))
+        for (uidOnly in listOf(false, true)) {
+            assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(true, "first", "first", uidOnly))
+            assertFalse(NfcActivationPolicy.canWriteWithSavedSnapshot(true, "first", "second", uidOnly))
+            assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(false, "first", "second", uidOnly))
+        }
+        assertTrue(NfcActivationPolicy.canWriteWithSavedSnapshot(true, null, "second", false))
+        assertFalse(NfcActivationPolicy.canWriteWithSavedSnapshot(true, null, "second", true))
     }
 
     @Test

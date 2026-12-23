@@ -73,6 +73,16 @@ final class XiaomiNxpConfigChecks {
             check(store.load().reset == null && !store.load().legacy, "CORE carrier stores explicit no-RF-reset mode");
             store.clear();
             check(store.load() == null && !prefs.contains("reset_config"), "Recovery cleared together");
+            store.save(new XiaomiNfcController.Recovery("test-firmware", null, false, 18));
+            XiaomiNfcController.Recovery checkpoint = XiaomiNfcController.store(prefs).load();
+            check(checkpoint.rejectedBoot == 18, "Rejected removal checkpoint survives a new store");
+            store.archive(checkpoint);
+            check(XiaomiNfcController.store(prefs).load() == null
+                    && "test-firmware".equals(prefs.getString("archived_firmware", null))
+                    && prefs.getInt("rejected_boot", -1) == 18 && prefs.contains("reset_config"),
+                    "Archive retains the old marker without requesting another reset");
+            store.save(new XiaomiNfcController.Recovery("next-firmware", null, false));
+            check(store.load().rejectedBoot == -1, "New session cannot reuse a checkpoint");
         } finally {
             context.deleteSharedPreferences(name);
         }

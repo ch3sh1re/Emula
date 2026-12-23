@@ -108,6 +108,18 @@ class RawNciCodecTest {
     }
 
     @Test
+    fun rejectsDuplicateAndUndeclaredUidEvenWhenAllSevenKeysArePresent() {
+        val fields = listOf(0x30, 0x31, 0x32, 0x33, 0x58, 0x59, 0x85)
+        val snapshot = fields.associateWith { if (it == 0x33) byteArrayOf(1, 2, 3, 4) else byteArrayOf(0) }
+        val reply = byteArrayOf(0) + RawNciCodec.configPayload(snapshot, *fields.toIntArray()) +
+            byteArrayOf(0x33, 4, 4, 3, 2, 1)
+        for (count in listOf(7, 8)) {
+            reply[1] = count.toByte()
+            assertThrows(IllegalArgumentException::class.java) { RawNciCodec.parseGetConfigResponse(reply) }
+        }
+    }
+
+    @Test
     fun getConfigParserRejectsTruncatedValues() {
         assertThrows(IllegalArgumentException::class.java) {
             RawNciCodec.parseGetConfigResponse(

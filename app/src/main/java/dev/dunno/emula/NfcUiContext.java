@@ -46,6 +46,7 @@ final class NfcUiContext<T> {
 
     synchronized T attached() { return owner.get(); }
     synchronized boolean isResumed() { return owner.get() != null && state == State.RESUMED; }
+    synchronized boolean hasFocus() { return focused && isResumed(); }
 
     /** Wait for initial window focus/recreation, but never wait for a background app. */
     synchronized T acquire(long timeoutMillis) throws InterruptedException {

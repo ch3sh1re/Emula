@@ -8,7 +8,9 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 /** User-started NFC interaction. Kept foreground only while work/activation/recovery remains. */
 public final class BackgroundNfcService extends Service {
@@ -18,6 +20,12 @@ public final class BackgroundNfcService extends Service {
     private PhoneNfcRuntime runtime;
     private boolean ready;
     private boolean promoted;
+    private final Handler updates = new Handler(Looper.getMainLooper());
+    private final Runnable working = () -> {
+        if (ready && runtime.isBusy()) {
+            notifyIfAllowed(ONGOING, notification(getString(R.string.background_working), true));
+        }
+    };
 
     static Intent wakeIntent(Context context) {
         return QuickAccess.authorize(context, new Intent(context, BackgroundNfcService.class)
@@ -100,7 +108,13 @@ public final class BackgroundNfcService extends Service {
 
     void renderState() {
         if (!ready) return;
-        if (!runtime.isBusy() && !runtime.activeOrRecovery()) {
+        // Coalesce short jobs and bursts. Android can discard a final Stop action after rapid updates.
+        updates.removeCallbacksAndMessages(null);
+        if (runtime.isBusy()) {
+            updates.postDelayed(working, 300);
+            return;
+        }
+        if (!runtime.activeOrRecovery()) {
             ready = false;
             promoted = false;
             runtime.serviceGone(this);
@@ -109,10 +123,30 @@ public final class BackgroundNfcService extends Service {
             return;
         }
         SavedCard card = QuickCardPolicy.find(CardStore.getCards(this), CardSession.getActiveCardId());
-        String message = runtime.isBusy() ? getString(R.string.background_working)
-                : card != null ? getString(R.string.card_active, card.name)
+        String message = card != null ? getString(R.string.card_active, card.name)
                 : getString(R.string.background_recovery);
-        notifyIfAllowed(ONGOING, notification(message, true));
+        Notification current = notification(message, true);
+        notifyIfAllowed(ONGOING, current);
+        String retryId = runtime.session.backend.pendingUidRetryId();
+        if (retryId != null) {
+            updates.postDelayed(() -> verifyRetryStop(retryId, current, true), 1500);
+        }
+    }
+
+    private void verifyRetryStop(String retryId, Notification expected, boolean retry) {
+        if (!ready || runtime.isBusy() || !retryId.equals(runtime.session.backend.pendingUidRetryId())
+                || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        for (var entry : getSystemService(NotificationManager.class).getActiveNotifications()) {
+            if (entry.getId() != ONGOING) continue;
+            Notification.Action[] actions = entry.getNotification().actions;
+            if (actions != null && actions.length == 1
+                    && expected.actions[0].actionIntent.equals(actions[0].actionIntent)) return;
+            // Only refresh a stale foreground notification. Never recreate a dismissed one.
+            notifyIfAllowed(ONGOING, expected);
+            if (retry) updates.postDelayed(() -> verifyRetryStop(retryId, expected, false), 3000);
+            return;
+        }
     }
 
     private void notifyIfAllowed(int id, Notification notification) {
@@ -132,13 +166,21 @@ public final class BackgroundNfcService extends Service {
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE);
         if (stopAction) {
-            PendingIntent stop = PendingIntent.getForegroundService(this, 202, command(this, null, true),
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            String retryId = runtime.session.backend.pendingUidRetryId();
+            PendingIntent stop = retryId == null
+                    ? PendingIntent.getForegroundService(this, 202, command(this, null, true),
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                    : QuickAccess.pending(this, QuickAccess.authorize(this, new Intent(open)
+                            .setAction(QuickAccess.action(this, "STOP_UID_RETRY")).setIdentifier(retryId)), 203);
             builder.addAction(new Notification.Action.Builder(null, getString(R.string.background_stop), stop).build());
         }
         return builder.build();
     }
 
-    @Override public void onDestroy() { runtime.serviceGone(this); super.onDestroy(); }
+    @Override public void onDestroy() {
+        updates.removeCallbacksAndMessages(null);
+        runtime.serviceGone(this);
+        super.onDestroy();
+    }
     @Override public IBinder onBind(Intent intent) { return null; }
 }

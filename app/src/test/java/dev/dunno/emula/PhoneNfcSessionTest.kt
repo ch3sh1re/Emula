@@ -33,6 +33,8 @@ class PhoneNfcSessionTest {
         var changeFails = false
         var consent = false
         var pending = false
+        var retryId: String? = null
+        override fun pendingUidRetryId() = retryId
         override fun cards(): List<SavedCard> = cards.toList()
         override fun activeId(): String? = active
         override fun lastCardId(): String? = last
@@ -57,6 +59,21 @@ class PhoneNfcSessionTest {
             }
             active = card?.id
         }
+    }
+
+    @Test fun notificationStopOnlyRestoresTheMatchingRetryAndNeverTogglesACard() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.toggle(first.id)
+        backend.pending = true
+        backend.retryId = "current"
+        assertFalse(session.stopUidRetry("expired"))
+        assertEquals(first.id, backend.active)
+        assertTrue(session.stopUidRetry("current"))
+        assertNull(backend.active)
+        backend.retryId = null
+        assertFalse(session.stopUidRetry("current"))
+        assertEquals(listOf("restore", "change:first:false", "change:null:false"), backend.calls)
     }
 
     @Test fun openingUiAfterBackgroundActivationDoesNotResetTheCard() {

@@ -127,7 +127,7 @@
     <string name="editor_uid_byte_hint">Байт %1$d</string>
     <string name="editor_uid_byte_number">№%1$d</string>
     <string name="editor_read_card">Считать с карты</string>
-    <string name="editor_read_card_hint">При чтении карты длина UID определяется автоматически — 4, 7 или 10 байт.</string>
+    <string name="editor_read_card_hint">При чтении карты Emula определяет длину UID: 4, 7 или 10 байт.</string>
     <string name="editor_hold_card">Поднесите карту к телефону…</string>
     <string name="editor_hold_card_instruction">Приложите карту к задней панели телефона.</string>
     <string name="editor_name_required">Введите название карты.</string>
@@ -136,7 +136,7 @@
     <string name="progress_disable_edited_card">Отключение редактируемой карты…</string>
     <string name="progress_disable_before_reading">Отключение карты перед чтением…</string>
     <string name="editor_reader_failed">Не удалось начать чтение карты: %1$s</string>
-    <string name="editor_uid_length_error">Поддерживаются UID длиной 4, 7 и 10 байт. Получено: %1$d.</string>
+    <string name="editor_uid_length_error">Допустимая длина UID: 4, 7 или 10 байт. Получено: %1$d.</string>
     <string name="editor_uid_read">UID считан. Проверьте значения и сохраните карту.</string>
     <string name="progress_restore_standard_nfc">Восстановление NFC…</string>
     <string name="progress_activate_card">Включение карты «%1$s»…</string>
@@ -201,4 +201,9 @@
     <string name="editor_sak_invalid">Введите две шестнадцатеричные цифры для SAK или оставьте поле пустым для автовыбора.</string>
     <string name="card_sak_requires_raw">Этот режим NFC не поддерживает свой SAK. Очистите поле SAK для автовыбора.</string>
     <string name="diagnostics_sapphiren_st_hint">На этом телефоне режим Raw не использует службу активации ST. Чтобы попробовать ST, выключите Raw и нажмите на карту.</string>
+    <string name="uid_retry_message">Android сообщил об успехе, но UID не совпал. Если считыватель работает, нажмите «Отмена». Карта останется активной. Иначе Emula повторит проверку, остановит эмуляцию Android и попробует изменить только UID. Если попытка удастся, Emula запомнит разрешение для всех карт с SAK «Авто» до смены прошивки. При подтверждённом несовпадении UID повтор будет автоматическим. Отключить его можно в меню.</string>
+    <string name="allow_uid_retry">Разрешить и попробовать</string>
+    <string name="forget_uid_retry">Отключить автоматическую смену UID в Raw</string>
+    <string name="uid_retry_forgotten">При следующем несовпадении UID Emula снова спросит разрешение.</string>
+    <string name="editor_random_uid">UID может быть случайным. Уберите метку и поднесите её снова.</string>
 </resources>

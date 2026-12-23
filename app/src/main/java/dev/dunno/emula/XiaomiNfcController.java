@@ -36,9 +36,22 @@ final class XiaomiNfcController {
     static boolean isTargetDevice(int sdk, String manufacturer, String model,
             String device) {
         if (sdk < 35 || !"Xiaomi".equalsIgnoreCase(manufacturer)) return false;
-        return ("2312DRA50G".equals(model) && "garnet".equals(device))
+        return isGarnet(sdk, manufacturer, model, device)
                 || ("22081212UG".equals(model) && "diting".equals(device))
                 || isTanzaniteDevice(sdk, manufacturer, model, device);
+    }
+
+    static boolean isGarnet(int sdk, String manufacturer, String model, String device) {
+        return sdk >= 35 && "Xiaomi".equalsIgnoreCase(manufacturer)
+                && "2312DRA50G".equals(model) && "garnet".equals(device);
+    }
+
+    static boolean isGarnet() {
+        return isGarnet(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
+    }
+
+    static boolean archivedGarnetReset(Context context) {
+        return isGarnet() && Build.FINGERPRINT.equals(preferences(context).getString("archived_firmware", null));
     }
 
     static boolean isTanzaniteDevice(int sdk, String manufacturer, String model,
@@ -73,7 +86,9 @@ final class XiaomiNfcController {
         boolean pending = hasPendingRestore(context);
         if (!targeted && !pending) return "Xiaomi NXP trial: not targeted";
         return "Xiaomi NXP trial: " + (targeted ? "targeted (experimental)" : "firmware changed")
-                + "\nXiaomi reset pending: " + (pending ? "yes" : "no");
+                + "\nXiaomi reset pending: " + (pending ? "yes" : "no")
+                + (archivedGarnetReset(context)
+                        ? "\nGarnet reset archived after restart and matching GETs. Transit file removal unverified." : "");
     }
 
     /** No setters. Read chip identity and firmware through the actual vendor services. */
@@ -105,6 +120,11 @@ final class XiaomiNfcController {
         try {
             report.stage = "CHECK_DEVICE";
             if (!isTargetDevice()) throw new IllegalStateException("Xiaomi NFC path is not enabled for this device");
+            if (uid != null && NfcStackDiagnostics.transitRestartBlocked(context)) {
+                report.result = "XIAOMI_TRANSIT_RESTART_BLOCKED";
+                throw new IllegalStateException("This NFC service cannot restart NFC for Emula. "
+                        + "Transit activation skipped before changing the configuration.");
+            }
             // Startup without our pending marker must never delete another app's override.
             if (uid == null && store.load() == null) {
                 report.result = "NO_PENDING_XIAOMI_RESET";
@@ -132,23 +152,33 @@ final class XiaomiNfcController {
         default String preparationEvidence() { return null; }
         int setConfig(String value) throws Exception;
         boolean nfcReady() throws Exception;
+        default int garnetBoot() { return -1; }
+        default boolean garnetRestartBlocked() { return false; }
+        default LegacyNfcDiagnostics.ProbeResult garnetProbe() throws Exception { return null; }
     }
 
     interface Store {
         Recovery load();
         void save(Recovery recovery);
         void clear();
+        void archive(Recovery recovery);
     }
 
     static final class Recovery {
         final String fingerprint;
         final String reset;
         final boolean legacy;
+        final int rejectedBoot;
 
         Recovery(String fingerprint, String reset, boolean legacy) {
+            this(fingerprint, reset, legacy, -1);
+        }
+
+        Recovery(String fingerprint, String reset, boolean legacy, int rejectedBoot) {
             this.fingerprint = fingerprint;
             this.reset = reset;
             this.legacy = legacy;
+            this.rejectedBoot = rejectedBoot;
         }
     }
 
@@ -166,6 +196,14 @@ final class XiaomiNfcController {
         }
         if (pending != null && pending.legacy && api.usesLiveSnapshot()) {
             throw new IllegalStateException("Tanzanite recovery has no saved NCI snapshot");
+        }
+        if (pending != null && pending.rejectedBoot >= 0) {
+            if (uid != null || pending.legacy || pending.reset != null || api.usesLiveSnapshot()
+                    || report.operation != OemOperationReport.Operation.STARTUP_RESTORE) {
+                throw new IllegalStateException("Garnet restart verification pending");
+            }
+            GarnetNfc.checkRestart(api, store, pending, report);
+            return;
         }
         if (uid == null) {
             if (pending == null) {
@@ -242,7 +280,16 @@ final class XiaomiNfcController {
         } else if (api.usesLiveSnapshot()) {
             throw new IllegalStateException("Tanzanite recovery snapshot is missing");
         }
-        writeConfig(api, report, "XIAOMI_REMOVE_TRANSIT_OVERRIDE", null);
+        try {
+            writeConfig(api, report, "XIAOMI_REMOVE_TRANSIT_OVERRIDE", null);
+        } catch (IllegalStateException rejected) {
+            if (report.operation == OemOperationReport.Operation.STARTUP_RESTORE
+                    && Integer.valueOf(255).equals(report.vendorStatus)
+                    && !api.usesLiveSnapshot() && recovery.reset == null) {
+                GarnetNfc.checkRejectedReset(api, store, recovery, report, rejected);
+            }
+            throw rejected;
+        }
         if (api.usesLiveSnapshot()) {
             report.stage = "XIAOMI_VERIFY_RESTORED_CONFIG";
             api.verifyConfiguration(recovery.reset, report);
@@ -417,6 +464,19 @@ final class XiaomiNfcController {
 
         @Override public boolean usesLiveSnapshot() { return isTanzaniteDevice(); }
 
+        @Override public int garnetBoot() {
+            return isGarnet() && !Thread.currentThread().isInterrupted() && CALLS.isIdle()
+                    && ledger.unfinishedBoot() != boot ? boot : -1;
+        }
+
+        @Override public boolean garnetRestartBlocked() {
+            return isGarnet() && NfcStackDiagnostics.transitRestartBlocked(context);
+        }
+
+        @Override public LegacyNfcDiagnostics.ProbeResult garnetProbe() throws Exception {
+            return LegacyNfcDiagnostics.runReadOnlyProbe(context, LegacyNfcDiagnostics.ProbeMode.SNAPSHOT);
+        }
+
         @Override public XiaomiNxpConfig.Plan prepare(byte[] uid) throws Exception {
             return prepare(uid, null);
         }
@@ -510,15 +570,22 @@ final class XiaomiNfcController {
                 }
                 String firmware = prefs.getString("firmware", null);
                 if (firmware == null || firmware.isEmpty()) throw new IllegalStateException("Missing Xiaomi reset firmware");
+                int boot = prefs.getInt("rejected_boot", -1);
+                if (prefs.contains("rejected_boot") && (boot < 0 || version != RESTORE_VERSION)) {
+                    throw new IllegalStateException("Invalid Xiaomi restart checkpoint");
+                }
                 if (version == 1) return new Recovery(firmware, null, true);
                 String reset = prefs.getString("reset_config", null);
                 if (reset == null) throw new IllegalStateException("Missing Xiaomi reset configuration");
                 validateRecovery(reset.isEmpty() ? null : reset, liveSnapshot);
-                return new Recovery(firmware, reset.isEmpty() ? null : reset, false);
+                return new Recovery(firmware, reset.isEmpty() ? null : reset, false, boot);
             }
             @Override public void save(Recovery recovery) {
                 validateRecovery(recovery.reset, liveSnapshot);
-                if (!prefs.edit().putBoolean("pending", true).putInt("version", RESTORE_VERSION)
+                SharedPreferences.Editor edit = prefs.edit();
+                if (recovery.rejectedBoot >= 0) edit.putInt("rejected_boot", recovery.rejectedBoot);
+                else edit.remove("rejected_boot");
+                if (!edit.putBoolean("pending", true).putInt("version", RESTORE_VERSION)
                         .putString("firmware", recovery.fingerprint)
                         .putString("reset_config", recovery.reset == null ? "" : recovery.reset).commit()) {
                     throw new IllegalStateException("Could not retain Xiaomi NFC recovery state");
@@ -526,8 +593,16 @@ final class XiaomiNfcController {
             }
             @Override public void clear() {
                 if (!prefs.edit().remove("pending").remove("version").remove("firmware")
-                        .remove("reset_config").commit()) {
+                        .remove("reset_config").remove("rejected_boot").commit()) {
                     throw new IllegalStateException("Could not clear Xiaomi NFC recovery state");
+                }
+            }
+            @Override public void archive(Recovery recovery) {
+                // Retain the complete marker. A failed disk commit may still mutate the in-memory map.
+                if (!prefs.edit().putString("archived_firmware", recovery.fingerprint)
+                        .putBoolean("pending", false).commit()) {
+                    prefs.edit().remove("archived_firmware").putBoolean("pending", true).apply();
+                    throw new IllegalStateException("Could not archive Xiaomi NFC recovery");
                 }
             }
         };

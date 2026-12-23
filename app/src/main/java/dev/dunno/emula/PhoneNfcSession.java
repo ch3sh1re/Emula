@@ -27,6 +27,7 @@ final class PhoneNfcSession {
         void change(SavedCard card, boolean confirmed) throws Exception;
         Reason preflight(SavedCard card);
         boolean recoveryPending();
+        default String pendingUidRetryId() { return null; }
         default boolean flagOnlyBootCheckPending() { return false; }
         default void checkFlagOnlyBootRecord() throws Exception {
             throw new UnsupportedOperationException("No foreground boot recovery on this backend");
@@ -94,6 +95,13 @@ final class PhoneNfcSession {
             backend.remember(card);
         }
         backend.change(card, confirmed);
+    }
+
+    boolean stopUidRetry(String id) throws Exception {
+        // Check on the worker, after any startup recovery and queued card changes.
+        if (id == null || !id.equals(backend.pendingUidRetryId())) return false;
+        change(null, false);
+        return true;
     }
 
     void beforeDelete(String id) throws Exception {

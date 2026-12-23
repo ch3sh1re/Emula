@@ -4,6 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NfcFirmwareProfilesTest {
+    @Test fun miniOffersConsentOnlyForACompleteForegroundMismatch() {
+        for (flags in 0..15) {
+            val expected = when (flags) {
+                11 -> NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW
+                15 -> NfcActivationPolicy.Path.EXPERIMENTAL_RAW
+                else -> NfcActivationPolicy.Path.OEM
+            }
+            assertEquals("flags=$flags", expected, NfcActivationPolicy.miniUidPath(
+                flags and 1 != 0, flags and 2 != 0, flags and 4 != 0, flags and 8 != 0))
+        }
+    }
+
+    @Test fun miniUidTrialRequiresMatchingHardwareAndExistingRawConsent() {
+        for (device in listOf("PD2419", "PD2419F", "PD2419ZZ")) {
+            for (api in 35..37) assertTrue(NfcFirmwareProfiles.vivoMiniUidTrial("vivo", device, "mt6991", api))
+        }
+        assertFalse(NfcFirmwareProfiles.vivoMiniUidTrial("vivo", "PD2419", "other", 37))
+        assertFalse(NfcFirmwareProfiles.vivoMiniUidTrial("vivo", "PD2405", "mt6991", 37))
+        assertFalse(NfcFirmwareProfiles.vivoMiniUidTrial("vivo", "PD2419", "mt6991", 34))
+        assertFalse(RawNfcDeviceCatalog.isSupported("vivo", "V2419A"))
+        assertEquals(NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW,
+            NfcActivationPolicy.choose(true, true, true, false, true, false))
+        assertEquals(NfcActivationPolicy.Path.OEM,
+            NfcActivationPolicy.choose(true, true, false, false, true, true))
+    }
+
 
     @Test fun warholRussianServiceMatchesTheReviewedApkOnly() {
         val hash = "c676a8ff66607498e3d64a76044e8f482484048c3aeb6ef66675988fabff16b5"
@@ -21,6 +47,44 @@ class NfcFirmwareProfilesTest {
         assertFalse(NfcFirmwareProfiles.warholOemIsNoOp(null))
         assertTrue(NfcFirmwareProfiles.describe(hash).contains("ANDROID_OEM_NO_OP"))
         assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("warhol", hash, null))
+    }
+
+    @Test fun xiaomiRawStubChecksStayOnTheReviewedHardware() {
+        fun service(model: String, device: String, maker: String = "Xiaomi", sdk: Int = 36) =
+            NfcStackDiagnostics.rawServiceDevice(sdk, maker, model, device)
+        assertEquals("garnet", service("2312DRA50G", "garnet"))
+        assertEquals("diting", service("22081212UG", "diting"))
+        assertNull(service("23122PCD1G", "garnet"))
+        assertNull(service("2312DRA50G", "garnet", "other"))
+        assertNull(service("22081212UG", "diting", sdk = 34))
+        assertNull(service("other", "diting"))
+        assertEquals(0L, NfcFirmwareProfiles.rawServiceApkBytes(service("other", "garnet")))
+        for (device in listOf("marble", "ziyi", "tanzanite", "unseen")) {
+            assertEquals(device, service("other", device))
+        }
+    }
+
+    @Test fun xiaomiRestartMismatchIsIndependentOfRawAndRestrictedToReviewedCode() {
+        val garnet = "442fde25180981309209f6251a5c6ce71fc9e5c0e1b6ebf595e945368025e7a3"
+        val diting = "ec3dbb4e1be4e96199e05ab2d68578c3a5680bd19ae86788a4fe2270d62db3a1"
+        val earlier = "e3c0879e7e24a21816784726cd87688fd70c2cb0343e69a7ec514fdb95134807"
+        for ((device, hash) in listOf("garnet" to garnet, "diting" to diting)) {
+            assertTrue(NfcFirmwareProfiles.transitRestartBlocked(device, hash, null))
+            assertFalse(NfcFirmwareProfiles.transitRestartBlocked(device, hash, arrayOf("split.apk")))
+            assertFalse(NfcFirmwareProfiles.transitRestartBlocked(device, null, null))
+            assertFalse(NfcFirmwareProfiles.transitRestartBlocked(device, earlier, null))
+            assertFalse(NfcFirmwareProfiles.transitRestartBlocked("tanzanite", hash, null))
+            assertTrue(NfcFirmwareProfiles.describe(hash).contains("NXP"))
+        }
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("garnet", garnet, null))
+        val oldGarnet = "88e2ce39489eb22aed46631b92b9f27b97c5fbe8e513919409f66cb1eecc9854"
+        assertTrue(NfcFirmwareProfiles.rawCommandsUnsupported("garnet", oldGarnet, null))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("garnet", oldGarnet, arrayOf("split.apk")))
+        assertFalse(NfcFirmwareProfiles.transitRestartBlocked("garnet", oldGarnet, null))
+        assertEquals(33_032_551L, NfcFirmwareProfiles.rawServiceApkBytes("garnet"))
+        assertEquals(33_879_468L, NfcFirmwareProfiles.rawServiceApkBytes("diting"))
+        assertTrue(NfcFirmwareProfiles.rawCommandsUnsupported("diting", diting, null))
+        assertFalse(NfcFirmwareProfiles.rawCommandsUnsupported("diting", earlier, null))
     }
 
     @Test fun pocoF5RawBlockerRequiresTheReviewedUnsplitService() {

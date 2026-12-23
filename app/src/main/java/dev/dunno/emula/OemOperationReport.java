@@ -35,6 +35,7 @@ final class OemOperationReport {
     byte[] uid;
     Integer androidStatus;
     String androidReadbackStatus;
+    volatile String foregroundListenStatus;
     LegacyNfcDiagnostics.ProbeResult androidReadback;
     Boolean vendorLibraryAvailable;
     Boolean vendorAdapterResolved;
@@ -136,6 +137,7 @@ final class OemOperationReport {
             appendBytes(text, "RATS TB1", rats);
             append(text, "Android service status", androidStatus == null ? null : androidStatus.toString());
             append(text, "Immediate Android API readback", androidReadbackStatus);
+            append(text, "Foreground NFC-A listen trial", foregroundListenStatus);
             if (androidReadback != null) {
                 text.append("\nPOST-ANDROID-API OBSERVATION\n")
                         .append(detailed ? androidReadback.detailedSummary : androidReadback.userSummary)

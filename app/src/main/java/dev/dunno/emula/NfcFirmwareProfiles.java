@@ -8,6 +8,12 @@ final class NfcFirmwareProfiles {
             "f95e9cd1be48f3089bfad4f30694b0c54f0ccdccbc5020582b22f4c6cf36191c";
     private static final String MARBLE_NFC_APK =
             "7d836b3c3577a61fa16766247e854a8dc6f08502fa63c1653c7ed5796e34d3b4";
+    private static final String GARNET_RAW_STUB =
+            "88e2ce39489eb22aed46631b92b9f27b97c5fbe8e513919409f66cb1eecc9854";
+    private static final String GARNET_RESTART_MISMATCH =
+            "442fde25180981309209f6251a5c6ce71fc9e5c0e1b6ebf595e945368025e7a3";
+    private static final String DITING_RESTART_MISMATCH =
+            "ec3dbb4e1be4e96199e05ab2d68578c3a5680bd19ae86788a4fe2270d62db3a1";
     private static final String WARHOL_NFC_APK =
             "397f86a5ef335355cd7d4b7bd0725599b3751f4c030810b5c81d45adeca196e6";
     private static final String WARHOL_RU_NFC_APK =
@@ -19,6 +25,8 @@ final class NfcFirmwareProfiles {
     static final long VIVO_X200_PRO_NFC_APK_BYTES = 26_337_300L;
 
     static long rawServiceApkBytes(String device) {
+        if ("garnet".equals(device)) return 33_032_551L;
+        if ("diting".equals(device)) return 33_879_468L;
         if ("ziyi".equals(device)) return 33_875_268L;
         if ("marble".equals(device)) return 33_994_626L;
         return 0;
@@ -27,7 +35,16 @@ final class NfcFirmwareProfiles {
     static boolean rawCommandsUnsupported(String device, String hash, String[] splitPaths) {
         return (splitPaths == null || splitPaths.length == 0)
                 && (("ziyi".equals(device) && ZIYI_NFC_APK.equals(hash))
-                    || ("marble".equals(device) && MARBLE_NFC_APK.equals(hash)));
+                    || ("marble".equals(device) && MARBLE_NFC_APK.equals(hash))
+                    || ("garnet".equals(device) && GARNET_RAW_STUB.equals(hash))
+                    || ("diting".equals(device) && DITING_RESTART_MISMATCH.equals(hash)));
+    }
+
+    // Both reviewed services mutate the file before checking an invalid caller/package pair.
+    static boolean transitRestartBlocked(String device, String hash, String[] splitPaths) {
+        return (splitPaths == null || splitPaths.length == 0)
+                && (("garnet".equals(device) && GARNET_RESTART_MISMATCH.equals(hash))
+                    || ("diting".equals(device) && DITING_RESTART_MISMATCH.equals(hash)));
     }
 
     static boolean warholOemIsNoOp(String hash) {
@@ -47,6 +64,28 @@ final class NfcFirmwareProfiles {
                 || ("klimt".equals(device) && KLIMT_NFC_APK.equals(hash));
     }
 
+    static boolean zornTrial(String manufacturer, String model, String device, String hardware, int api) {
+        return api >= 35 && "Xiaomi".equalsIgnoreCase(manufacturer)
+                && "24117RK2CG".equalsIgnoreCase(model) && "zorn".equals(device)
+                && "qcom".equalsIgnoreCase(hardware);
+    }
+
+    static boolean zornTrial() {
+        return zornTrial(android.os.Build.MANUFACTURER, android.os.Build.MODEL,
+                android.os.Build.DEVICE, android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
+    }
+
+    static boolean vivoMiniUidTrial() {
+        return vivoMiniUidTrial(android.os.Build.MANUFACTURER, android.os.Build.DEVICE,
+                android.os.Build.HARDWARE, android.os.Build.VERSION.SDK_INT);
+    }
+
+    static boolean vivoMiniUidTrial(String manufacturer, String device, String hardware, int api) {
+        return api >= 35 && "vivo".equalsIgnoreCase(manufacturer)
+                && device != null && device.matches("(?i)PD2419[A-Z]*")
+                && "mt6991".equalsIgnoreCase(hardware);
+    }
+
     static boolean targetsVivoX200ProTrial(String manufacturer, String model, String device, int api) {
         return api >= 35 && "vivo".equalsIgnoreCase(manufacturer)
                 && ("V2405A".equalsIgnoreCase(model) || "V2413".equalsIgnoreCase(model)
@@ -58,7 +97,21 @@ final class NfcFirmwareProfiles {
     static String describe(String sha256) {
         String source;
         String finding;
-        if (ZIYI_NFC_APK.equals(sha256)) {
+        if (DITING_RESTART_MISMATCH.equals(sha256)) {
+            source = "Xiaomi 12T Pro (diting) OS3.0.6.0.VLFEUXM and OS3.0.7.0.VLFMIXM / NQNfcNci-v1";
+            finding = "NXP restarts NFC with an empty package name. The package check can fail after "
+                    + "the file changes. Raw sends and callback registration are stubs.";
+        } else if (GARNET_RAW_STUB.equals(sha256)) {
+            source = "Redmi Note 13 Pro 5G (garnet) OS2.0.206.0.VNRMIXM / NQNfcNci";
+            finding = "Raw sends and callback registration are stubs. NXP transit emulation is unverified.";
+        } else if (GARNET_RESTART_MISMATCH.equals(sha256)) {
+            source = "Redmi Note 13 Pro 5G (garnet) OS3.0.303.0.WNREUXM and OS3.0.304.0.WNRMIXM / NQNfcNci";
+            finding = "NXP setConfig can return 255 after a file change. Restart checks the caller UID "
+                    + "against the NFC service package. Raw commands are forwarded. Reader result unverified.";
+        } else if ("6888e64fdde8c0cd5bd84d8f27c9e1b60c14c4c693f56a9c93d5dd7b434a37e4".equals(sha256)) {
+            source = "POCO F7 Pro (zorn) OS4.0.4.0.XOKMIXM / NQNfcNci";
+            finding = "ANDROID_OEM_NO_OP: emulateNfcATag only logs and returns 0. Raw controller behavior unverified.";
+        } else if (ZIYI_NFC_APK.equals(sha256)) {
             source = "Xiaomi 13 Lite (ziyi) OS3.0.8.0.VLLEUXM / NQNfcNci-v1";
             finding = "The raw NFC service returns 0 without sending the command. Callback registration is empty.";
         } else if (MARBLE_NFC_APK.equals(sha256)) {

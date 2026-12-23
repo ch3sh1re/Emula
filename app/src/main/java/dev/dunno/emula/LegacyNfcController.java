@@ -75,8 +75,13 @@ final class LegacyNfcController {
 
     static void recordAlreadyRestored(RawOperationReport.Operation operation,
             LegacyNfcDiagnostics.ProbeResult probe) {
+        recordAlreadyRestored(operation, probe, RawOperationReport.Candidate.LEGACY_PROFILE);
+    }
+
+    static void recordAlreadyRestored(RawOperationReport.Operation operation,
+            LegacyNfcDiagnostics.ProbeResult probe, RawOperationReport.Candidate candidate) {
         RawOperationReport report = new RawOperationReport(operation);
-        report.candidate = RawOperationReport.Candidate.LEGACY_PROFILE;
+        report.candidate = candidate;
         report.stage = "COMPLETE";
         report.result = "ORIGINAL_CONFIG_ALREADY_PRESENT";
         report.notes.add("Read-only GET_CONFIG matches every saved parameter; no SET was sent.");
@@ -151,11 +156,24 @@ final class LegacyNfcController {
     static ActivationResult setCardEnabled(Context context, byte[] uid, boolean enable,
             RawOperationReport.Operation operation, boolean allowUnverified,
             Map<Integer, byte[]> originalConfiguration, boolean uidSnapshot, Integer sak) throws Exception {
+        return setCardEnabled(context, uid, enable, operation, allowUnverified, originalConfiguration,
+                uidSnapshot, sak, null);
+    }
+
+    static ActivationResult setCardEnabled(Context context, byte[] uid, boolean enable,
+            RawOperationReport.Operation operation, boolean allowUnverified,
+            Map<Integer, byte[]> originalConfiguration, boolean uidSnapshot, Integer sak,
+            byte[] retryTarget) throws Exception {
         RawOperationReport report = new RawOperationReport(operation);
         lastOperationReport = report;
         try {
             if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
                 throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
+            }
+            if (retryTarget != null && (!allowUnverified || !uidSnapshot
+                    || !UidCodec.isSupportedLength(retryTarget.length)
+                    || (enable && !Arrays.equals(uid, retryTarget)))) {
+                throw new IllegalStateException("Invalid UID retry transaction");
             }
             if (sak != null && (!enable || uidSnapshot || !isCompleteExperimentalSnapshot(originalConfiguration)
                     || RawNfcDeviceCatalog.prefersUidOnly(Build.MANUFACTURER, Build.MODEL))) {
@@ -176,7 +194,8 @@ final class LegacyNfcController {
             }
             boolean onePlusUid = uidSnapshot && OnePlusLegacyRecovery.supportsUidSnapshot(
                     Build.VERSION.SDK_INT, Build.FINGERPRINT);
-            boolean catalogUidTrial = RawNfcDeviceCatalog.supportsUidSnapshotTrial(
+            boolean experimentalUidTrial = allowUnverified && uidSnapshot;
+            boolean catalogUidTrial = experimentalUidTrial || RawNfcDeviceCatalog.supportsUidSnapshotTrial(
                     Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL);
             if (uidSnapshot) report.candidate = RawOperationReport.Candidate.UID_ONLY;
             if (uidSnapshot && ((!onePlusUid && !catalogUidTrial
@@ -195,10 +214,11 @@ final class LegacyNfcController {
                         + Build.MANUFACTURER + " " + Build.MODEL);
             }
 
-            PollingControl pollingControl = uidSnapshot
+            PollingControl pollingControl = uidSnapshot && !experimentalUidTrial
                     ? new DiscoveryTechnologyPollingControl(adapter, (Activity) context)
                     : PollingControl.resolve(context, adapter, allowUnverified);
             report.pollingMethod = pollingControl == null ? "UNAVAILABLE" : pollingControl.method;
+            if (experimentalUidTrial && pollingControl == null) throw new IllegalStateException("Polling control unavailable");
             if (pollingControl == null && RawNfcDeviceCatalog.requiresForegroundDiscoveryControl(
                     Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL)) {
                 throw new IllegalStateException(
@@ -210,12 +230,14 @@ final class LegacyNfcController {
                 if (uidSnapshot) {
                     report.candidate = RawOperationReport.Candidate.UID_ONLY;
                     report.notes.add("Firmware-scoped raw recovery trial; only LA_NFCID1 may be written.");
+                    ConfigurationIo io = retryTarget == null ? session
+                            : new UidRetryGuard(session, originalConfiguration, retryTarget, enable);
                     if (enable) {
                         uidOnlyBaseline = copy(originalConfiguration.get(0x33));
-                        result = activateUidOnly(context, session, pollingControl, uid, report,
+                        result = activateUidOnly(context, io, pollingControl, uid, report,
                                 !onePlusUid && !catalogUidTrial);
                     } else {
-                        restoreUidSnapshot(session, pollingControl, report, originalConfiguration,
+                        restoreUidSnapshot(io, pollingControl, report, originalConfiguration,
                                 () -> Thread.sleep(ROUTING_SETTLE_MILLIS), onePlusUid || catalogUidTrial);
                         activeCandidate = null;
                         uidOnlyBaseline = null;
@@ -285,7 +307,7 @@ final class LegacyNfcController {
         }
     }
 
-    private static ActivationResult activateUidOnly(Context context, RawNciSession session,
+    private static ActivationResult activateUidOnly(Context context, ConfigurationIo session,
             PollingControl pollingControl, byte[] uid, RawOperationReport report,
             boolean allowLiveReapply) throws Exception {
         applyUidOnly(session, pollingControl, uid, report, allowLiveReapply);
@@ -557,7 +579,7 @@ final class LegacyNfcController {
                 throw new IllegalStateException("The current NFC configuration could not be verified");
             }
             if (Arrays.equals(original.get(0x33), current.get(0x33))) {
-                if (!configurationEquals(original, current) || !Arrays.equals(original.get(0x59), current.get(0x59))) {
+                if (!uidSnapshotEquals(original, current)) {
                     report.result = "UID_SNAPSHOT_RESTORE_MISMATCH";
                     throw new IllegalStateException("Original UID is present but other NFC settings differ");
                 }
@@ -744,6 +766,60 @@ final class LegacyNfcController {
         void setConfig(byte[] payload, RawOperationReport report,
                 RawOperationReport.Operation operation, RawOperationReport.Candidate candidate,
                 String stage) throws Exception;
+    }
+
+    /** Only the generic OEM retry owns this exact pair of original and active configurations. */
+    static final class UidRetryGuard implements ConfigurationIo {
+        private static final int[] IDS = {0x30, 0x31, 0x32, 0x33, 0x58, 0x59, 0x85};
+        private final ConfigurationIo io;
+        private final Map<Integer, byte[]> original;
+        private final byte[] target;
+        private final boolean activating;
+        private boolean written;
+
+        UidRetryGuard(ConfigurationIo io, Map<Integer, byte[]> original, byte[] target, boolean activating) {
+            this.io = io;
+            this.original = original;
+            this.target = target;
+            this.activating = activating;
+        }
+
+        private void requireExpected(Map<Integer, byte[]> values, byte[] uid, RawOperationReport report) {
+            for (int id : IDS) {
+                byte[] expected = id == 0x33 ? uid : original.get(id);
+                if (values.size() != IDS.length || expected == null || !Arrays.equals(expected, values.get(id))) {
+                    report.result = "UID_RETRY_CONFIG_CHANGED";
+                    throw new IllegalStateException("NFC configuration no longer matches this UID retry. Further writes blocked.");
+                }
+            }
+        }
+
+        @Override public Map<Integer, byte[]> readConfiguration(int[] ids, RawOperationReport report,
+                RawOperationReport.Operation operation, RawOperationReport.Candidate candidate,
+                String stage) throws Exception {
+            Map<Integer, byte[]> values = io.readConfiguration(IDS.clone(), report, operation, candidate, stage);
+            if (activating && !written) report.uidBefore = copy(values.get(0x33));
+            if (!activating && !written && uidSnapshotEquals(original, values)) return values;
+            boolean expectActive = activating ? written : !written;
+            requireExpected(values, expectActive ? target : original.get(0x33), report);
+            return values;
+        }
+
+        @Override public void setConfig(byte[] payload, RawOperationReport report,
+                RawOperationReport.Operation operation, RawOperationReport.Candidate candidate,
+                String stage) throws Exception {
+            byte[] desired = activating ? target : original.get(0x33);
+            if (written || !Arrays.equals(payload, RawNciCodec.uidOnlyPayload(desired))) {
+                throw new IllegalStateException("Unexpected UID retry payload");
+            }
+            // Polling suspension itself may reconfigure the controller.
+            report.stage = "CHECK_PAUSED_CONFIG";
+            Map<Integer, byte[]> paused = io.readConfiguration(IDS.clone(), report, operation, candidate, report.stage);
+            requireExpected(paused, activating ? original.get(0x33) : target, report);
+            report.stage = stage;
+            io.setConfig(payload, report, operation, candidate, stage);
+            written = true;
+        }
     }
 
     abstract static class PollingControl {
@@ -1102,6 +1178,11 @@ final class LegacyNfcController {
             }
         }
         return "UID_READBACK_MISMATCH";
+    }
+
+    static boolean uidSnapshotEquals(Map<Integer, byte[]> expected, Map<Integer, byte[]> actual) {
+        return configurationEquals(expected, actual) && expected.get(0x59) != null
+                && Arrays.equals(expected.get(0x59), actual.get(0x59));
     }
 
     static boolean configurationEquals(
