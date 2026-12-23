@@ -111,7 +111,7 @@
     <string name="diagnostics_email_unavailable_title">Немає поштового застосунку</string>
     <string name="diagnostics_email_unavailable_message">Скопіюйте звіт і перевірте, чи немає в ньому UID карток та інших даних, якими не хочете ділитися. Потім надішліть його на адресу %1$s зі своєї пошти.</string>
     <string name="diagnostics_copied">Дані діагностики скопійовано</string>
-    <string name="diagnostics_reading">Збирання даних NFC…</string>
+    <string name="diagnostics_reading">%1$s\n\nЗбирання даних NFC…</string>
     <string name="diagnostics_failed">Помилка перевірки: %1$s</string>
     <string name="diagnostics_read_only_note">Під час перевірки зчитуються налаштування контролера. UID не змінюється.</string>
     <string name="delete_card_title">Видалити картку?</string>

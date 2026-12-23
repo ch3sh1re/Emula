@@ -111,7 +111,7 @@
     <string name="diagnostics_email_unavailable_title">沒有可用的郵件應用程式</string>
     <string name="diagnostics_email_unavailable_message">請複製報告，檢查是否含有卡片 UID 或其他不想分享的資訊，再使用慣用的電子郵件服務寄至 %1$s。</string>
     <string name="diagnostics_copied">已複製診斷資料</string>
-    <string name="diagnostics_reading">正在收集 NFC 資料…</string>
+    <string name="diagnostics_reading">%1$s\n\n正在收集 NFC 資料…</string>
     <string name="diagnostics_failed">檢查失敗：%1$s</string>
     <string name="diagnostics_read_only_note">這項檢查只會讀取控制器設定，不會變更 UID。</string>
     <string name="delete_card_title">要刪除卡片嗎？</string>

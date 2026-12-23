@@ -60,13 +60,9 @@ val syncWatchLauncherResources by tasks.registering(Sync::class) {
             "drawable/ic_launcher_monochrome.xml",
             "drawable/ic_add_24.xml",
             "values/colors.xml",
+            "mipmap/ic_launcher.xml",
             "xml/locales_config.xml",
         )
-    }
-    // Both apps require API 35+, so the API 33 adaptive icon is always selected.
-    from(rootProject.file("app/src/main/res/mipmap-anydpi-v33")) {
-        include("ic_launcher.xml")
-        into("mipmap-anydpi")
     }
     into(layout.buildDirectory.dir("generated/res/watchLauncher"))
 }

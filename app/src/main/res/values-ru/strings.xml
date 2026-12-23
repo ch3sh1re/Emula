@@ -111,7 +111,7 @@
     <string name="diagnostics_email_unavailable_title">Нет почтового приложения</string>
     <string name="diagnostics_email_unavailable_message">Скопируйте отчёт и проверьте, нет ли в нём UID карт и других данных, которыми не хотите делиться. Затем отправьте его на адрес %1$s через свою почту.</string>
     <string name="diagnostics_copied">Данные диагностики скопированы</string>
-    <string name="diagnostics_reading">Сбор данных NFC…</string>
+    <string name="diagnostics_reading">%1$s\n\nСбор данных NFC…</string>
     <string name="diagnostics_failed">Ошибка проверки: %1$s</string>
     <string name="diagnostics_read_only_note">При проверке считываются настройки контроллера. UID не меняется.</string>
     <string name="delete_card_title">Удалить карту?</string>

@@ -111,7 +111,7 @@
     <string name="diagnostics_email_unavailable_title">Aucune application de messagerie</string>
     <string name="diagnostics_email_unavailable_message">Copiez le rapport et vérifiez s’il contient des UID de cartes ou des informations que vous ne souhaitez pas partager. Envoyez-le ensuite à %1$s via votre messagerie.</string>
     <string name="diagnostics_copied">Diagnostic copié</string>
-    <string name="diagnostics_reading">Collecte des données NFC…</string>
+    <string name="diagnostics_reading">%1$s\n\nCollecte des données NFC…</string>
     <string name="diagnostics_failed">Échec du contrôle : %1$s</string>
     <string name="diagnostics_read_only_note">Ce contrôle lit uniquement la configuration du contrôleur et ne modifie pas l’UID.</string>
     <string name="delete_card_title">Supprimer la carte ?</string>

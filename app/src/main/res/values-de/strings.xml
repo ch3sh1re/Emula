@@ -111,7 +111,7 @@
     <string name="diagnostics_email_unavailable_title">Keine E-Mail-App verfügbar</string>
     <string name="diagnostics_email_unavailable_message">Kopieren Sie den Bericht und prüfen Sie ihn auf Karten-UIDs und andere private Daten. Senden Sie ihn dann über Ihren E-Mail-Dienst an %1$s.</string>
     <string name="diagnostics_copied">Diagnosedaten kopiert</string>
-    <string name="diagnostics_reading">NFC-Daten werden erfasst…</string>
+    <string name="diagnostics_reading">%1$s\n\nNFC-Daten werden erfasst…</string>
     <string name="diagnostics_failed">Prüfung fehlgeschlagen: %1$s</string>
     <string name="diagnostics_read_only_note">Die Prüfung liest nur die Controller-Konfiguration. Die UID bleibt unverändert.</string>
     <string name="delete_card_title">Karte löschen?</string>

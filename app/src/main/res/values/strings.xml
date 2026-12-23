@@ -116,7 +116,7 @@
     <string name="diagnostics_email_unavailable_title">No email app available</string>
     <string name="diagnostics_email_unavailable_message">Copy the report, review it for card UIDs or other information you do not want to share, then send it to %1$s using your preferred email service.</string>
     <string name="diagnostics_copied">Diagnostics copied</string>
-    <string name="diagnostics_reading">Collecting NFC details…</string>
+    <string name="diagnostics_reading">%1$s\n\nCollecting NFC details…</string>
     <string name="diagnostics_failed">Check failed: %1$s</string>
     <string name="diagnostics_read_only_note">This check only reads the controller configuration and does not change the UID.</string>
 

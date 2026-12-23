@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -1313,8 +1314,7 @@ public final class MainActivity extends Activity {
         activeProbeButton.setOnClickListener(v -> {
             activeProbeButton.setEnabled(false);
             setDiagnosticsExportEnabled(copyButton, emailButton, false);
-            diagnosticsText.setText(initialSummary + "\n\n"
-                    + getString(R.string.diagnostics_reading));
+            diagnosticsText.setText(getString(R.string.diagnostics_reading, initialSummary));
             reportScroll.scrollTo(0, 0);
             Context app = getApplicationContext();
             nfc.submit(false, state -> {
@@ -1391,8 +1391,9 @@ public final class MainActivity extends Activity {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             WindowManager.LayoutParams params = window.getAttributes();
-            params.width = getEditorDialogWidth();
-            params.height = getDiagnosticsDialogHeight();
+            Rect bounds = availableDialogBounds();
+            params.width = getDialogWidth(bounds.width());
+            params.height = Math.max(1, Math.min(bounds.height() - dp(36), dp(720)));
             params.dimAmount = 0.68f;
             window.setAttributes(params);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -1406,15 +1407,17 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private int getDiagnosticsDialogHeight() {
-        int availableHeight = getResources().getDisplayMetrics().heightPixels;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
-            Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            availableHeight = metrics.getBounds().height() - safeInsets.top - safeInsets.bottom;
-        }
-        return Math.max(1, Math.min(availableHeight - dp(36), dp(720)));
+    private Rect availableDialogBounds() {
+        WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
+        Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        Rect bounds = new Rect(metrics.getBounds());
+        bounds.inset(safeInsets);
+        return bounds;
+    }
+
+    private int getDialogWidth(int availableWidth) {
+        return Math.max(1, Math.min(availableWidth - dp(36), dp(520)));
     }
 
     private boolean usesAutomaticRawTrial(boolean modernApi) {
@@ -1766,23 +1769,13 @@ public final class MainActivity extends Activity {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             WindowManager.LayoutParams params = window.getAttributes();
-            params.width = getEditorDialogWidth();
-            params.height = getEditorDialogHeight();
+            Rect bounds = availableDialogBounds();
+            params.width = getDialogWidth(bounds.width());
+            params.height = getEditorDialogHeight(bounds.height());
             params.dimAmount = 0.68f;
             window.setAttributes(params);
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
-    }
-
-    private int getEditorDialogWidth() {
-        int availableWidth = getResources().getDisplayMetrics().widthPixels;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
-            Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            availableWidth = metrics.getBounds().width() - safeInsets.left - safeInsets.right;
-        }
-        return Math.max(1, Math.min(availableWidth - dp(36), dp(520)));
     }
 
     private String[] readEditorUidParts() {
@@ -1808,14 +1801,7 @@ public final class MainActivity extends Activity {
         // Preserve the current status and window bounds; only the byte layout changes.
     }
 
-    private int getEditorDialogHeight() {
-        int availableHeight = getResources().getDisplayMetrics().heightPixels;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
-            Insets safeInsets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            availableHeight = metrics.getBounds().height() - safeInsets.top - safeInsets.bottom;
-        }
+    private int getEditorDialogHeight(int availableHeight) {
         // The UID area reserves two rows in every mode. Window height must also stay
         // independent of UID length, including in shorter portrait/landscape windows.
         int requiredHeight = dp(716);
@@ -1976,9 +1962,7 @@ public final class MainActivity extends Activity {
             }
             return true;
         });
-        if (Build.VERSION.SDK_INT >= 24) {
-            field.setImeHintLocales(new LocaleList(Locale.US));
-        }
+        field.setImeHintLocales(new LocaleList(Locale.US));
         field.setFilters(editorByteFilters());
         field.setBackgroundTintList(null);
         field.setBackground(AppDialogs.fieldBackground(this, android.R.attr.state_activated));
@@ -2602,10 +2586,7 @@ public final class MainActivity extends Activity {
     }
 
     private void performConfirmHaptic(View view) {
-        int feedback = Build.VERSION.SDK_INT >= 30
-                ? HapticFeedbackConstants.CONFIRM
-                : HapticFeedbackConstants.VIRTUAL_KEY;
-        view.performHapticFeedback(feedback);
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
     }
 
     private int dp(int value) {
