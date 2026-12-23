@@ -192,6 +192,15 @@
     <string name="background_channel">Управление NFC-картами</string>
     <string name="background_working">Обновление NFC…</string>
     <string name="background_recovery">Нужно восстановить NFC. Нажмите «Отключить» для повторной попытки.</string>
+    <string name="auto_stop_description">Автоотключение · %1$s</string>
+    <string name="auto_stop_title">Автоотключение</string>
+    <string name="auto_stop_hint">1–%1$d с. Пусто или 0 — таймер выключен.</string>
+    <string name="auto_stop_notice">В некоторых режимах Raw Android позволяет отключить карту только при открытой Emula.\n\nВ этих режимах виджет, плитка и ярлык откроют окно с таймером. Оно закроется после восстановления NFC.\n\nЕсли свернуть окно или заблокировать экран, карта может остаться активной до возвращения в Emula.</string>
+    <string name="auto_stop_off">Выкл.</string>
+    <string name="auto_stop_seconds">%1$d с</string>
+    <string name="auto_stop_label">Секунды</string>
+    <string name="auto_stop_clear">Очистить поле</string>
+    <string name="auto_stop_open">Откройте Emula, чтобы завершить отключение карты.</string>
     <string name="background_stop">Отключить</string>
     <string name="background_approve_in_app">Откройте Emula и подтвердите режим NFC.</string>
     <string name="background_busy">Дождитесь завершения операции с картой и повторите попытку.</string>

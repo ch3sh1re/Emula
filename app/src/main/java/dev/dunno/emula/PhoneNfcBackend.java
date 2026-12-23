@@ -125,6 +125,18 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         return OnePlusRawRecovery.selected(context, settings.getBoolean("force_raw_mode", false));
     }
 
+    @Override public boolean stopNeedsScreen() {
+        return OnePlusRawRecovery.hasPendingRestore(context)
+                || (legacy.getBoolean("pending_restore", false)
+                    && (legacy.getBoolean("uid_only_session", false)
+                        || (legacy.getBoolean("pending_unverified", false)
+                            && "UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context)))));
+    }
+
+    @Override public boolean canStopNow() {
+        return !stopNeedsScreen() || pollingUi.hasFocus();
+    }
+
     @Override public PhoneNfcSession.Reason preflight(SavedCard card) {
         PhoneNfcSession.Reason unavailable = readiness();
         if (unavailable != null) return unavailable;

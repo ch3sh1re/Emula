@@ -192,6 +192,15 @@
     <string name="background_channel">Керування NFC-картками</string>
     <string name="background_working">Оновлення NFC…</string>
     <string name="background_recovery">Потрібно відновити NFC. Натисніть «Вимкнути», щоб повторити спробу.</string>
+    <string name="auto_stop_description">Автовимкнення · %1$s</string>
+    <string name="auto_stop_title">Автовимкнення</string>
+    <string name="auto_stop_hint">1–%1$d с. Порожнє поле або 0 вимикає таймер.</string>
+    <string name="auto_stop_notice">У деяких режимах Raw Android дозволяє вимкнути картку лише тоді, коли Emula відкрита на екрані.\n\nУ цих режимах віджет, плитка або ярлик відкриють вікно таймера. Воно закриється після відновлення NFC.\n\nЯкщо згорнути вікно або заблокувати екран, картка може залишитися активною до повернення в Emula.</string>
+    <string name="auto_stop_off">Вимк.</string>
+    <string name="auto_stop_seconds">%1$d с</string>
+    <string name="auto_stop_label">Секунди</string>
+    <string name="auto_stop_clear">Очистити поле</string>
+    <string name="auto_stop_open">Відкрийте Emula, щоб завершити вимкнення картки.</string>
     <string name="background_stop">Вимкнути</string>
     <string name="background_approve_in_app">Відкрийте Emula й підтвердьте режим NFC.</string>
     <string name="background_busy">Дочекайтеся завершення операції з карткою та повторіть спробу.</string>

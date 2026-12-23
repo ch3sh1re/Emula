@@ -206,6 +206,15 @@
     <string name="background_channel">NFC card control</string>
     <string name="background_working">Updating NFC…</string>
     <string name="background_recovery">NFC needs restoration. Tap Deactivate to retry.</string>
+    <string name="auto_stop_description">Auto-deactivate · %1$s</string>
+    <string name="auto_stop_title">Auto-deactivate</string>
+    <string name="auto_stop_hint">1–%1$d s. Leave blank or enter 0 to turn off.</string>
+    <string name="auto_stop_notice">In some Raw modes, Android requires Emula to be on screen to deactivate a card.\n\nIn these modes, a widget, tile or shortcut opens a small timer window. It closes after NFC is restored.\n\nIf you leave or lock the screen, the card may stay active until you return to Emula.</string>
+    <string name="auto_stop_off">Off</string>
+    <string name="auto_stop_seconds">%1$d s</string>
+    <string name="auto_stop_label">Seconds</string>
+    <string name="auto_stop_clear">Clear duration</string>
+    <string name="auto_stop_open">Open Emula to finish deactivating the card.</string>
     <string name="background_stop">Deactivate</string>
     <string name="background_approve_in_app">Open Emula to approve the NFC mode.</string>
     <string name="background_busy">Finish the current card operation, then try again.</string>

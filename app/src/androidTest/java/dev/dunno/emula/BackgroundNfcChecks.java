@@ -3,6 +3,8 @@ package dev.dunno.emula;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.Dialog;
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -38,7 +40,12 @@ final class BackgroundNfcChecks {
         public boolean recoveryPending() { return pending; }
         public boolean flagOnlyBootCheckPending() { return flagOnly; }
         public void checkFlagOnlyBootRecord() { bootChecks++; flagOnly = false; }
-        public PhoneNfcSession.Reason preflight(SavedCard card) { return null; }
+        volatile NfcUiContext<Activity> requiredWindow;
+        public boolean stopNeedsScreen() { return requiredWindow != null; }
+        public PhoneNfcSession.Reason preflight(SavedCard card) {
+            return requiredWindow != null && !requiredWindow.hasFocus()
+                    ? PhoneNfcSession.Reason.FOREGROUND_REQUIRED : null;
+        }
         public void remember(SavedCard card) { last = card.id; }
         public void forgetActive() { active = null; CardSession.clearActiveCard(); }
         public boolean initialize() { restores++; pending = false; forgetActive(); return true; }
@@ -47,6 +54,7 @@ final class BackgroundNfcChecks {
                 changeEntered.countDown();
                 if (!allowChange.await(10, TimeUnit.SECONDS)) throw new AssertionError("Change gate timed out");
             }
+            check(requiredWindow == null || requiredWindow.hasFocus(), "This path needs a focused Activity");
             writes++;
             if (fail) { pending = true; throw new IllegalStateException("Simulated restoration failure"); }
             active = card == null ? null : card.id;
@@ -61,6 +69,10 @@ final class BackgroundNfcChecks {
         Application app = (Application) context.getApplicationContext();
         SharedPreferences prefs = context.getSharedPreferences("office_cards", Context.MODE_PRIVATE);
         String originalCards = prefs.getString("cards", null);
+        SharedPreferences settings = PhoneStopAlarm.settings(context);
+        boolean saved = settings.contains(PhoneStopAlarm.SECONDS);
+        boolean noticeSeen = settings.getBoolean(AutoStopDialog.NOTICE_SEEN, false);
+        int originalSeconds = settings.getInt(PhoneStopAlarm.SECONDS, 0);
         SavedCard first = new SavedCard("background-test-a", "Background A", new byte[] {1, 2, 3, 4});
         SavedCard second = new SavedCard("background-test-b", "Background B", new byte[] {4, 3, 2, 1});
         Backend backend = new Backend(List.of(first, second));
@@ -84,6 +96,7 @@ final class BackgroundNfcChecks {
             test.runOnMainSync(() -> {
                 previous.set(PhoneNfcRuntime.installForTest(context, backend));
                 installed.set(PhoneNfcRuntime.get(context));
+                settings.edit().remove(PhoneStopAlarm.SECONDS).remove(AutoStopDialog.NOTICE_SEEN).apply();
                 CardStore.replaceAll(context, backend.cards);
                 app.registerActivityLifecycleCallbacks(callbacks);
             });
@@ -262,8 +275,99 @@ final class BackgroundNfcChecks {
             await(test, () -> mainOpened.get() == 2 && backend.active == null && !runtime.isBusy()
                     && !runtime.serviceRunning(), "UID retry Stop opens Emula and restores the active session");
             check(backend.writes == beforeRetryStop + 1, "Only one restoration after UID retry Stop");
+            test.runOnMainSync(() -> checkTimerDialog(runtime.pollingUi.attached(), settings, true));
+            test.runOnMainSync(() -> checkTimerDialog(runtime.pollingUi.attached(), settings, false));
+            test.runOnMainSync(() -> checkTimerOff(runtime.pollingUi.attached(), settings, true));
+            test.runOnMainSync(() -> checkTimerOff(runtime.pollingUi.attached(), settings, false));
+            test.runOnMainSync(() -> checkTimerDialog(runtime.pollingUi.attached(), settings, false));
             test.runOnMainSync(() -> runtime.pollingUi.attached().finish());
             await(test, () -> runtime.pollingUi.attached() == null, "Close UID retry Stop activity");
+            int beforeTimed = backend.writes;
+            context.startActivity(QuickAccess.launcherIntent(context, first.id));
+            await(test, () -> {
+                StatusBarNotification posted = notification(context, 201);
+                if (posted == null || !first.id.equals(backend.active) || runtime.isBusy()) return false;
+                Notification ongoing = posted.getNotification();
+                return ongoing.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+                        && ongoing.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)
+                        && ongoing.actions != null && ongoing.actions.length == 1;
+            }, "Timed shortcut must show a countdown with Stop");
+            PhoneAutoStop.Alarm alarm = runtime.session.autoStop.pending();
+            check(alarm != null && alarm.equals(new PhoneStopAlarm.Scheduler(context).saved()),
+                    "Backup must carry the same activation token and elapsed deadline");
+            settings.edit().remove(PhoneStopAlarm.SECONDS).apply();
+            await(test, () -> backend.active == null && !runtime.isBusy() && !runtime.serviceRunning(),
+                    "Changing the setting must preserve the existing timer until expiry");
+            check(backend.writes == beforeTimed + 2 && new PhoneStopAlarm.Scheduler(context).saved() == null,
+                    "Timed activation must restore exactly once and retire the backup");
+            job(test, runtime, true, state -> { state.change(second.id, false); return null; }, false);
+            test.runOnMainSync(() -> runtime.autoStop(alarm.id(), null));
+            check(runtime.session.autoStop.pending() == null && second.id.equals(backend.active)
+                    && backend.writes == beforeTimed + 3, "A stale timer must not stop a newer card");
+            job(test, runtime, true, state -> { state.change(null, false); return null; }, false);
+            await(test, () -> !runtime.serviceRunning(), "Stop before foreground-only trial");
+            backend.requiredWindow = runtime.pollingUi;
+            settings.edit().putInt(PhoneStopAlarm.SECONDS, 3).apply();
+            int beforeWindow = backend.writes;
+            context.startActivity(QuickAccess.launcherIntent(context, first.id));
+            await(test, () -> runtime.pollingUi.attached() instanceof TimedCardActivity
+                    && first.id.equals(backend.active) && !runtime.isBusy(), "Compact window for a timed shortcut");
+            await(test, () -> backend.active == null && runtime.pollingUi.attached() == null
+                    && !runtime.serviceRunning(), "Expiry restores NFC and dismisses the window");
+            check(backend.writes == beforeWindow + 2 && mainOpened.get() == 2,
+                    "Timed shortcut must restore once without opening the whole card list");
+            context.startActivity(TimedCardActivity.launch(context, null));
+            await(test, () -> runtime.pollingUi.attached() instanceof TimedCardActivity
+                    && first.id.equals(backend.active) && !runtime.isBusy(), "Timed tile uses the selected card");
+            test.runOnMainSync(() -> runtime.pollingUi.attached().moveTaskToBack(true));
+            await(test, () -> runtime.pollingUi.attached() == null && runtime.session.autoStop.pending() != null
+                    && runtime.session.autoStop.due(runtime.session.autoStop.pending().id())
+                    && !runtime.isBusy() && notification(context, 201) != null
+                    && context.getString(R.string.auto_stop_open).contentEquals(
+                        notification(context, 201).getNotification().extras.getCharSequence(Notification.EXTRA_TEXT)),
+                    "Leaving early must defer a foreground-only Stop");
+            check(backend.writes == beforeWindow + 3, "No blind restore without focus");
+            notification(context, 201).getNotification().actions[0].actionIntent.send(context, 0,
+                    null, null, null, null, android.app.ActivityOptions.makeBasic()
+                            .setPendingIntentBackgroundActivityStartMode(
+                                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle());
+            await(test, () -> backend.active == null && runtime.pollingUi.attached() == null
+                    && !runtime.serviceRunning(), "Notification action must restore and close only its window");
+            check(backend.writes == beforeWindow + 4 && mainOpened.get() == 2,
+                    "A deferred timeout and notification must share one restoration");
+            settings.edit().putInt(PhoneStopAlarm.SECONDS, 30).apply();
+            context.startActivity(QuickAccess.launcherIntent(context, first.id));
+            await(test, () -> runtime.pollingUi.attached() instanceof TimedCardActivity
+                    && first.id.equals(backend.active) && !runtime.isBusy(), "Window ready for early Stop");
+            test.runOnMainSync(() -> {
+                View root = runtime.pollingUi.attached().getWindow().getDecorView();
+                View stop = find(root, v -> v instanceof TextView text
+                        && text.getText().toString().equals(context.getString(R.string.background_stop)));
+                check(stop != null && stop.isEnabled(), "Timer window offers Stop");
+                stop.performClick();
+            });
+            await(test, () -> backend.active == null && runtime.pollingUi.attached() == null
+                    && !runtime.serviceRunning(), "Stop restores early and closes the timer");
+            check(backend.writes == beforeWindow + 6 && runtime.session.autoStop.pending() == null,
+                    "Early Stop cancels the scheduled restoration");
+            settings.edit().putInt(PhoneStopAlarm.SECONDS, 3).apply();
+            context.startActivity(QuickAccess.launcherIntent(context, first.id));
+            await(test, () -> runtime.pollingUi.attached() instanceof TimedCardActivity
+                    && first.id.equals(backend.active) && !runtime.isBusy(), "Window ready for failure check");
+            backend.fail = true;
+            await(test, () -> backend.pending && !runtime.isBusy(), "Simulated restoration failed");
+            test.runOnMainSync(() -> {
+                Activity window = runtime.pollingUi.attached();
+                check(window instanceof TimedCardActivity && !window.isFinishing(),
+                        "A failed restoration must leave the window visible");
+                View close = find(window.getWindow().getDecorView(), v -> v instanceof TextView text
+                        && text.getText().toString().equals(context.getString(R.string.action_close)));
+                check(close != null && close.isEnabled(), "A failed restoration offers Close");
+                close.performClick();
+            });
+            await(test, () -> runtime.pollingUi.attached() == null, "Close failure message");
+            check(backend.writes == beforeWindow + 8 && backend.pending && runtime.session.autoStop.pending() == null,
+                    "Closing a failure must preserve recovery without replaying Stop");
         } finally {
             PhoneNfcRuntime runtime = installed.get();
             if (runtime != null) {
@@ -272,9 +376,14 @@ final class BackgroundNfcChecks {
                 if (backend.allowChange != null) backend.allowChange.countDown();
                 backend.changeEntered = null;
                 backend.fail = false;
+                backend.requiredWindow = null;
                 job(test, runtime, true, state -> { state.change(null, false); return null; }, false);
                 await(test, () -> !runtime.serviceRunning(), "Cleanup service shutdown");
                 test.runOnMainSync(() -> {
+                    if (noticeSeen) settings.edit().putBoolean(AutoStopDialog.NOTICE_SEEN, true).apply();
+                    else settings.edit().remove(AutoStopDialog.NOTICE_SEEN).apply();
+                    if (saved) settings.edit().putInt(PhoneStopAlarm.SECONDS, originalSeconds).apply();
+                    else settings.edit().remove(PhoneStopAlarm.SECONDS).apply();
                     app.unregisterActivityLifecycleCallbacks(callbacks);
                     CardSession.clearActiveCard();
                     SharedPreferences.Editor edit = prefs.edit();
@@ -285,6 +394,74 @@ final class BackgroundNfcChecks {
             }
             test.getUiAutomation().dropShellPermissionIdentity();
         }
+    }
+
+    private static void checkTimerOff(Activity activity, SharedPreferences settings, boolean clear) {
+        settings.edit().putInt(PhoneStopAlarm.SECONDS, 3600).apply();
+        AutoStopButton button = (AutoStopButton) find(activity.getWindow().getDecorView(),
+                v -> v instanceof AutoStopButton);
+        button.refresh();
+        check(activity.getString(R.string.auto_stop_description, activity.getString(R.string.auto_stop_seconds, 99))
+                        .contentEquals(button.getContentDescription())
+                        && new PhoneStopAlarm.Scheduler(activity).seconds() == 99,
+                "The toolbar and next activation must cap legacy settings at 99 seconds");
+        Dialog dialog = AutoStopDialog.show(activity);
+        View root = dialog.getWindow().getDecorView();
+        EditText field = (EditText) find(root, v -> v instanceof EditText);
+        check(field.getText().toString().equals("99"), "Show the capped duration");
+        check(field.getPaint().measureText("99") <= field.getMeasuredWidth()
+                - field.getPaddingLeft() - field.getPaddingRight(), "The maximum duration must fit");
+        if (clear) {
+            find(root, v -> activity.getString(R.string.auto_stop_clear).contentEquals(
+                    String.valueOf(v.getContentDescription()))).performClick();
+            check(field.getText().length() == 0 && settings.getInt(PhoneStopAlarm.SECONDS, 0) == 3600,
+                    "Clear edits only the draft");
+        } else {
+            field.setText("0");
+        }
+        field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        check(!dialog.isShowing() && settings.getInt(PhoneStopAlarm.SECONDS, -1) == 0
+                        && settings.getBoolean(AutoStopDialog.NOTICE_SEEN, false),
+                "Done with zero or empty input disables the timer without resetting the notice");
+    }
+
+    private static void checkTimerDialog(Activity activity, SharedPreferences settings, boolean cancel) {
+        boolean seen = settings.getBoolean(AutoStopDialog.NOTICE_SEEN, false);
+        settings.edit().remove(PhoneStopAlarm.SECONDS).apply();
+        AutoStopButton button = (AutoStopButton) find(activity.getWindow().getDecorView(),
+                v -> v instanceof AutoStopButton);
+        ViewGroup header = (ViewGroup) button.getParent();
+        int position = header.indexOfChild(button);
+        check(activity.getString(R.string.search_cards).equals(header.getChildAt(position - 1).getContentDescription())
+                && activity.getString(R.string.app_menu).equals(header.getChildAt(position + 1).getContentDescription()),
+                "The timer belongs between Search and the app menu");
+        Dialog dialog = AutoStopDialog.show(activity);
+        View root = dialog.getWindow().getDecorView();
+        EditText field = (EditText) find(root, v -> v instanceof EditText);
+        View save = find(root, v -> v instanceof TextView text
+                && text.getText().toString().equals(activity.getString(R.string.action_save)));
+        check(field.getText().length() == 0 && find(root, v -> v instanceof android.widget.RadioGroup) == null,
+                "Off uses an empty numeric field without presets");
+        field.setText("3");
+        check(save.isEnabled(), "A valid duration enables Save");
+        save.performClick();
+        if (!seen) {
+            check(dialog.isShowing() && !settings.contains(PhoneStopAlarm.SECONDS)
+                    && ((TextView) save).getText().toString().equals(activity.getString(R.string.action_enable)),
+                    "First enable must explain the foreground requirement before saving");
+            if (cancel) {
+                find(root, v -> v instanceof TextView text && text.getText().toString()
+                        .equals(activity.getString(R.string.action_cancel))).performClick();
+                check(!dialog.isShowing() && !settings.contains(PhoneStopAlarm.SECONDS)
+                        && !settings.getBoolean(AutoStopDialog.NOTICE_SEEN, false),
+                        "Cancelling the explanation leaves auto-stop off and the notice available");
+                return;
+            }
+            save.performClick();
+        }
+        check(settings.getBoolean(AutoStopDialog.NOTICE_SEEN, false), "Remember the first decision");
+        check(!dialog.isShowing() && settings.getInt(PhoneStopAlarm.SECONDS, 0) == 3,
+                "The duration must be saved");
     }
 
     private static View find(View root, Predicate<View> match) {

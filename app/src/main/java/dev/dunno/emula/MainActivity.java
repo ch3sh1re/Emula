@@ -18,7 +18,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
@@ -70,7 +69,7 @@ import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(27, 29, 33);
-    private static final int SURFACE = Color.rgb(48, 52, 60);
+    private static final int SURFACE = AppDialogs.FIELD;
     private static final int DIALOG_SURFACE = AppDialogs.SURFACE;
     private static final int TEXT_SECONDARY = AppDialogs.SECONDARY;
     private static final int ACCENT = AppDialogs.ACCENT;
@@ -123,6 +122,7 @@ public final class MainActivity extends Activity {
     private CardQuickActions quickActions;
     private PhoneNfcRuntime nfc;
     private Dialog nfcConsentDialog;
+    private Dialog autoStopDialog;
     private Button pocoProfileApproval;
     private final Runnable nfcStateChanged = () -> {
         if (isFinishing() || isDestroyed()) return;
@@ -141,6 +141,7 @@ public final class MainActivity extends Activity {
     private EditText mainSearchInput;
     private TextView screenCaption;
     private ImageButton searchButton;
+    private AutoStopButton autoStopButton;
     private LinearLayout hiddenActiveCard;
     private TextView hiddenActiveLabel;
     private Button hiddenActiveStop;
@@ -281,6 +282,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        autoStopButton.refresh();
         resumed = true;
         nfc.resumeUi(this);
         if (nfc.session.needsForegroundBootCheck()) {
@@ -382,6 +384,7 @@ public final class MainActivity extends Activity {
         nfc.removeListener(nfcStateChanged);
         nfc.detachUi(this);
         if (nfcConsentDialog != null) nfcConsentDialog.dismiss();
+        if (autoStopDialog != null) autoStopDialog.dismiss();
         super.onDestroy();
     }
 
@@ -445,12 +448,12 @@ public final class MainActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText(R.string.screen_title);
         heading.setTextColor(Color.WHITE);
-        heading.setTextSize(30);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        heading.setSingleLine(true);
+        heading.setMaxLines(1);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setAutoSizeTextTypeUniformWithConfiguration(16, 30, 1, TypedValue.COMPLEX_UNIT_SP);
         heading.setEllipsize(TextUtils.TruncateAt.END);
-        header.addView(heading, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        header.addView(heading, new LinearLayout.LayoutParams(0, dp(48), 1));
 
         addButton = iconAction(R.drawable.ic_add_24, R.string.add_card);
         addButton.setOnClickListener(v -> {
@@ -461,6 +464,18 @@ public final class MainActivity extends Activity {
         searchButton = iconAction(R.drawable.ic_search_24, R.string.search_cards);
         searchButton.setOnClickListener(v -> openMainSearch());
         header.addView(searchButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        autoStopButton = new AutoStopButton(this);
+        applyBorderlessRipple(autoStopButton);
+        autoStopButton.setOnClickListener(v -> {
+            if (busy || readerMode || autoStopDialog != null) return;
+            autoStopDialog = AutoStopDialog.show(this);
+            autoStopDialog.setOnDismissListener(d -> {
+                autoStopDialog = null;
+                autoStopButton.refresh();
+            });
+        });
+        header.addView(autoStopButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         appMenuButton = iconAction(R.drawable.ic_more_vert_24, R.string.app_menu);
         appMenuButton.setOnClickListener(this::showAppMenu);
@@ -585,6 +600,7 @@ public final class MainActivity extends Activity {
         appMenuButton.setEnabled(controlsEnabled);
         appMenuButton.setAlpha(1f);
         searchButton.setEnabled(controlsEnabled);
+        autoStopButton.setEnabled(controlsEnabled);
         refreshPermissionUi();
         cardsContainer.post(() -> {
             if (cardTransfer != null) cardTransfer.onHostReady();
@@ -996,8 +1012,24 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         if (active) {
-            TextView badge = new TextView(this);
-            badge.setText(R.string.card_state_in_use);
+            PhoneAutoStop.Alarm alarm = nfc.session.autoStop.pending();
+            TextView badge;
+            if (alarm != null && alarm.atElapsed() > android.os.SystemClock.elapsedRealtime()) {
+                android.widget.Chronometer timer = new android.widget.Chronometer(this);
+                timer.setCountDown(true);
+                timer.setBase(alarm.atElapsed());
+                timer.setOnChronometerTickListener(view -> {
+                    if (android.os.SystemClock.elapsedRealtime() >= view.getBase()) {
+                        view.stop();
+                        view.setText(R.string.card_state_in_use);
+                    }
+                });
+                timer.start();
+                badge = timer;
+            } else {
+                badge = new TextView(this);
+                badge.setText(R.string.card_state_in_use);
+            }
             badge.setTextColor(Color.WHITE);
             badge.setTextSize(10);
             badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1579,7 +1611,7 @@ public final class MainActivity extends Activity {
         editorName.setTextSize(17);
         editorName.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         editorName.setBackgroundTintList(null);
-        editorName.setBackground(editorFieldBackground(android.R.attr.state_focused));
+        editorName.setBackground(AppDialogs.fieldBackground(this, android.R.attr.state_focused));
         editorName.setPadding(dp(12), 0, dp(12), 0);
         if (card != null) editorName.setText(card.name);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
@@ -1850,7 +1882,7 @@ public final class MainActivity extends Activity {
         editorSak.setTypeface(Typeface.MONOSPACE);
         editorSak.setGravity(Gravity.CENTER);
         editorSak.setBackgroundTintList(null);
-        editorSak.setBackground(editorFieldBackground(android.R.attr.state_focused));
+        editorSak.setBackground(AppDialogs.fieldBackground(this, android.R.attr.state_focused));
         editorSak.setPadding(dp(8), 0, dp(8), 0);
         if (card != null && card.sak != null) editorSak.setText(CardSak.hex(card.sak));
         form.addView(editorSak, new LinearLayout.LayoutParams(dp(96), dp(48)));
@@ -1925,7 +1957,7 @@ public final class MainActivity extends Activity {
         }
         field.setFilters(editorByteFilters());
         field.setBackgroundTintList(null);
-        field.setBackground(editorFieldBackground(android.R.attr.state_activated));
+        field.setBackground(AppDialogs.fieldBackground(this, android.R.attr.state_activated));
         field.addTextChangedListener(new TextWatcher() {
             private boolean deleting;
 
@@ -1938,17 +1970,6 @@ public final class MainActivity extends Activity {
             }
         });
         return field;
-    }
-
-    private StateListDrawable editorFieldBackground(int activeState) {
-        StateListDrawable background = new StateListDrawable();
-        GradientDrawable focused = rounded(SURFACE, 10);
-        focused.setStroke(dp(2), ACCENT);
-        GradientDrawable idle = rounded(SURFACE, 10);
-        idle.setStroke(dp(1), Color.rgb(91, 98, 112));
-        background.addState(new int[] {activeState}, focused);
-        background.addState(new int[0], idle);
-        return background;
     }
 
     private Button dialogAction(int textResource) {

@@ -2,6 +2,7 @@ package dev.dunno.emula;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -10,6 +11,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,14 +28,15 @@ import android.widget.TextView;
 /** Phone dialog surfaces, actions and bounded layouts shared by confirmations and choices. */
 final class AppDialogs {
     static final int SURFACE = Color.rgb(53, 57, 65);
+    static final int FIELD = Color.rgb(48, 52, 60);
     static final int SECONDARY = Color.rgb(174, 181, 194);
     static final int ACCENT = Color.rgb(113, 164, 255);
     static final int ERROR = Color.rgb(255, 138, 128);
 
     private AppDialogs() {}
 
-    static int dp(Activity activity, int value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    static int dp(Context context, int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
     private static GradientDrawable rounded(Activity activity, int color, int radius) {
@@ -41,6 +44,17 @@ final class AppDialogs {
         shape.setColor(color);
         shape.setCornerRadius(dp(activity, radius));
         return shape;
+    }
+
+    static StateListDrawable fieldBackground(Activity activity, int activeState) {
+        StateListDrawable background = new StateListDrawable();
+        GradientDrawable focused = rounded(activity, FIELD, 10);
+        focused.setStroke(dp(activity, 2), ACCENT);
+        GradientDrawable idle = rounded(activity, FIELD, 10);
+        idle.setStroke(dp(activity, 1), Color.rgb(91, 98, 112));
+        background.addState(new int[] {activeState}, focused);
+        background.addState(new int[0], idle);
+        return background;
     }
 
     static LinearLayout panel(Activity activity, int title) {
@@ -88,7 +102,7 @@ final class AppDialogs {
         fit(activity, dialog, panel);
     }
 
-    private static void fit(Activity activity, Dialog dialog, LinearLayout panel) {
+    static void fit(Activity activity, Dialog dialog, LinearLayout panel) {
         Window window = dialog.getWindow();
         if (window == null) return;
         WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();

@@ -43,7 +43,7 @@ final class PhoneNfcRuntime {
         this.context = context.getApplicationContext();
         foregroundListen = null;
         pocoTms = null;
-        session = new PhoneNfcSession(backend);
+        session = new PhoneNfcSession(backend, new PhoneStopAlarm.Scheduler(this.context));
     }
 
     private PhoneNfcRuntime(Context context) {
@@ -51,7 +51,8 @@ final class PhoneNfcRuntime {
         foregroundListen = OnePlusForegroundListen.forPhone();
         pocoTms = PocoTmsClient.targets()
                 ? new PocoTmsController(this.context, PocoTmsClient::connect) : null;
-        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms));
+        session = new PhoneNfcSession(new PhoneNfcBackend(this.context, pollingUi, pocoTms),
+                new PhoneStopAlarm.Scheduler(this.context));
     }
 
     static synchronized PhoneNfcRuntime installForTest(Context context, PhoneNfcSession.Backend backend) {
@@ -104,6 +105,8 @@ final class PhoneNfcRuntime {
         if (owner instanceof android.app.Activity) pollingUi.detach((android.app.Activity) owner);
     }
     void resumeUi(android.app.Activity owner) {
+        // A timed quick window may have temporarily owned the foreground.
+        if (uiOwner == owner && pollingUi.attached() != owner) pollingUi.attach(owner);
         pollingUi.resume(owner);
         updateForegroundListen();
     }
@@ -112,8 +115,13 @@ final class PhoneNfcRuntime {
         if (uiOwner == owner && foregroundListen != null) foregroundListen.release();
     }
     void focusUi(android.app.Activity owner, boolean focused) {
+        if (focused && uiOwner == owner && pollingUi.attached() != owner) resumeUi(owner);
         pollingUi.focus(owner, focused);
-        if (focused) updateForegroundListen();
+        if (focused) {
+            PhoneAutoStop.Alarm alarm = session.autoStop.pending();
+            if (alarm != null && session.autoStop.due(alarm.id())) autoStop(alarm.id(), null);
+            else updateForegroundListen();
+        }
     }
 
     private void updateForegroundListen() {
@@ -165,6 +173,30 @@ final class PhoneNfcRuntime {
 
     <T> void submit(boolean hardware, Work<T> work, Completion<T> completion) {
         enqueue(new Job<>(hardware, false, work, completion));
+    }
+
+    void autoStop(String token, Runnable finished) {
+        if (!session.autoStop.due(token)) {
+            if (finished != null) finished.run();
+            return;
+        }
+        // A live activation already owns its service. A cold backup receiver keeps
+        // this job alive with goAsync, without starting a background FGS.
+        enqueue(new Job<>(true, false, true, state -> state.stopIfDue(token), (stopped, failure) -> {
+            try {
+                if (failure != null) {
+                    if (!(pollingUi.attached() instanceof TimedCardActivity window
+                            && window.showStopFailure(token, failure))) {
+                        if (service != null) service.reportFailure(failure);
+                        else QuickActionFeedback.show(context, message(context, failure), true);
+                    }
+                } else if (Boolean.TRUE.equals(stopped)) {
+                    QuickActionFeedback.cancelToast();
+                }
+            } finally {
+                if (finished != null) finished.run();
+            }
+        }));
     }
 
     void checkForegroundBootRecord(Completion<Void> completion) {
@@ -254,8 +286,14 @@ final class PhoneNfcRuntime {
             long started = android.os.SystemClock.elapsedRealtime();
             Object value = null;
             Throwable failure = null;
-            try { value = job.work.run(session); }
-            catch (Throwable error) { failure = error; }
+            try {
+                boolean wasActive = session.autoStop.pending() != null && session.backend.activeId() != null;
+                try { value = job.work.run(session); }
+                finally {
+                    // A foreground UID retry may stop the original activation internally.
+                    if (wasActive && session.backend.activeId() == null) session.autoStop.cancel();
+                }
+            } catch (Throwable error) { failure = error; }
             Object result = value;
             Throwable error = failure;
             long completed = android.os.SystemClock.elapsedRealtime();

@@ -76,9 +76,14 @@
                 <data android:mimeType="application/vnd.ms-excel" />
             </intent-filter>
         </activity>
+        <activity android:name=".TimedCardActivity" android:exported="false"
+            android:enableOnBackInvokedCallback="true"
+            android:excludeFromRecents="true" android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
         <activity android:name=".CardActionActivity" android:exported="true"
             android:excludeFromRecents="true" android:taskAffinity=""
             android:theme="@style/Theme.Emula.CardAction" />
+        <receiver android:name=".PhoneStopAlarm" android:exported="false" />
         <service android:name=".BackgroundNfcService" android:exported="false"
             android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
         <activity android:name=".CardTilePreferencesActivity"

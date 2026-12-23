@@ -47,6 +47,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         runTest("localizedUiAndEnglishReports", this::localizedUiAndEnglishReports);
+        runTest("timerDurationInput", this::timerDurationInput);
         runTest("heldDeleteKeepsOneConnection", this::heldDeleteKeepsOneConnection);
         runTest("typingAndTapsUseActiveByte", this::typingAndTapsUseActiveByte);
         runTest("typingAfterDeletionUsesClearedByte", this::typingAfterDeletionUsesClearedByte);
@@ -111,6 +112,35 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         result.putString("stream", "\nUID editor, CSV, quick access, background control and Xiaomi parser: "
                 + (current - failures) + "/" + current + " passed without NFC hardware calls.\n");
         finish(failures == 0 ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
+    }
+
+    private void timerDurationInput() {
+        var field = AutoStopDialog.secondsInput(getTargetContext());
+        CharSequence off = getTargetContext().getText(R.string.auto_stop_off);
+        check(off.equals(field.getHint()), "Show Off before editing an empty timer");
+        check(field.requestFocus() && field.getHint() == null, "Hide Off while editing");
+        var digits = field.getText();
+        digits.append("120");
+        check(digits.length() == 0, "A long paste into an empty field must not be truncated");
+        digits.append("99");
+        digits.append("9");
+        digits.insert(1, "7");
+        check("99".contentEquals(digits), "Block a third digit at any position");
+        for (String invalid : List.of("120", "-1", "1.5", "1a")) {
+            digits.replace(0, digits.length(), invalid);
+            check("99".contentEquals(digits), "Reject a bad paste without losing the selected digits: " + invalid);
+        }
+        digits.replace(1, 2, "12");
+        check("99".contentEquals(digits), "A replacement must fit alongside the remaining digits");
+        digits.replace(0, 1, "3");
+        check("39".contentEquals(digits), "Allow replacing a selected digit in a full field");
+        digits.delete(1, 2);
+        check("3".contentEquals(digits), "Allow deleting a digit from a full field");
+        field.clearFocus();
+        check(off.equals(field.getHint()), "Restore the placeholder on focus loss");
+        check(field.requestFocus() && "3".contentEquals(field.getText())
+                && field.getSelectionStart() == 0 && field.getSelectionEnd() == 1,
+                "Focusing an existing duration selects it for replacement");
     }
 
     private void localizedUiAndEnglishReports() {
@@ -203,7 +233,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         status.putString("id", "InstrumentationTestRunner");
         status.putString("class", getClass().getName());
         status.putString("test", name);
-        status.putInt("numtests", xiaomiOnly ? 4 : 26);
+        status.putInt("numtests", xiaomiOnly ? 4 : 27);
         status.putInt("current", ++current);
         sendStatus(1, status);
         AtomicReference<Throwable> failure = new AtomicReference<>();

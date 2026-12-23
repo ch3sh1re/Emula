@@ -189,6 +189,15 @@
     <string name="background_channel">NFC 卡片控制</string>
     <string name="background_working">正在更新 NFC…</string>
     <string name="background_recovery">需要還原 NFC，請輕觸「停用」再試一次。</string>
+    <string name="auto_stop_description">自動停用 · %1$s</string>
+    <string name="auto_stop_title">自動停用</string>
+    <string name="auto_stop_hint">1 至 %1$d 秒。留空或輸入 0 即可關閉計時器。</string>
+    <string name="auto_stop_notice">在部分 Raw 模式下，Android 要求 Emula 顯示在螢幕上才能停用卡片。\n\n在這些模式下，透過小工具、圖塊或捷徑啟動時會開啟倒數計時視窗。還原 NFC 後，視窗會自動關閉。\n\n如果離開視窗或鎖定螢幕，卡片可能會持續啟用，直到您返回 Emula。</string>
+    <string name="auto_stop_off">關閉</string>
+    <string name="auto_stop_seconds">%1$d 秒</string>
+    <string name="auto_stop_label">秒數</string>
+    <string name="auto_stop_clear">清除秒數</string>
+    <string name="auto_stop_open">請開啟 Emula 以完成卡片停用。</string>
     <string name="background_stop">停用</string>
     <string name="background_approve_in_app">請開啟 Emula 以確認 NFC 模式。</string>
     <string name="background_busy">請等候卡片操作完成後再試一次。</string>

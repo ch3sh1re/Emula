@@ -191,6 +191,15 @@
     <string name="background_channel">Gestion des cartes NFC</string>
     <string name="background_working">Mise à jour NFC…</string>
     <string name="background_recovery">NFC à restaurer. Touchez Désactiver pour réessayer.</string>
+    <string name="auto_stop_description">Désactivation auto · %1$s</string>
+    <string name="auto_stop_title">Désactivation auto</string>
+    <string name="auto_stop_hint">1 à %1$d s. Laissez vide ou entrez 0 pour désactiver le minuteur.</string>
+    <string name="auto_stop_notice">Dans certains modes Raw, Android exige qu’Emula soit à l’écran pour désactiver la carte.\n\nDans ces modes, le widget, la tuile ou le raccourci ouvrent une fenêtre avec un décompte. Elle se ferme après le rétablissement du NFC.\n\nSi vous quittez la fenêtre ou verrouillez l’écran, la carte peut rester active jusqu’à votre retour dans Emula.</string>
+    <string name="auto_stop_off">Arrêt</string>
+    <string name="auto_stop_seconds">%1$d s</string>
+    <string name="auto_stop_label">Secondes</string>
+    <string name="auto_stop_clear">Effacer la durée</string>
+    <string name="auto_stop_open">Ouvrez Emula pour terminer la désactivation de la carte.</string>
     <string name="background_stop">Désactiver</string>
     <string name="background_approve_in_app">Ouvrez Emula pour confirmer le mode NFC.</string>
     <string name="background_busy">Attendez la fin de l’opération en cours, puis réessayez.</string>

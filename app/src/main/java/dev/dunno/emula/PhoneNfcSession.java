@@ -27,6 +27,8 @@ final class PhoneNfcSession {
         void change(SavedCard card, boolean confirmed) throws Exception;
         Reason preflight(SavedCard card);
         boolean recoveryPending();
+        default boolean stopNeedsScreen() { return false; }
+        default boolean canStopNow() { return preflight(null) != Reason.FOREGROUND_REQUIRED; }
         default String pendingUidRetryId() { return null; }
         default boolean flagOnlyBootCheckPending() { return false; }
         default void checkFlagOnlyBootRecord() throws Exception {
@@ -35,14 +37,21 @@ final class PhoneNfcSession {
     }
 
     final Backend backend;
+    final PhoneAutoStop autoStop;
     private boolean initialized;
 
-    PhoneNfcSession(Backend backend) { this.backend = backend; }
+    PhoneNfcSession(Backend backend) { this(backend, null); }
+
+    PhoneNfcSession(Backend backend, PhoneAutoStop.Scheduler scheduler) {
+        this.backend = backend;
+        autoStop = new PhoneAutoStop(scheduler);
+    }
 
     void initialize() throws Exception {
         if (!needsInitialization()) return;
         initialized = false;
         initialized = backend.initialize();
+        if (initialized) autoStop.cancel();
     }
 
     private boolean needsInitialization() {
@@ -60,6 +69,7 @@ final class PhoneNfcSession {
 
     void adapterOff() {
         initialized = false;
+        autoStop.cancel();
         backend.forgetActive(); // Recovery snapshots remain intact until an explicit operation.
     }
 
@@ -81,7 +91,7 @@ final class PhoneNfcSession {
         initialize();
         SavedCard card = selected(id);
         backend.remember(card);
-        backend.change(QuickCardPolicy.deactivate(card, backend.activeId()) ? null : card, false);
+        applyChange(QuickCardPolicy.deactivate(card, backend.activeId()) ? null : card, false);
     }
 
     void change(String id, boolean confirmed) throws Exception {
@@ -94,7 +104,35 @@ final class PhoneNfcSession {
             card = selected(id);
             backend.remember(card);
         }
-        backend.change(card, confirmed);
+        applyChange(card, confirmed);
+    }
+
+    private void applyChange(SavedCard card, boolean confirmed) throws Exception {
+        try {
+            backend.change(card, confirmed);
+        } finally {
+            // A failed switch can either leave the old card active or clear it.
+            if (backend.activeId() == null) autoStop.cancel();
+        }
+        if (card != null && card.id.equals(backend.activeId())) autoStop.activated();
+    }
+
+    boolean stopTimed(String token) throws Exception {
+        PhoneAutoStop.Alarm alarm = autoStop.pending();
+        if (alarm == null || !alarm.id().equals(token)) return false;
+        change(null, false);
+        return true;
+    }
+
+    boolean stopIfDue(String token) throws Exception {
+        // Check again on the worker. A newer activation may even have the same card ID.
+        if (!autoStop.due(token)) return false;
+        if (!backend.canStopNow()) return false;
+        // A failed restore keeps the backend's own recovery state for a manual Stop.
+        // Consume this timeout once even if two independent alarms arrived together.
+        autoStop.cancel();
+        change(null, false);
+        return true;
     }
 
     boolean stopUidRetry(String id) throws Exception {
@@ -105,7 +143,7 @@ final class PhoneNfcSession {
     }
 
     void beforeDelete(String id) throws Exception {
-        if (id.equals(backend.activeId())) backend.change(null, false);
+        if (id.equals(backend.activeId())) applyChange(null, false);
     }
 
     void beforeSave(String id, byte[] uid) throws Exception {
@@ -117,11 +155,11 @@ final class PhoneNfcSession {
         SavedCard current = selected(id);
         if (id.equals(backend.activeId())
                 && (!current.hasSameUid(uid) || (editSak && !java.util.Objects.equals(current.sak, sak)))) {
-            backend.change(null, false);
+            applyChange(null, false);
         }
     }
 
     void beforeReplace() throws Exception {
-        if (backend.activeId() != null) backend.change(null, false);
+        if (backend.activeId() != null) applyChange(null, false);
     }
 }

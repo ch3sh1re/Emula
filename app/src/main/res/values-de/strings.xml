@@ -190,6 +190,15 @@
     <string name="background_channel">NFC-Kartensteuerung</string>
     <string name="background_working">NFC wird aktualisiert…</string>
     <string name="background_recovery">NFC muss wiederhergestellt werden. Tippen Sie erneut auf „Deaktivieren“.</string>
+    <string name="auto_stop_description">Auto-Deaktivierung · %1$s</string>
+    <string name="auto_stop_title">Auto-Deaktivierung</string>
+    <string name="auto_stop_hint">1–%1$d s. Zum Ausschalten leer lassen oder 0 eingeben.</string>
+    <string name="auto_stop_notice">In einigen Raw-Modi muss Emula unter Android auf dem Bildschirm sichtbar sein, um die Karte zu deaktivieren.\n\nIn diesen Modi öffnen Widget, Kachel und Verknüpfung ein Timerfenster. Es schließt sich, sobald NFC wiederhergestellt ist.\n\nWenn du das Fenster verlässt oder den Bildschirm sperrst, kann die Karte aktiv bleiben, bis du zu Emula zurückkehrst.</string>
+    <string name="auto_stop_off">Aus</string>
+    <string name="auto_stop_seconds">%1$d s</string>
+    <string name="auto_stop_label">Sekunden</string>
+    <string name="auto_stop_clear">Eingabe löschen</string>
+    <string name="auto_stop_open">Öffne Emula, um die Karte vollständig zu deaktivieren.</string>
     <string name="background_stop">Deaktivieren</string>
     <string name="background_approve_in_app">Öffnen Sie Emula, um den NFC-Modus zu bestätigen.</string>
     <string name="background_busy">Warten Sie, bis der Kartenvorgang abgeschlossen ist, und versuchen Sie es erneut.</string>
