@@ -34,6 +34,10 @@
     <string name="watch_send_limit">Limites par envoi : 2 000 cartes, 1 024 octets UTF-8 par nom et 256 Kio au total. Raccourcissez les noms ou la liste et réessayez.</string>
     <string name="screen_title">Cartes</string>
     <string name="screen_caption">Touchez une carte pour l’activer ou la désactiver.</string>
+    <string name="screen_caption_reorder">Touchez une carte pour l’activer ou la désactiver. Maintenez puis faites glisser pour réorganiser.</string>
+    <string name="card_move_up">Monter</string>
+    <string name="card_move_down">Descendre</string>
+    <string name="card_move_failed">Impossible d’enregistrer l’ordre des cartes.</string>
     <string name="add_card">Ajouter une carte</string>
     <string name="app_menu">Menu de l’application</string>
     <string name="search_cards">Rechercher des cartes</string>

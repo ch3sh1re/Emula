@@ -34,6 +34,10 @@
     <string name="watch_send_limit">За раз можна передати до 2 000 карток загальним обсягом до 256 КіБ. Назва — до 1 024 байтів у UTF-8. Скоротіть назви або список і повторіть спробу.</string>
     <string name="screen_title">Картки</string>
     <string name="screen_caption">Торкніться картки, щоб увімкнути або вимкнути її.</string>
+    <string name="screen_caption_reorder">Торкніться картки, щоб увімкнути або вимкнути її. Утримуйте й перетягуйте, щоб змінити порядок.</string>
+    <string name="card_move_up">Перемістити вище</string>
+    <string name="card_move_down">Перемістити нижче</string>
+    <string name="card_move_failed">Не вдалося зберегти порядок карток.</string>
     <string name="add_card">Додати картку</string>
     <string name="app_menu">Меню застосунку</string>
     <string name="search_cards">Пошук карток</string>

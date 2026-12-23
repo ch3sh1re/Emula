@@ -136,6 +136,7 @@ public final class MainActivity extends Activity {
     };
     private LinearLayout cardsContainer;
     private ScrollView cardsScroll;
+    private CardDrag cardDrag;
     private List<SavedCard> displayedCards = List.of();
     private final List<View> displayedCardViews = new ArrayList<>();
     private TextView noSearchResults;
@@ -307,6 +308,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus && cardDrag != null) cardDrag.cancel();
         if (nfc != null) nfc.focusUi(this, hasFocus);
         if (hasFocus && quickActions != null) {
             quickActions.onReady();
@@ -316,6 +318,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        cardDrag.cancel();
         if (pocoProfileApproval != null) setStatus("");
         nfc.pauseUi(this);
         quickActions.pause();
@@ -533,6 +536,8 @@ public final class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         cardsScroll = scroll;
+        cardDrag = new CardDrag(scroll, displayedCardViews,
+                () -> !busy && !readerMode && !mainSearchOpen, this::moveCard);
         scroll.setFillViewport(true);
         cardsContainer = new LinearLayout(this);
         cardsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -572,12 +577,24 @@ public final class MainActivity extends Activity {
         return screen;
     }
 
+    private void moveCard(int from, int to) {
+        try {
+            CardStore.move(this, displayedCards.get(from).id, displayedCards.get(to).id);
+        } catch (IllegalStateException failure) {
+            AppLog.warning("Could not save card order", failure);
+            showSnackbar(R.string.card_move_failed);
+        }
+        renderCards();
+    }
+
     private void renderCards() {
         if (cardsContainer == null) return;
+        cardDrag.cancel();
         cardsContainer.removeAllViews();
         List<SavedCard> cards = CardStore.getCards(this);
         displayedCards = cards;
         displayedCardViews.clear();
+        screenCaption.setText(cards.size() > 1 ? R.string.screen_caption_reorder : R.string.screen_caption);
         QuickAccess.refresh(this, cards);
         if (cards.isEmpty()) {
             cardsContainer.addView(createEmptyCard(), new LinearLayout.LayoutParams(
@@ -585,6 +602,7 @@ public final class MainActivity extends Activity {
         } else {
             for (SavedCard card : cards) {
                 View cardView = createCardView(card);
+                if (cards.size() > 1) cardDrag.bind(cardView, displayedCardViews.size(), card.id);
                 displayedCardViews.add(cardView);
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, dp(132));
@@ -613,6 +631,7 @@ public final class MainActivity extends Activity {
 
     private void openMainSearch() {
         if (mainSearchOpen || busy || readerMode) return;
+        cardDrag.cancel();
         mainSearchOpen = true;
         normalHeader.setVisibility(View.GONE);
         screenCaption.setVisibility(View.GONE);

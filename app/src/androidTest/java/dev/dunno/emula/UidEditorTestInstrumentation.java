@@ -49,6 +49,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         runTest("localizedUiAndEnglishReports", this::localizedUiAndEnglishReports);
         runTest("timerDurationInput", this::timerDurationInput);
         runTest("timerBadgeDuringRestore", this::timerBadgeDuringRestore);
+        runTest("dragCardsAndKeepTileSelection", () -> CardDragChecks.run(getTargetContext()));
         runTest("heldDeleteKeepsOneConnection", this::heldDeleteKeepsOneConnection);
         runTest("typingAndTapsUseActiveByte", this::typingAndTapsUseActiveByte);
         runTest("typingAfterDeletionUsesClearedByte", this::typingAfterDeletionUsesClearedByte);
@@ -249,7 +250,7 @@ public final class UidEditorTestInstrumentation extends Instrumentation {
         status.putString("id", "InstrumentationTestRunner");
         status.putString("class", getClass().getName());
         status.putString("test", name);
-        status.putInt("numtests", xiaomiOnly ? 4 : 28);
+        status.putInt("numtests", xiaomiOnly ? 4 : 29);
         status.putInt("current", ++current);
         sendStatus(1, status);
         AtomicReference<Throwable> failure = new AtomicReference<>();

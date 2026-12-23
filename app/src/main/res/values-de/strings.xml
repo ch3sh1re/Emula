@@ -34,6 +34,10 @@
     <string name="watch_send_limit">Pro Übertragung sind bis zu 2.000 Karten mit je 1.024 UTF-8-Bytes pro Name und insgesamt 256 KiB möglich. Kürzen Sie die Namen oder die Liste und versuchen Sie es erneut.</string>
     <string name="screen_title">Karten</string>
     <string name="screen_caption">Zum Aktivieren oder Deaktivieren auf eine Karte tippen.</string>
+    <string name="screen_caption_reorder">Zum Aktivieren oder Deaktivieren antippen. Zum Verschieben gedrückt halten und ziehen.</string>
+    <string name="card_move_up">Nach oben verschieben</string>
+    <string name="card_move_down">Nach unten verschieben</string>
+    <string name="card_move_failed">Die Kartenreihenfolge konnte nicht gespeichert werden.</string>
     <string name="add_card">Karte hinzufügen</string>
     <string name="app_menu">App-Menü</string>
     <string name="search_cards">Karten suchen</string>

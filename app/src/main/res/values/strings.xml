@@ -37,6 +37,10 @@
 
     <string name="screen_title">Cards</string>
     <string name="screen_caption">Tap a card to activate or deactivate it.</string>
+    <string name="screen_caption_reorder">Tap to activate or deactivate. Hold and drag to reorder.</string>
+    <string name="card_move_up">Move up</string>
+    <string name="card_move_down">Move down</string>
+    <string name="card_move_failed">Could not save the card order.</string>
     <string name="add_card">Add card</string>
     <string name="app_menu">App menu</string>
     <string name="search_cards">Search cards</string>

@@ -34,6 +34,10 @@
     <string name="watch_send_limit">一次最多傳送 2,000 張卡片，總計 256 KiB，每個名稱以 1,024 個 UTF-8 位元組為限。請縮短名稱或減少卡片數量後再試一次。</string>
     <string name="screen_title">卡片</string>
     <string name="screen_caption">輕觸卡片即可啟用或停用。</string>
+    <string name="screen_caption_reorder">輕觸卡片即可啟用或停用。長按並拖曳可調整順序。</string>
+    <string name="card_move_up">上移</string>
+    <string name="card_move_down">下移</string>
+    <string name="card_move_failed">無法儲存卡片順序。</string>
     <string name="add_card">新增卡片</string>
     <string name="app_menu">應用程式選單</string>
     <string name="search_cards">搜尋卡片</string>

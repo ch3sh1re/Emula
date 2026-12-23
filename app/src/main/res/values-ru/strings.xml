@@ -34,6 +34,10 @@
     <string name="watch_send_limit">За раз можно передать до 2 000 карт общим объёмом до 256 КиБ. Название — до 1 024 байт в UTF-8. Сократите названия или список и повторите попытку.</string>
     <string name="screen_title">Карты</string>
     <string name="screen_caption">Нажмите на карту, чтобы включить или отключить её.</string>
+    <string name="screen_caption_reorder">Нажмите, чтобы включить или отключить карту. Зажмите и перетащите, чтобы переместить.</string>
+    <string name="card_move_up">Переместить выше</string>
+    <string name="card_move_down">Переместить ниже</string>
+    <string name="card_move_failed">Не удалось сохранить порядок карт.</string>
     <string name="add_card">Добавить карту</string>
     <string name="app_menu">Меню приложения</string>
     <string name="search_cards">Поиск карт</string>
