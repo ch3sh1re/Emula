@@ -1,5 +1,28 @@
 # Changelog
 
+## Phone 1.0.86 (106), changes since 1.0.63 (83)
+
+- Hold and drag a card to reorder the list. Drag near the edges to scroll. The first four cards appear in launcher shortcuts. The Quick Settings tile keeps its selected card when you use another one.
+- Set an optional 1–99 second timer for all phone activations, including widgets, shortcuts and the Quick Settings tile. The card and notification show the countdown. Some Raw modes need Emula on screen to finish restoring NFC.
+- See ATQA and SAK when scanning a card. Emula flags four-byte UIDs starting with `08` because they can change between scans.
+- If Android accepts a card but the UID differs, Emula can offer a UID-only Raw retry. It checks the saved settings before restoring them and keeps the last activation in diagnostics after Stop.
+- Improve NFC activation and recovery on selected OnePlus, OPPO, Nothing, vivo, Xiaomi, Redmi and POCO devices. See [device notes](docs/compatibility.md) for tested firmware and remaining limitations.
+- Choose Russian, Ukrainian, French, German or Traditional Chinese in addition to English. Technical reports stay in English.
+
+## Wear OS 1.0.10 (10011), changes since 1.0.7 (10008)
+
+- Galaxy Watch7 can use its own NFC-A settings automatically from the app and tile. If activation fails, Emula can try Raw once after checking that it is safe to retry.
+- When you return to the card list on a Samsung watch, Emula rechecks untimed cards started through the Android OEM interface. If the check fails, Emula stops the card and keeps recovery available if needed.
+- Choose the watch language independently of the phone. The tile keeps updating when you switch languages.
+
+## Phone 1.0.63 (83), changes since 1.0.53 (73)
+
+- Edit SAK for each card on any phone. Existing cards stay on Auto after the update. Clear the field to return to Auto. Compatible NFC modes verify the requested value.
+- Emula checks NFC readiness in the background and keeps the last activation in diagnostics after you tap Stop.
+- Try new NFC modes on Xiaomi 17T Pro, vivo X200 Pro, Galaxy S25 (SM-S9310), realme GT Neo6 and OnePlus Nord 5.
+- On Xiaomi 15T Pro and 17T Pro, Emula skips known NFC services that report success without applying changes. More firmware versions on selected Xiaomi, Redmi and OPPO phones are eligible for NFC trials.
+- Improved NFC recovery on OnePlus Nord 5 and diagnostics on POCO F5 and Redmi Note 13 NFC.
+
 ## Phone 1.0.53 (73)
 
 - Improved Raw mode compatibility with MIFARE readers on the Galaxy S24+ (SM-S926U1) running One UI 8. Emula verifies that Stop restores the original NFC routing.

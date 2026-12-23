@@ -4,13 +4,29 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class PocoTmsClientTest {
-    @Test public void targetsOnlyMalachiteRegardlessOfRegion() {
-        assertTrue(PocoTmsClient.targets("Xiaomi", "malachite"));
-        assertTrue(PocoTmsClient.targets("POCO", "MALACHITE"));
-        assertTrue(PocoTmsClient.targets("Redmi", "malachite"));
-        assertFalse(PocoTmsClient.targets("Xiaomi", "lapis"));
-        assertFalse(PocoTmsClient.targets("Xiaomi", "sapphiren"));
-        assertFalse(PocoTmsClient.targets("OnePlus", "malachite"));
+    @Test public void targetsMalachiteRegardlessOfRegion() {
+        assertTrue(PocoTmsClient.targetsMalachite("Xiaomi", "malachite"));
+        assertTrue(PocoTmsClient.targetsMalachite("POCO", "MALACHITE"));
+        assertTrue(PocoTmsClient.targetsMalachite("Redmi", "malachite"));
+        assertFalse(PocoTmsClient.targetsMalachite("Xiaomi", "lapis"));
+        assertFalse(PocoTmsClient.targetsMalachite("Xiaomi", "sapphiren"));
+        assertFalse(PocoTmsClient.targetsMalachite("OnePlus", "malachite"));
+    }
+
+    @Test public void lapisTrialRequiresReviewedHardwareAndPreservesExistingRaw() {
+        for (String product : new String[]{"lapis_eea", "lapis_global", "lapis_unknown"}) {
+            String firmware = "Redmi/" + product + "/lapis:16/id/version:user/release-keys";
+            assertTrue(PocoTmsClient.lapis("Xiaomi", "25080RABDG", "lapis", "mt6878", 36));
+            assertTrue(PocoTmsController.keepRaw(true, true, null, firmware));
+            assertTrue(PocoTmsController.keepRaw(true, false, firmware, firmware));
+            assertFalse(PocoTmsController.keepRaw(true, false, "other firmware", firmware));
+            assertFalse(PocoTmsController.keepRaw(false, true, firmware, firmware));
+        }
+        assertFalse(PocoTmsClient.lapis("Xiaomi", "25080PCE1G", "lapis", "mt6878", 36));
+        assertFalse(PocoTmsClient.lapis("Xiaomi", "25080RABDG", "lapis", "qcom", 36));
+        assertFalse(PocoTmsClient.lapis("Xiaomi", "25080RABDG", "garnet", "mt6878", 36));
+        assertFalse(PocoTmsClient.lapis("Xiaomi", "25080RABDG", "lapis", "mt6878", 35));
+        assertFalse(PocoTmsClient.lapis("other", "25080RABDG", "lapis", "mt6878", 36));
     }
 
     public static final class Sdk {

@@ -28,12 +28,14 @@ public final class WatchCardTileService extends TileService {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     static void refresh(Context context) {
-        TileService.getUpdater(context).requestUpdate(WatchCardTileService.class);
+        refresh(context, 0);
     }
 
     static void refresh(Context context, int tileId) {
-        if (tileId > 0) TileService.getUpdater(context).requestUpdate(WatchCardTileService.class, tileId);
-        else refresh(context);
+        // The updater unbinds asynchronously, after a locale change can destroy the Activity.
+        var updater = TileService.getUpdater(context.getApplicationContext());
+        if (tileId > 0) updater.requestUpdate(WatchCardTileService.class, tileId);
+        else updater.requestUpdate(WatchCardTileService.class);
     }
 
     @Override protected ListenableFuture<TileBuilders.Tile> onTileRequest(RequestBuilders.TileRequest request) {
@@ -139,7 +141,7 @@ public final class WatchCardTileService extends TileService {
         try {
             WatchNfcRuntime.requireNfc(context, NfcAdapter.getDefaultAdapter(context));
             if (tap.kind == WatchTileAction.Kind.STOP) {
-                if (pending.path == WatchNfcSession.Path.RAW
+                if (pending.path.isRaw()
                         && "UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context))) {
                     throw new IllegalStateException(getString(R.string.tile_foreground));
                 }
@@ -151,7 +153,7 @@ public final class WatchCardTileService extends TileService {
                 }
                 WatchNfcSession.Path path = WatchNfcRuntime.path(context);
                 boolean consent = WatchNfcRuntime.hasRawConsent(context);
-                if (path == null || (path == WatchNfcSession.Path.RAW && !consent)) {
+                if (path == null || (path.requiresRawConsent() && !consent)) {
                     throw new IllegalStateException(getString(R.string.tile_foreground));
                 }
                 timerId = seconds == 0 ? "" : UUID.randomUUID().toString();

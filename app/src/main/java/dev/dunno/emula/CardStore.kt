@@ -22,6 +22,8 @@ internal object CardStore {
                     val item = array.getJSONObject(index)
                     val uid = Base64.decode(item.getString("uid"), Base64.NO_WRAP)
                     if (!UidCodec.isSupportedLength(uid.size)) continue
+                    // Only a new explicit selection is active. Never fall back to the old byte.
+                    val manual = (item.opt("manualSak") as? Int)?.takeIf(CardSak::isByte)
                     add(
                         SavedCard(
                             id = item.getString("id"),
@@ -32,7 +34,8 @@ internal object CardStore {
                             uid = uid,
                             colorHue = item.optDouble("colorHue").toFloat()
                                 .takeIf(CardPalette::valid) ?: CardPalette.defaultHue(size),
-                            sak = (item.opt("sak") as? Int)?.takeIf(CardSak::isByte),
+                            sak = manual,
+                            archivedSak = if (manual == null) (item.opt("sak") as? Int)?.takeIf(CardSak::isByte) else null,
                         ),
                     )
                 }
@@ -45,7 +48,14 @@ internal object CardStore {
 
     @JvmStatic
     @Synchronized
-    fun save(context: Context, existing: SavedCard?, name: String?, uid: ByteArray): SavedCard {
+    @JvmOverloads
+    fun save(
+        context: Context,
+        existing: SavedCard?,
+        name: String?,
+        uid: ByteArray,
+        sak: Int? = existing?.takeIf { it.hasSameUid(uid) }?.sak,
+    ): SavedCard {
         val normalizedName = name
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -58,7 +68,8 @@ internal object CardStore {
             name = normalizedName,
             uid = uid,
             colorHue = hue,
-            sak = existing?.takeIf { it.hasSameUid(uid) }?.sak,
+            sak = sak,
+            archivedSak = existing?.takeIf { sak == null && it.hasSameUid(uid) }?.archivedSak,
         )
         writeCards(context, CardCatalog.upsert(cards, saved))
         return saved
@@ -68,6 +79,15 @@ internal object CardStore {
     @Synchronized
     fun delete(context: Context, id: String) {
         writeCards(context, CardCatalog.delete(getCards(context), id))
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun move(context: Context, id: String, targetId: String) {
+        // A watch transfer or edit may have changed the catalog since the gesture began.
+        val cards = getCards(context)
+        val reordered = CardCatalog.move(cards, id, targetId)
+        if (reordered !== cards) writeCards(context, reordered)
     }
 
     @JvmStatic
@@ -94,7 +114,8 @@ internal object CardStore {
         val cards = getCards(context)
         val updated = cards.map { card ->
             val hue = colors[Hex.bytes(card.uid)]
-            if (hue == null || hue == card.colorHue) card else SavedCard(card.id, card.name, card.uid, hue, card.sak)
+            if (hue == null || hue == card.colorHue) card
+            else SavedCard(card.id, card.name, card.uid, hue, card.sak, card.archivedSak)
         }
         if (updated != cards) writeCards(context, updated)
     }
@@ -113,7 +134,8 @@ internal object CardStore {
                         .put("id", card.id)
                         .put("name", card.name)
                         .put("colorHue", hue.toDouble())
-                        .putOpt("sak", card.sak)
+                        .putOpt("sak", card.archivedSak)
+                        .putOpt("manualSak", card.sak)
                         .put("uid", Base64.encodeToString(card.uid, Base64.NO_WRAP)),
                 )
             }

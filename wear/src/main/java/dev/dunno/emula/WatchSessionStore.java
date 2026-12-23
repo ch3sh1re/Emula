@@ -25,7 +25,11 @@ final class WatchSessionStore implements WatchNfcSession.Store {
     }
 
     boolean needsStartupRestore() {
-        return load() != null && !activeInThisProcess;
+        return awaitingStartupRestore(load());
+    }
+
+    static boolean awaitingStartupRestore(WatchNfcSession.Pending pending) {
+        return pending != null && !activeInThisProcess;
     }
 
     @Override

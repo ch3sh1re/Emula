@@ -1,132 +1,107 @@
 # Emula
 
-Read, save, and emulate NFC-A card UIDs on compatible Android devices, without root.
-
-Emula is free, with no ads, accounts, analytics, subscriptions, or cloud storage.
-Cards stay on the device. It reproduces the UID only: card memory, cryptographic
-keys, authentication, and protected application data are not copied.
+Read, save and emulate NFC-A card UIDs without root on compatible Android 15+
+phones and [Wear OS watches](wear/README.md).
 
 [Google Play](https://play.google.com/store/apps/details?id=dev.dunno.emula) ·
-[Compatibility](docs/compatibility.md) · [Wear OS](wear/README.md) ·
-[Changelog](CHANGELOG.md) · [GPLv3](LICENSE)
+[GitHub Releases](https://github.com/ch3sh1re/Emula/releases) ·
+[Compatibility](docs/compatibility.md) · [Changelog](CHANGELOG.md)
 
-**Current sources** — Android phones 1.0.53 (73) and Wear OS 1.0.7 (10008). Find published APKs on [GitHub Releases](https://github.com/ch3sh1re/Emula/releases).
+This branch contains Phone 1.0.86 (106) and Wear OS 1.0.10 (10011).
 
-## Background
-
-Emula began with wanting to use an Android phone instead of carrying a physical
-NFC access card, without rooting the phone. The
-[original announcement on r/NFC](https://www.reddit.com/r/NFC/comments/1wvof7a/i_built_emula_nfc_uid_emulation_app_on_android_15/)
-describes how the project started and includes early compatibility reports and
-feedback.
-
-## Features
-
-- Read an NFC-A card or enter a 4-, 7-, or 10-byte UID manually.
-- Save, name, edit, and search multiple cards locally.
-- Tap a card to activate it; tap again to restore ordinary NFC operation.
-- Use launcher shortcuts, home screen widgets, and a Quick Settings tile on phones.
-- Start or stop a saved card from the Emula cards tile on Wear OS, with an optional auto-stop timer.
-- Import and export named UIDs as CSV through Android's file picker or sharing.
-- Send saved cards to a paired watch over direct encrypted Bluetooth. Tap
-  the circular arrows on the watch, then choose Send all cards to watch on the phone.
-  Cards keep their phone colors, and matching UIDs keep their watch names. Both apps
-  need Nearby devices access. See [card transfer](docs/watch-transfer.md).
-- Prepare read-only NFC diagnostics and explicitly transfer watch reports to the
-  paired phone for review, copying or sharing. See [diagnostics](docs/watch-diagnostics.md).
-- Use the standalone Wear OS app on Android 15+ watches with the required NFC
-  capabilities. OEM emulation is primary; experimental raw fallback requires
-  firmware-specific approval and a complete saved configuration for restoration.
-
-Long UIDs can be stored and passed to the controller, but external-reader
-confirmation currently covers four-byte UIDs. Support depends on the device,
-firmware, and reader; an Android version or successful API call alone is not proof.
+Emula is free and stores cards locally, with no ads, accounts, analytics,
+subscriptions or cloud storage. It cannot copy card memory, keys or
+authentication data.
 
 ## Requirements and setup
 
-- Android 15 / API 35 or newer.
-- Compatible NFC hardware and firmware; see the [device notes](docs/compatibility.md).
-- A one-time `WRITE_SECURE_SETTINGS` permission grant through ADB.
+1. Install Emula, enable NFC and connect to ADB over USB or Wi-Fi.
+2. Run this command once per installation.
 
-Install Emula, enable USB or wireless debugging, connect ADB, and run:
+   ```sh
+   adb shell pm grant dev.dunno.emula android.permission.WRITE_SECURE_SETTINGS
+   ```
 
-```sh
-adb shell pm grant dev.dunno.emula android.permission.WRITE_SECURE_SETTINGS
-```
+3. Choose **Read from card** or enter a 4-, 7- or 10-byte UID. Save the card.
+4. Tap the card to activate it. Tap it again to stop and restore NFC.
 
-The app detects the permission without a restart. For the debug phone build, use
-`dev.dunno.emula.debug` instead. Wear OS installation and package names are described
-in the [watch guide](wear/README.md).
+Use only cards and readers you have permission to test.
+[Verify the UID and NFC restoration](docs/compatibility.md#checking-your-device).
+Readers that require authentication may reject the UID alone.
 
-Add or scan a card, save it, and tap it to activate. Tap the active card again to
-stop. Switching cards replaces the active UID. Emula does not automatically
-reactivate a card after process restart, reboot, or NFC being switched off.
+## Cards on your phone
 
-Use Emula with cards and readers you own or are authorized to test. A system that
-checks card authentication or data beyond the UID may not accept UID emulation.
+- **Reorder** — Close search, then hold and drag a card. Pause near an edge
+  to scroll. The first four cards become app shortcuts.
+- **Quick Settings** — Choose **Use in Quick Settings** from a card’s menu or
+  long-press the tile. Activating another card preserves your selection.
+- **Scan** — Emula shows ATQA and SAK when available. A four-byte UID starting
+  with `08` can change between scans. Scanning leaves your SAK setting intact.
+- **SAK** — Leave blank for Auto. A manual value (two hex digits), including
+  one imported from CSV, requires a compatible OEM or full Raw profile.
+  Use Auto for UID-only modes and fixed profiles.
+- **CSV** — Import or export named cards through Android’s file picker or sharing.
+
+Switching cards replaces the active UID. Emula won’t automatically reactivate
+a card after a process restart, reboot or NFC shutdown.
+
+### Auto-deactivation
+
+Tap the timer beside Search. Set **1–99 seconds** or clear the field for Off
+(the default). The countdown starts with the next activation from the app,
+widget, shortcut or tile. Tap the active card to stop early.
+
+Some Raw modes need Emula on screen to restore NFC. Keep the card list or
+small timer window open. Locking the phone or leaving Emula can delay Stop.
+If the card stays active, reopen Emula or tap **Deactivate** in the notification.
+
+### UID verification
+
+If the controller returns a different UID, Emula may offer a UID-only Raw
+retry. Cancel if your reader already works. A successful retry saves approval
+for Auto SAK cards on this firmware. Choose **Turn off automatic UID retry**
+to reset it. In this mode, **Deactivate** opens Emula to restore NFC.
+If NFC settings change unexpectedly, keep the recovery record.
+
+## Wear OS and languages
+
+The [watch app and tile](wear/README.md#wear-os-tile) work independently of the
+phone. Use Bluetooth to [send cards](docs/watch-transfer.md) or
+[receive watch diagnostics](docs/watch-diagnostics.md).
+
+Both apps follow the system language. **Language** lets you choose English,
+Russian, Ukrainian, French, German or Traditional Chinese per device.
+Diagnostic reports are in English.
 
 ## Build from source
 
-Use JDK 17 and Android SDK Platform 36. Install the SDK packages requested by Gradle
-if they are missing. Open the project in Android Studio, or set `ANDROID_HOME` to
-your SDK directory and run the checked-in Gradle wrapper:
+Use JDK 17 and Android SDK Platform 36. Set `ANDROID_HOME` to your SDK directory.
 
 ```sh
-./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell pm grant dev.dunno.emula.debug android.permission.WRITE_SECURE_SETTINGS
 ```
 
-Debug builds need no private signing files. Additional modules:
+For a signed build, copy [keystore.properties.example](keystore.properties.example)
+to `keystore.properties`, configure your own key and run
+`./gradlew :app:assembleRelease :app:bundleRelease`.
 
-```sh
-./gradlew --no-daemon --max-workers=2 :wear:assembleDebug :wear-diagnostics:assembleDebug
-```
+[Local checks](CONTRIBUTING.md#local-checks) · [Code map](docs/code-map.md) ·
+[Watch build](wear/README.md#build) · [Read-only watch probe](wear-diagnostics/README.md)
 
-The watch diagnostics app performs read-only checks and is separate from the
-watch emulator. See [wear-diagnostics/README.md](wear-diagnostics/README.md).
+## Reporting problems
 
-To build your own signed release, copy `keystore.properties.example` to
-`keystore.properties` and point it to your own keystore. The original signing key
-and passwords are not part of this repository.
-
-```sh
-./gradlew :app:assembleRelease :app:bundleRelease
-```
-
-## Verification and contributions
-
-```sh
-./gradlew --no-daemon --max-workers=2 \
-  :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
-  :wear:testDebugUnitTest :wear:lintDebug :wear:assembleDebug \
-  :wear-diagnostics:lintDebug :wear-diagnostics:assembleDebug
-```
-
-These checks do not prove hardware compatibility. NFC changes also require a
-scoped physical-device check and external-reader evidence. See
-[CONTRIBUTING.md](CONTRIBUTING.md) and the [code map](docs/code-map.md).
-
-Report a problem through the repository's issue tracker or the app's NFC
-diagnostics email action. Include the app version, model, firmware, activation
-path, and reader behavior. Review reports before posting: they can contain card
-UIDs and other device information. Nothing is sent automatically.
-
-## Repository history
-
-The initial public copy retained the dates and ordering of cleaned development
-history. Later source refreshes are imported onto that public history without
-merging private reports, build output, signing artifacts or internal task material.
-The first retained snapshot is Emula 1.0.9, dated October 5, 2026.
-See [HISTORY.md](HISTORY.md).
+[Open an issue](https://github.com/ch3sh1re/Emula/issues) or email a report from
+NFC diagnostics. Include the app version, device, firmware, activation path and
+reader result. Review reports for card UIDs and device details before sharing.
+Emula sends nothing automatically.
 
 ## License
 
-Copyright (C) 2026 dunno.
+Copyright (C) 2026 dunno. [GPL-3.0-only](LICENSE) ·
+[Third-party notices](THIRD_PARTY_NOTICES.md) ·
+[Privacy policy](https://sites.google.com/view/emula-privacy-policy)
 
-Emula's original code is licensed under the GNU General Public License, version 3
-only (`GPL-3.0-only`). See [LICENSE](LICENSE). Third-party components retain their
-own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-The application privacy policy is available
-[here](https://sites.google.com/view/emula-privacy-policy).
+[Original announcement on r/NFC](https://www.reddit.com/r/NFC/comments/1wvof7a/i_built_emula_nfc_uid_emulation_app_on_android_15/) ·
+[Repository history](HISTORY.md)

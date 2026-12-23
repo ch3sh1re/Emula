@@ -4,7 +4,7 @@ import java.util.List;
 
 /** Worker-owned phone session. Resolve IDs and toggle decisions only inside the shared queue. */
 final class PhoneNfcSession {
-    enum Reason { NO_NFC, DISABLED, PERMISSION, UNSUPPORTED, RAW_SERVICE_UNSUPPORTED, CONSENT, POCO_TRIAL_CONSENT, FOREGROUND_REQUIRED, MISSING, CHOOSE, BUSY, LOCKED, FAILED }
+    enum Reason { NO_NFC, DISABLED, PERMISSION, UNSUPPORTED, RAW_SERVICE_UNSUPPORTED, SAK_UNAVAILABLE, CONSENT, POCO_TRIAL_CONSENT, FOREGROUND_REQUIRED, MISSING, CHOOSE, BUSY, LOCKED, UID_REJECTED, UID_RESTART_REQUIRED, FAILED }
 
     static final class Failure extends Exception {
         final Reason reason;
@@ -27,6 +27,9 @@ final class PhoneNfcSession {
         void change(SavedCard card, boolean confirmed) throws Exception;
         Reason preflight(SavedCard card);
         boolean recoveryPending();
+        default boolean stopNeedsScreen() { return false; }
+        default boolean canStopNow() { return preflight(null) != Reason.FOREGROUND_REQUIRED; }
+        default String pendingUidRetryId() { return null; }
         default boolean flagOnlyBootCheckPending() { return false; }
         default void checkFlagOnlyBootRecord() throws Exception {
             throw new UnsupportedOperationException("No foreground boot recovery on this backend");
@@ -34,14 +37,21 @@ final class PhoneNfcSession {
     }
 
     final Backend backend;
+    final PhoneAutoStop autoStop;
     private boolean initialized;
 
-    PhoneNfcSession(Backend backend) { this.backend = backend; }
+    PhoneNfcSession(Backend backend) { this(backend, null); }
+
+    PhoneNfcSession(Backend backend, PhoneAutoStop.Scheduler scheduler) {
+        this.backend = backend;
+        autoStop = new PhoneAutoStop(scheduler);
+    }
 
     void initialize() throws Exception {
         if (!needsInitialization()) return;
         initialized = false;
         initialized = backend.initialize();
+        if (initialized) autoStop.cancel();
     }
 
     private boolean needsInitialization() {
@@ -59,6 +69,7 @@ final class PhoneNfcSession {
 
     void adapterOff() {
         initialized = false;
+        autoStop.cancel();
         backend.forgetActive(); // Recovery snapshots remain intact until an explicit operation.
     }
 
@@ -80,7 +91,7 @@ final class PhoneNfcSession {
         initialize();
         SavedCard card = selected(id);
         backend.remember(card);
-        backend.change(QuickCardPolicy.deactivate(card, backend.activeId()) ? null : card, false);
+        applyChange(QuickCardPolicy.deactivate(card, backend.activeId()) ? null : card, false);
     }
 
     void change(String id, boolean confirmed) throws Exception {
@@ -93,20 +104,65 @@ final class PhoneNfcSession {
             card = selected(id);
             backend.remember(card);
         }
-        backend.change(card, confirmed);
+        applyChange(card, confirmed);
+    }
+
+    private void applyChange(SavedCard card, boolean confirmed) throws Exception {
+        try {
+            backend.change(card, confirmed);
+        } finally {
+            // A failed switch can either leave the old card active or clear it.
+            if (backend.activeId() == null) autoStop.cancel();
+        }
+        if (card != null && card.id.equals(backend.activeId())) autoStop.activated();
+    }
+
+    boolean stopTimed(String token) throws Exception {
+        PhoneAutoStop.Alarm alarm = autoStop.pending();
+        if (alarm == null || !alarm.id().equals(token)) return false;
+        change(null, false);
+        return true;
+    }
+
+    boolean stopIfDue(String token) throws Exception {
+        // Check again on the worker. A newer activation may even have the same card ID.
+        if (!autoStop.due(token)) return false;
+        if (!backend.canStopNow()) return false;
+        // Keep the expired deadline visible while the worker restores NFC. Consume it
+        // even on failure so a second alarm cannot repeat the failed restore.
+        try {
+            change(null, false);
+            return true;
+        } finally {
+            autoStop.cancel();
+        }
+    }
+
+    boolean stopUidRetry(String id) throws Exception {
+        // Check on the worker, after any startup recovery and queued card changes.
+        if (id == null || !id.equals(backend.pendingUidRetryId())) return false;
+        change(null, false);
+        return true;
     }
 
     void beforeDelete(String id) throws Exception {
-        if (id.equals(backend.activeId())) backend.change(null, false);
+        if (id.equals(backend.activeId())) applyChange(null, false);
     }
 
     void beforeSave(String id, byte[] uid) throws Exception {
+        beforeSave(id, uid, null, false);
+    }
+
+    void beforeSave(String id, byte[] uid, Integer sak, boolean editSak) throws Exception {
         if (id == null) return;
         SavedCard current = selected(id);
-        if (id.equals(backend.activeId()) && !current.hasSameUid(uid)) backend.change(null, false);
+        if (id.equals(backend.activeId())
+                && (!current.hasSameUid(uid) || (editSak && !java.util.Objects.equals(current.sak, sak)))) {
+            applyChange(null, false);
+        }
     }
 
     void beforeReplace() throws Exception {
-        if (backend.activeId() != null) backend.change(null, false);
+        if (backend.activeId() != null) applyChange(null, false);
     }
 }

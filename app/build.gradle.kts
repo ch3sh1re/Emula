@@ -31,8 +31,8 @@ android {
         applicationId = "dev.dunno.emula"
         minSdk = 35
         targetSdk = 36
-        versionCode = 73
-        versionName = "1.0.53"
+        versionCode = 106
+        versionName = "1.0.86"
         buildConfigField("boolean", "MOTOROLA_ST_EXPERIMENT", "false")
         buildConfigField("boolean", "MOTOROLA_ST_RAW_COMPATIBILITY", "true")
         testInstrumentationRunner = "dev.dunno.emula.UidEditorTestInstrumentation"
@@ -69,6 +69,9 @@ android {
     buildFeatures {
         buildConfig = true
     }
+
+    // Keep all UI languages available offline when Android switches the app locale.
+    bundle.language.enableSplit = false
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

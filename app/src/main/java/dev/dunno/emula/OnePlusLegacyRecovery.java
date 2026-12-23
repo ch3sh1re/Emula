@@ -11,6 +11,8 @@ final class OnePlusLegacyRecovery {
             Pattern.compile("OnePlus/[^/:]+/OP595DL1:([^/:]+)/[^/:]+/[^/:]+:user/release-keys");
     private static final Pattern ONEPLUS_13_STOCK =
             Pattern.compile("OnePlus/[^/:\\s]+/OP5D55L1:[^/:\\s]+/[^/:\\s]+/[^/:\\s]+:user/release-keys");
+    private static final Pattern NORD_5_STOCK =
+            Pattern.compile("OnePlus/[^/:\\s]+/OP6131L1:[^/:\\s]+/[^/:\\s]+/[^/:\\s]+:user/release-keys");
     private static final Pattern ONEPLUS_15_ANDROID_16 =
             Pattern.compile("OnePlus/[^/:]+/OP611FL1:16/[^/:]+/[^/:]+:user/release-keys");
     static final OnePlusLegacyRecovery ONEPLUS_11 = new OnePlusLegacyRecovery(
@@ -43,6 +45,9 @@ final class OnePlusLegacyRecovery {
         if (ONEPLUS_13_STOCK.matcher(firmware).matches()) {
             return new OnePlusLegacyRecovery("OnePlus 13", "oneplus13_" + firmware, firmware);
         }
+        if (isNord5Stock(firmware)) {
+            return new OnePlusLegacyRecovery("OnePlus Nord 5", "nord5_" + firmware, firmware);
+        }
         if (ONEPLUS_15_ANDROID_16.matcher(firmware).matches()) {
             return new OnePlusLegacyRecovery("OnePlus 15", "oneplus15_" + firmware, firmware);
         }
@@ -55,8 +60,13 @@ final class OnePlusLegacyRecovery {
         return match.matches() && "16".equals(match.group(1));
     }
 
+    static boolean isNord5Stock(String firmware) {
+        return firmware != null && NORD_5_STOCK.matcher(firmware).matches();
+    }
+
     static boolean supportsUidSnapshot(int sdk, String firmware) {
-        return sdk >= 35 && firmware != null && ONEPLUS_12_STOCK.matcher(firmware).matches();
+        return sdk >= 35 && firmware != null
+                && (ONEPLUS_12_STOCK.matcher(firmware).matches() || isNord5Stock(firmware));
     }
 
     // A session opened by an older build must keep its original six-field restore.
@@ -69,8 +79,8 @@ final class OnePlusLegacyRecovery {
     }
 
     static Map<Integer, byte[]> baseline(String model, String firmware, String savedFirmware, boolean pending,
-            boolean activating, boolean uidOnly, SnapshotReader saved, SnapshotReader live) throws Exception {
-        boolean needsBaseline = uidOnly || forDevice(model, firmware) != null;
+            boolean activating, boolean requireSnapshot, SnapshotReader saved, SnapshotReader live) throws Exception {
+        boolean needsBaseline = requireSnapshot || forDevice(model, firmware) != null;
         Map<Integer, byte[]> original;
         if (savedFirmware != null) {
             if (!needsBaseline || !savedFirmware.equals(firmware)) {
@@ -78,7 +88,7 @@ final class OnePlusLegacyRecovery {
             }
             original = saved.read();
         } else {
-            if (pending && uidOnly) throw new IllegalStateException("Missing firmware for the saved UID session");
+            if (pending && requireSnapshot) throw new IllegalStateException("Missing firmware for the saved NFC session");
             if (!needsBaseline || !activating) return null;
             if (pending) throw new IllegalStateException("Complete the pending NFC recovery before activation");
             original = live.read();

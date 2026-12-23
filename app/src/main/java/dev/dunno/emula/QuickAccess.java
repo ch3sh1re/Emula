@@ -17,7 +17,10 @@ import java.util.List;
 /** Phone launcher surfaces carry record IDs; the shared runtime resolves current saved content. */
 final class QuickAccess {
     static final String PREFS = "quick_access";
-    private static final String LAST_CARD = "last_card";
+    // Older versions shared one ID between the tile picker and ordinary taps.
+    // Keep the displayed choice across upgrades. Only the picker and card menu change it.
+    private static final String TILE_CARD = "last_card";
+    private static final String RECENT_CARD = "recent_card";
     private static final String PREFIX = "card:";
     private static final String TOKEN = "launch_token";
     private static String publishedCatalog;
@@ -78,13 +81,24 @@ final class QuickAccess {
         return token(context).equals(intent.getStringExtra(TOKEN));
     }
 
-    static String lastCard(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(LAST_CARD, null);
+    static String selectedTileCard(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TILE_CARD, null);
+    }
+
+    static void selectForTile(Context context, SavedCard card) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(TILE_CARD, card.id).apply();
+    }
+
+    static String tileCardId(Context context) {
+        String selected = selectedTileCard(context);
+        return selected != null ? selected
+                : context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(RECENT_CARD, null);
     }
 
     static void remember(Context context, SavedCard card) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(LAST_CARD, card.id).apply();
+                .putString(RECENT_CARD, card.id).apply();
     }
 
     static void refresh(Context context) {

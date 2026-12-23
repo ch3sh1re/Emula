@@ -1,10 +1,159 @@
 package dev.dunno.emula
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LegacyNfcControllerTest {
+
+    class VivoExtension(var pauseStatus: Int, var resumeStatus: Int) {
+        val calls = mutableListOf<String>()
+        fun pausePolling(timeout: Long): Int {
+            calls += "pause $timeout"
+            return pauseStatus
+        }
+        fun resumePolling(): Int {
+            calls += "resume"
+            return resumeStatus
+        }
+    }
+
+    class VivoAdapter(private val extension: Any?) {
+        fun getNfcOemExtension() = extension
+    }
+
+    @Test
+    fun vivoExtensionRequiresAnIntPairAndDoesNotInvokeItDuringInspection() {
+        for (incompatible in listOf(
+            null, VoidAdapter(), object { fun pausePolling(timeout: Long) = 0 },
+            object { fun pausePolling(timeout: Long) = Unit
+                     fun resumePolling() = 0 },
+            object { fun pausePolling(timeout: Long) = 0
+                     fun resumePolling() = Unit }
+        )) {
+            assertEquals(null, LegacyNfcController.PollingControl.vivoOem(VivoAdapter(incompatible), null, null))
+        }
+        val extension = VivoExtension(0, 0)
+        val control = LegacyNfcController.PollingControl.vivoOem(VivoAdapter(extension), null, null)
+        assertEquals("VIVO_OEM_EXTENSION", control.method)
+        assertThrows(IllegalStateException::class.java) { control.pause() }
+        assertTrue(extension.calls.isEmpty())
+    }
+
+    @Test
+    fun vivoServiceRecordsBothResponsesAndResumesAfterAnActionFails() {
+        for (status in listOf(0, 1, 2)) {
+            val report = RawOperationReport(RawOperationReport.Operation.ACTIVATE)
+            val extension = VivoExtension(status, status)
+            val control = LegacyNfcController.PollingControl.vivoOem(VivoAdapter(extension), null, report)
+            val failure = assertThrows(IllegalStateException::class.java) {
+                LegacyNfcController.executeWithPollingPaused(control, report) {
+                    control.beforeUidWrite()
+                    error("simulated failure")
+                }
+            }
+            assertEquals("simulated failure", failure.message)
+            assertEquals(listOf("pause 10000", "resume"), extension.calls)
+            assertTrue(report.formatDetailed().contains("vivo polling pause status: $status"))
+            assertTrue(report.formatDetailed().contains("vivo polling resume status: $status"))
+            assertEquals(true, report.pauseSucceeded)
+            assertEquals(true, report.resumeSucceeded)
+        }
+    }
+
+    @Test
+    fun vivoDoesNotHideUnknownPauseAndResumeFailures() {
+        for (rejectPause in listOf(true, false)) {
+            val report = RawOperationReport(RawOperationReport.Operation.ACTIVATE)
+            val extension = VivoExtension(if (rejectPause) -1 else 0, 3)
+            val control = LegacyNfcController.PollingControl.vivoOem(VivoAdapter(extension), null, report)
+            var ran = false
+            assertThrows(IllegalStateException::class.java) {
+                LegacyNfcController.executeWithPollingPaused(control, report) { ran = true }
+            }
+            assertEquals(!rejectPause, ran)
+            assertEquals(!rejectPause, report.pauseSucceeded)
+            if (rejectPause) assertEquals(null, report.resumeSucceeded)
+            else assertEquals(false, report.resumeSucceeded)
+        }
+    }
+
+    class VoidAdapter {
+        val calls = mutableListOf<String>()
+        fun pausePolling(timeout: Int) { calls += "pause $timeout" }
+        fun resumePolling() { calls += "resume" }
+    }
+
+    @Test
+    fun adapterPauseResolvesBothVoidMethodsWithoutCallingEither() {
+        val adapter = VoidAdapter()
+        val control = LegacyNfcController.PollingControl.adapterPause(adapter, null)
+        assertEquals("HIDDEN_ADAPTER_VOID", control.method)
+        assertTrue(adapter.calls.isEmpty())
+        control.pause()
+        control.resume()
+        assertEquals(listOf("pause 10000", "resume"), adapter.calls)
+    }
+
+    @Test
+    fun adapterPauseRejectsMissingWrongAndNumericSignatures() {
+        for (adapter in listOf(
+            null,
+            object { fun pausePolling(timeout: Int) = Unit },
+            object { fun pausePolling(timeout: Long) = Unit
+                     fun resumePolling() = Unit },
+            object { fun pausePolling(timeout: Int) = 0
+                     fun resumePolling() = Unit },
+            object { fun pausePolling(timeout: Int) = Unit
+                     fun resumePolling() = 0 }
+        )) {
+            assertEquals(null, LegacyNfcController.PollingControl.adapterPause(adapter, null))
+        }
+    }
+
+    @Test
+    fun customSakReplacesOnlyTheSelInfoByteAndChecksItsReadback() {
+        val catalog = RawNfcDeviceCatalog.profileForExperimental("Xiaomi", "2602EPTC0G")
+        val auto = LegacyNfcController.resolveProfile(catalog, "", null)
+        assertFalse(auto.customSak)
+        assertEquals(0x20.toByte(), auto.selInfo)
+        for (size in listOf(4, 7, 10)) {
+            val uid = ByteArray(size) { it.toByte() }
+            val custom = auto.withSak(0x08)
+            val arguments = auto.enabledConfig(uid).also {
+                val sakIndex = it.indices.first { index -> it[index] == 0x32.toByte() }
+                it[sakIndex + 2] = 0x08
+            }
+            org.junit.Assert.assertArrayEquals(arguments, custom.enabledConfig(uid))
+            assertTrue(custom.matchesSak(mapOf(0x32 to byteArrayOf(0x08))))
+            assertFalse(custom.matchesSak(mapOf(0x32 to byteArrayOf(0x20))))
+            assertFalse(custom.matchesSak(emptyMap()))
+        }
+        assertTrue(auto.withSak(0).matchesSak(mapOf(0x32 to byteArrayOf(0))))
+        assertThrows(IllegalArgumentException::class.java) { auto.withSak(256) }
+    }
+
+    @Test
+    fun realmeGtNeo6UsesUidSnapshotAndKeepsOlderRecoveryOnItsOriginalPath() {
+        val profile = RawNfcDeviceCatalog.profileFor("realme", "RMX3852")
+        assertEquals(RawNfcDeviceCatalog.Profile.UID_SNAPSHOT, profile)
+        assertEquals("trial (UID_SNAPSHOT)", RawNfcDeviceCatalog.profileDescription("realme", "RMX3852"))
+        for (sdk in 35..37) {
+            assertTrue(RawNfcDeviceCatalog.useUidSnapshotTrial(sdk, "realme", "RMX3852", false, false))
+            assertTrue(RawNfcDeviceCatalog.useUidSnapshotTrial(sdk, "realme", "RMX3852", true, true))
+            assertFalse(RawNfcDeviceCatalog.useUidSnapshotTrial(sdk, "realme", "RMX3852", true, false))
+        }
+        assertFalse(RawNfcDeviceCatalog.supportsUidSnapshotTrial(34, "realme", "RMX3852"))
+        assertFalse(RawNfcDeviceCatalog.supportsUidSnapshotTrial(36, "realme", "RMX3850"))
+        assertFalse(RawNfcDeviceCatalog.supportsUidSnapshotTrial(36, "oneplus", "RMX3852"))
+        assertFalse(RawNfcDeviceCatalog.isSupported("realme", "RMX3850"))
+        assertThrows(IllegalStateException::class.java) {
+            LegacyNfcController.resolveProfile(profile, "", null)
+        }
+    }
+
     @Test
     fun phy110UsesForegroundDiscoveryFromAndroid15AndRemainsExperimental() {
         for (sdk in listOf(35, 36, 37)) {
@@ -50,6 +199,10 @@ class LegacyNfcControllerTest {
             RawNfcDeviceCatalog.Profile.PIXEL)
         assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "SM-S926U1") ==
             RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP)
+        assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "sm-s9310") ==
+            RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP)
+        assertTrue(RawNfcDeviceCatalog.profileFor("Samsung", "SM-S931B") ==
+            RawNfcDeviceCatalog.Profile.CTS_TYPE_4A)
         val s24PlusProfile = LegacyNfcController.resolveProfile(
             RawNfcDeviceCatalog.Profile.MIFARE_ISO_DEP, "samsung/e2quew/e2q:16", null)
         assertTrue(s24PlusProfile.bitFrameSdd == 0x04.toByte()
@@ -198,6 +351,18 @@ class LegacyNfcControllerTest {
             readback.filterKeys { it != 0x85 }))
         assertFalse(LegacyNfcController.configurationEquals(emptyMap(), emptyMap()))
         assertFalse(LegacyNfcController.configurationEquals(null, readback))
+    }
+
+    @Test
+    fun uidRecoveryAfterFirmwareChangeRequiresAllSevenFieldsIncludingEmptyHistoricalBytes() {
+        val saved = RawNciCodec.decodeConfiguration("85=01;30=04;31=00;32=20;33=08000000;58=40;59=")
+        val current = saved.mapValues { it.value.copyOf() }
+        assertTrue(LegacyNfcController.uidSnapshotEquals(saved, current))
+        for (id in saved.keys) {
+            assertFalse(LegacyNfcController.uidSnapshotEquals(saved, current - id))
+            assertFalse(LegacyNfcController.uidSnapshotEquals(saved - id, current - id))
+            assertFalse(LegacyNfcController.uidSnapshotEquals(saved, current + (id to byteArrayOf(2))))
+        }
     }
 
     @Test

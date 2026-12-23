@@ -32,7 +32,7 @@ class NfcStackDiagnosticsTest {
         assertFalse(fixtureInitialized)
         val result = NfcStackDiagnostics.inspectMethod(loader, fixture,
             "configure", Boolean::class.javaPrimitiveType, ByteArray::class.java)
-        assertEquals("present; not invoked", result)
+        assertEquals("present (signature check only)", result)
         assertFalse(fixtureInitialized)
     }
 
@@ -55,6 +55,6 @@ class NfcStackDiagnosticsTest {
         }
         assertTrue(NfcStackDiagnostics.inspectMethod(broken, "broken.vendor.NfcAdapter", "configure")
             .contains("NoClassDefFoundError"))
-        assertEquals("present; not invoked", NfcStackDiagnostics.inspectMethod(loader, "java.lang.String", "length"))
+        assertEquals("present (signature check only)", NfcStackDiagnostics.inspectMethod(loader, "java.lang.String", "length"))
     }
 }

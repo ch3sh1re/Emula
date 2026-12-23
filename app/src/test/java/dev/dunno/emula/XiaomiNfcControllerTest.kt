@@ -13,19 +13,27 @@ class XiaomiNfcControllerTest {
         var pending: String? = null
         var reset: String? = null
         var legacy = true
+        var boot = -1
+        var archived: XiaomiNfcController.Recovery? = null
         var failSave = false
         var failClear = false
-        override fun load() = pending?.let { XiaomiNfcController.Recovery(it, reset, legacy) }
+        override fun load() = pending?.let { XiaomiNfcController.Recovery(it, reset, legacy, boot) }
         override fun save(recovery: XiaomiNfcController.Recovery) {
             check(!failSave) { "disk full" }
             pending = recovery.fingerprint
             reset = recovery.reset
+            boot = recovery.rejectedBoot
             legacy = false
         }
         override fun clear() {
             check(!failClear) { "disk full" }
             pending = null
             reset = null
+            boot = -1
+        }
+        override fun archive(recovery: XiaomiNfcController.Recovery) {
+            clear()
+            archived = recovery
         }
     }
 
@@ -36,6 +44,16 @@ class XiaomiNfcControllerTest {
         var failActivation = false
         var failReset = false
         var ready = true
+        var boot = -1
+        var probe: LegacyNfcDiagnostics.ProbeResult? = null
+        var reads = 0
+        var blockedRestart = true
+        override fun garnetBoot() = boot
+        override fun garnetRestartBlocked() = blockedRestart
+        override fun garnetProbe(): LegacyNfcDiagnostics.ProbeResult? {
+            reads++
+            return probe
+        }
         var defaultsStatus = 0
         var failPrepare = false
         var baseline = "NXP_SET_CONFIG_ALWAYS=0x01\n" + XiaomiNxpConfig.CORE_CONF_206
@@ -55,13 +73,19 @@ class XiaomiNfcControllerTest {
     }
 
     private fun report() = OemOperationReport(OemOperationReport.Operation.ACTIVATE)
+    private fun startup() = OemOperationReport(OemOperationReport.Operation.STARTUP_RESTORE)
+    private fun inactive() = mutableMapOf(0x30 to byteArrayOf(4), 0x31 to byteArrayOf(0), 0x32 to byteArrayOf(0x20),
+        0x33 to byteArrayOf(8, 0, 0, 0), 0x58 to byteArrayOf(0x41), 0x59 to byteArrayOf(), 0x85 to byteArrayOf(1))
+    private fun probe(values: Map<Int, ByteArray> = inactive(), status: String = "OK") =
+        LegacyNfcDiagnostics.ProbeResult("", "test GET", "", values,
+            RawOperationReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).apply { result = status })
     private fun change(api: Api, store: Store, uid: ByteArray?, report: OemOperationReport = report()) =
         XiaomiNfcController.transact(api, store, firmware, uid, report)
 
-    @Test fun targetUsesExactModelAndProductAcrossSupportedAndroidVersions() {
+    @Test fun targetUsesModelAndDeviceAcrossSupportedAndroidVersions() {
         fun target(sdk: Int = 35, manufacturer: String? = "Xiaomi", model: String? = "2312DRA50G",
-                   device: String? = "garnet", product: String? = "garnet_global") =
-            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device, product)
+                   device: String? = "garnet") =
+            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device)
         assertTrue(target())
         assertTrue(target(manufacturer = "xiaomi"))
         assertTrue(target(sdk = 36))
@@ -70,9 +94,8 @@ class XiaomiNfcControllerTest {
         assertFalse(target(sdk = 34))
         assertFalse(target(model = "23122PCD1G")) // POCO uses a different SKU.
         assertFalse(target(manufacturer = "Samsung"))
-        assertFalse(target(product = "garnet"))
         assertFalse(target(device = "other"))
-        assertFalse(target(manufacturer = null, model = null, device = null, product = null))
+        assertFalse(target(manufacturer = null, model = null, device = null))
     }
 
     @Test fun firmwareProbeRejectsNoResponseAndStubValues() {
@@ -83,25 +106,162 @@ class XiaomiNfcControllerTest {
         assertFalse(XiaomiNfcController.validFirmware(byteArrayOf(-1, -1, -1)))
     }
 
-    @Test fun ditingTargetUsesExactGlobalProIdentityAcrossSupportedAndroidVersions() {
+    @Test fun garnetPrefersRawWithoutGrantingConsentOrIgnoringExistingRecovery() {
+        assertTrue(GarnetNfc.preferRaw(false, false, false, true, false))
+        assertEquals(NfcActivationPolicy.Path.CONFIRM_EXPERIMENTAL_RAW,
+            NfcActivationPolicy.choose(true, false, true, false, false, false))
+        assertFalse(GarnetNfc.preferRaw(true, false, true, true, false))
+        assertFalse(GarnetNfc.preferRaw(false, false, false, false, false))
+        assertFalse(GarnetNfc.preferRaw(false, false, false, true, true))
+        assertTrue(GarnetNfc.preferRaw(false, true, false, true, false))
+        assertTrue(GarnetNfc.preferRaw(false, false, true, false, false))
+    }
+
+    @Test fun garnetRejectedStartupRequiresTwoMatchingReadsAcrossBootsInEveryRegion() {
+        for (region in listOf("eea", "global", "unseen")) {
+            val build = "Redmi/garnet_${region}/garnet:16/BP2A.250605.031.A3/OS3.0.303.0.WNREUXM:user/release-keys"
+            val store = Store().apply { pending = build; legacy = false }
+            val api = Api(store).apply { boot = 12; resetStatus = 255; probe = probe() }
+            val first = startup()
+            assertThrows(IllegalStateException::class.java) {
+                XiaomiNfcController.transact(api, store, build, null, first)
+            }
+            assertEquals(255, first.transitCalls.single().status)
+            assertEquals("GARNET_RESTART_REQUIRED", first.result)
+            assertEquals(12, store.boot)
+            assertEquals(build, store.pending)
+            for (counter in listOf(12, 11, -1)) {
+                api.boot = counter
+                assertThrows(IllegalStateException::class.java) {
+                    XiaomiNfcController.transact(api, store, build, null, startup())
+                }
+            }
+            assertEquals(1, api.reads)
+            api.boot = 13
+            assertThrows(IllegalStateException::class.java) {
+                XiaomiNfcController.transact(api, store, "other firmware", null, startup())
+            }
+            assertThrows(IllegalStateException::class.java) {
+                XiaomiNfcController.transact(api, store, build, uid, report())
+            }
+            val after = startup()
+            XiaomiNfcController.transact(api, store, build, null, after)
+            assertNull(store.pending)
+            assertEquals(build, store.archived!!.fingerprint)
+            assertEquals(12, store.archived!!.rejectedBoot)
+            assertEquals(2, api.reads)
+            assertEquals(listOf<String?>(null), api.calls)
+            assertTrue(after.transitCalls.isEmpty())
+            assertEquals("GARNET_INACTIVE_READBACK_MATCHED", after.result)
+            assertTrue(after.formatDetailed().contains("removal unverified"))
+        }
+        for (api in 35..38) assertTrue(XiaomiNfcController.isGarnet(api, "Xiaomi", "2312DRA50G", "garnet"))
+        assertFalse(XiaomiNfcController.isGarnet(36, "Xiaomi", "23122PCD1G", "garnet"))
+        assertFalse(XiaomiNfcController.isGarnet(36, "Xiaomi", "2312DRA50G", "diting"))
+    }
+
+    @Test fun garnetDoesNotRetireChangedIncompleteOrUnverifiedStateOnEitherRead() {
+        val bad = inactive().keys.flatMap { id ->
+            listOf(probe(inactive() - id), probe(inactive() + (id to byteArrayOf(9))))
+        } + listOf(probe(status = "FAILED"), probe(inactive() + (0x30 to byteArrayOf(4, 0))), null)
+        for (firstBoot in listOf(-1, 10)) for (observation in bad) {
+            val store = Store().apply { pending = firmware; legacy = false; boot = firstBoot }
+            val api = Api(store).apply { boot = 11; resetStatus = 255; probe = observation }
+            val report = startup()
+            assertThrows(IllegalStateException::class.java) { change(api, store, null, report) }
+            assertEquals("GARNET_INACTIVE_STATE_UNVERIFIED", report.result)
+            assertEquals(if (firstBoot < 0) 1 else 0, api.calls.size)
+            assertEquals(firstBoot, store.boot)
+            assertEquals(firmware, store.pending)
+            assertNull(store.archived)
+        }
+    }
+
+    @Test fun aTransient255OnAnotherServiceKeepsTheOriginalRetryAndCannotArchive() {
+        val store = Store().apply { pending = firmware; legacy = false }
+        val api = Api(store).apply {
+            boot = 10
+            blockedRestart = false
+            resetStatus = 255
+            probe = probe()
+        }
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        assertEquals(-1, store.boot)
+        assertEquals(firmware, store.pending)
+        assertEquals(0, api.reads)
+        api.resetStatus = 0
+        change(api, store, null, startup())
+        assertEquals(2, api.calls.size)
+        assertNull(store.pending)
+        assertNull(store.archived)
+
+        store.pending = firmware
+        store.boot = 9
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        assertEquals(2, api.calls.size)
+        assertEquals(0, api.reads)
+        assertEquals(firmware, store.pending)
+        assertNull(store.archived)
+    }
+
+    @Test fun garnetRequiresReadyNfcAndDurableCheckpointAndArchive() {
+        val store = Store().apply { pending = firmware; legacy = false }
+        val api = Api(store).apply { boot = 10; resetStatus = 255; ready = false; probe = probe() }
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        assertEquals(-1, store.boot)
+        assertEquals(0, api.reads)
+        api.ready = true
+        store.failSave = true
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        assertEquals(-1, store.boot)
+        store.failSave = false
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        assertEquals(10, store.boot)
+        api.boot++
+        store.failClear = true
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        assertEquals(10, store.boot)
+        assertEquals(firmware, store.pending)
+        assertNull(store.archived)
+    }
+
+    @Test fun garnetIgnoresStopRollbackOtherStatusesMissingBootAndExplicitResets() {
+        val store = Store().apply { pending = firmware; legacy = false }
+        val api = Api(store).apply { resetStatus = 255; probe = probe() }
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        api.boot = 10
+        assertThrows(IllegalStateException::class.java) {
+            change(api, store, null, OemOperationReport(OemOperationReport.Operation.DEACTIVATE))
+        }
+        api.activateStatus = 255
+        assertThrows(IllegalStateException::class.java) { change(api, store, uid) }
+        api.resetStatus = 1
+        assertThrows(IllegalStateException::class.java) { change(api, store, null, startup()) }
+        assertEquals(0, api.reads)
+        val rfStore = Store()
+        val rf = rfApi(rfStore).apply { boot = 10; resetStatus = 255; probe = probe() }
+        change(rf, rfStore, uid)
+        assertThrows(IllegalStateException::class.java) { change(rf, rfStore, null, startup()) }
+        assertEquals(0, rf.reads)
+        assertEquals(-1, rfStore.boot)
+        assertNotNull(rfStore.reset)
+    }
+
+    @Test fun ditingTargetUsesProModelAndDeviceAcrossSupportedAndroidVersions() {
         fun target(sdk: Int = 35, manufacturer: String? = "Xiaomi", model: String? = "22081212UG",
-                   device: String? = "diting", product: String? = "ditingp_global") =
-            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device, product)
+                   device: String? = "diting") =
+            XiaomiNfcController.isTargetDevice(sdk, manufacturer, model, device)
         for (sdk in 35..38) assertTrue(target(sdk = sdk))
         assertTrue(target(manufacturer = "xiaomi"))
         assertFalse(target(sdk = 34))
         assertFalse(target(manufacturer = "other"))
         assertFalse(target(model = "other"))
         assertFalse(target(device = "ditingp"))
-        assertFalse(target(product = "diting_global"))
-        assertFalse(target(product = "diting"))
-        assertFalse(target(product = null))
     }
 
-    @Test fun xiaomiModelDeviceAndProductMustBelongToTheSameTuple() {
-        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "22081212UG", "garnet", "garnet_global"))
-        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "2312DRA50G", "diting", "ditingp_global"))
-        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "22081212UG", "diting", "garnet_global"))
+    @Test fun xiaomiModelAndDeviceMustMatch() {
+        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "22081212UG", "garnet"))
+        assertFalse(XiaomiNfcController.isTargetDevice(35, "Xiaomi", "2312DRA50G", "diting"))
     }
 
     @Test fun ditingSessionKeepsItsFirmwareParametersAndCanRequestDefaultsOnStop() {
