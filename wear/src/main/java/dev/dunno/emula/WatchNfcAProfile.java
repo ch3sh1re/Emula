@@ -72,6 +72,10 @@ final class WatchNfcAProfile {
 
     // A null UID restores the persisted baseline, including an empty controller-generated UID.
     void apply(String snapshot, byte[] uid) throws Exception {
+        apply(snapshot, uid, null);
+    }
+
+    void apply(String snapshot, byte[] uid, Integer sak) throws Exception {
         Map<Integer, byte[]> saved = RawNciCodec.decodeConfiguration(snapshot);
         validateSnapshot(saved, IDS, false);
         // The card determines the active length. The saved UID is only the recovery baseline.
@@ -83,6 +87,10 @@ final class WatchNfcAProfile {
         if (activating) {
             expected.put(UID, uid);
             expected.put(CONTROL, new byte[] {(byte) (saved.get(CONTROL)[0] & ~1)});
+            if (sak != null) {
+                if (!CardSak.INSTANCE.isByte(sak)) throw new IllegalArgumentException("SAK must fit in one byte");
+                expected.put(0x32, new byte[] {(byte) sak.intValue()});
+            }
         }
         if (polling == null) throw new IllegalStateException("Polling control required");
         LegacyNfcController.executeWithPollingPaused(polling, report, () -> {
@@ -95,7 +103,7 @@ final class WatchNfcAProfile {
                 // A late GET has no request ID. Restore only what activation could have
                 // changed, then retain the snapshot for verification on a fresh attempt.
                 try {
-                    write(saved, (saved.get(CONTROL)[0] & 1) != 0, "RESTORE_AFTER_FAILED_GET");
+                    write(saved, saved, (saved.get(CONTROL)[0] & 1) != 0, false, "RESTORE_AFTER_FAILED_GET");
                 } catch (Exception restoreFailure) {
                     restoreFailure.addSuppressed(readFailure);
                     throw restoreFailure;
@@ -105,12 +113,13 @@ final class WatchNfcAProfile {
             }
             if (activating) verify(saved, current, false);
             boolean controlChanged = !Arrays.equals(current.get(CONTROL), expected.get(CONTROL));
-            if (!activating && !controlChanged && Arrays.equals(current.get(UID), saved.get(UID))) {
+            boolean sakChanged = !Arrays.equals(current.get(0x32), expected.get(0x32));
+            if (!activating && !controlChanged && !sakChanged && Arrays.equals(current.get(UID), saved.get(UID))) {
                 verify(saved, current, false);
                 return;
             }
             try {
-                write(expected, controlChanged, activating ? "SET_WATCH_NFC_A" : "RESTORE_WATCH_NFC_A");
+                write(expected, current, controlChanged, sakChanged, activating ? "SET_WATCH_NFC_A" : "RESTORE_WATCH_NFC_A");
             } catch (IllegalStateException failure) {
                 if (!activating || !rejected("SET_CONFIG")) throw failure;
                 throw new WatchNfcSession.ProfileFailure("Controller rejected NFC-A activation", failure);
@@ -122,9 +131,18 @@ final class WatchNfcAProfile {
         report.result = activating ? "WATCH_NFC_A_CONTROLLER_VERIFIED" : "WATCH_NFC_A_RESTORED";
     }
 
-    private void write(Map<Integer, byte[]> values, boolean includeControl, String stage) throws Exception {
-        byte[] payload = includeControl ? RawNciCodec.configPayload(values, CONTROL, UID)
-                : RawNciCodec.nfcid1Payload(values.get(UID));
+    private void write(Map<Integer, byte[]> values, Map<Integer, byte[]> current,
+            boolean controlChanged, boolean sakChanged, String stage) throws Exception {
+        byte[] payload;
+        if (controlChanged && sakChanged) {
+            payload = RawNciCodec.configPayload(values, CONTROL, 0x32, UID);
+        } else if (controlChanged) {
+            payload = RawNciCodec.configPayload(values, CONTROL, UID);
+        } else if (sakChanged) {
+            payload = RawNciCodec.configPayload(values, 0x32, UID);
+        } else {
+            payload = RawNciCodec.nfcid1Payload(values.get(UID));
+        }
         report.stage = stage;
         io.setConfig(payload, report, report.operation, report.candidate, stage);
     }

@@ -23,6 +23,23 @@ final class WatchNfcRuntime {
         return WatchActivationPolicy.cataloguedWatch7(Build.MANUFACTURER, Build.MODEL);
     }
 
+    static boolean isRawModeForced(Context context) {
+        return context.getSharedPreferences("watch_experiments", Context.MODE_PRIVATE)
+                .getBoolean("force_raw_mode", false);
+    }
+
+    static void setRawModeForced(Context context, boolean forced) {
+        context.getSharedPreferences("watch_experiments", Context.MODE_PRIVATE)
+                .edit().putBoolean("force_raw_mode", forced).apply();
+    }
+
+    static boolean isRawAvailable(Context context) {
+        boolean watch7 = isGalaxyWatch7();
+        Context pollingContext = watch7 ? context.getApplicationContext() : context;
+        return LegacyNfcDiagnostics.isRawNciApiAvailable(context)
+                && !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(pollingContext));
+    }
+
     static WatchNfcSession.Path path(Context context) {
         boolean watch7 = isGalaxyWatch7();
         // The tile and timed recovery have no foreground Activity.
@@ -31,7 +48,9 @@ final class WatchNfcRuntime {
                 context.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
                 OemNfcController.inspectCapabilities(context).androidOemExtension,
                 LegacyNfcDiagnostics.isRawNciApiAvailable(context),
-                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(pollingContext)), watch7);
+                !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(pollingContext)),
+                watch7,
+                isRawModeForced(context));
     }
 
     static boolean hasRawConsent(Context context) {

@@ -3,4 +3,5 @@
     <item name="action_delete_card" type="id" />
     <item name="card_name_input" type="id" />
     <item name="card_uid_input" type="id" />
+    <item name="card_sak_input" type="id" />
 </resources>

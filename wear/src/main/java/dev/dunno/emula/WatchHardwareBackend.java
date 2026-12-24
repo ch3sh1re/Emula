@@ -74,13 +74,13 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
     }
 
     @Override
-    public void activate(WatchNfcSession.Path path, byte[] uid, String snapshot) throws Exception {
+    public void activate(WatchNfcSession.Path path, byte[] uid, Integer sak, String snapshot) throws Exception {
         if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
         }
         if (path == WatchNfcSession.Path.WATCH_NFC_A) {
             watchProfile(RawOperationReport.Operation.ACTIVATE, profile -> {
-                profile.apply(snapshot, uid);
+                profile.apply(snapshot, uid, sak);
                 return null;
             });
             return;
@@ -89,12 +89,16 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
             try {
                 LegacyNfcController.setCardEnabled(context, uid, true,
                         RawOperationReport.Operation.ACTIVATE, true,
-                        RawNciCodec.decodeConfiguration(snapshot));
+                        RawNciCodec.decodeConfiguration(snapshot),
+                        false, sak);
             } finally {
                 evidence.append("\nEXPERIMENTAL RAW ACTIVATION\n")
                         .append(LegacyNfcController.lastOperationDetailed());
             }
             return;
+        }
+        if (sak != null) {
+            throw new IllegalStateException("Custom SAK requires Raw mode or Watch NFC-A profile");
         }
         try {
             OemNfcController.setCardEnabled(context, uid, true);

@@ -26,6 +26,13 @@
     <string name="delete_card">Удалить карту</string>
     <string name="name">Название</string>
     <string name="uid_error">Введите 8, 14 или 20 знаков HEX</string>
+    <string name="sak_auto">Авто</string>
+    <string name="sak_error">Введите 2 HEX-символа</string>
+    <string name="raw_mode">Режим Raw</string>
+    <string name="card_sak_requires_raw">Этот режим NFC не может применить пользовательский SAK. Включите режим Raw или используйте Авто SAK.</string>
+    <string name="card_active">Карта «%1$s» активна</string>
+    <string name="deactivate">Деактивировать</string>
+    <string name="color">Цвет</string>
     <string name="save">Сохранить</string>
     <string name="cancel">Отмена</string>
     <string name="back">Назад</string>
