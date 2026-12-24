@@ -83,6 +83,15 @@ public class WatchNfcAProfileTest {
         assertNull(c.sent);
     }
 
+    @Test public void customSakIsAppliedToSelInfoParameter() throws Exception {
+        Controller c = new Controller();
+        String saved = c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).snapshot();
+        c.profile(RawOperationReport.Operation.ACTIVATE).apply(saved, UID, 0x28);
+        assertArrayEquals(new byte[] {0x28}, c.values.get(0x32));
+        c.profile(RawOperationReport.Operation.DEACTIVATE).apply(saved, null);
+        assertEquals(ORIGINAL, RawNciCodec.encodeConfiguration(c.values));
+    }
+
     @Test public void unchangedControlIsOmittedAndPollingResumesOnFailure() throws Exception {
         Controller c = new Controller();
         c.values.put(0x85, new byte[] {0});

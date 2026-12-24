@@ -158,12 +158,16 @@ public final class WatchCardTileService extends TileService {
                 }
                 timerId = seconds == 0 ? "" : UUID.randomUUID().toString();
                 long deadline = seconds == 0 ? 0 : SystemClock.elapsedRealtime() + seconds * 1000L;
-                session.activate(card.id, card.uid, path, consent, timerId, deadline);
+                session.activate(card.id, card.uid, card.sak, path, consent, timerId, deadline);
             }
         } catch (Exception failure) {
             problem = failure;
         }
         WatchNfcRuntime.recordTileResult(this, "TILE " + tap.kind, evidence, problem);
+        if (problem == null) {
+            if (tap.kind == WatchTileAction.Kind.START) WatchNotification.showActive(context, card.name);
+            else WatchNotification.cancel(context);
+        }
         if (problem == null && !timerId.isEmpty()) {
             startAwaitingLayout = timerId;
         } else if (problem == null) {

@@ -92,6 +92,11 @@ public class WatchActivationPolicyTest {
         assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(36, true, true, true, true));
     }
 
+    @Test public void forcedRawModeSelectsRawPathWhenRawApiIsAvailable() {
+        assertEquals(WatchNfcSession.Path.RAW, WatchActivationPolicy.select(36, true, true, true, true, false, true));
+        assertEquals(WatchNfcSession.Path.WATCH_NFC_A, WatchActivationPolicy.select(36, true, true, true, true, true, true));
+    }
+
     @Test public void unknownWatchesCanUseRawFromAndroid15WithoutAnOemApi() {
         for (int sdk : new int[] {35, 36, 37, 38}) {
             assertEquals(WatchNfcSession.Path.RAW, WatchActivationPolicy.select(sdk, true, false, true, true));

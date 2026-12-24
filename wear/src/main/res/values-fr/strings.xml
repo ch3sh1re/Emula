@@ -26,6 +26,13 @@
     <string name="delete_card">Supprimer la carte</string>
     <string name="name">Nom</string>
     <string name="uid_error">Saisissez 8, 14 ou 20 chiffres hexadécimaux</string>
+    <string name="sak_auto">Auto</string>
+    <string name="sak_error">Saisissez 2 caractères HEX</string>
+    <string name="raw_mode">Mode Raw</string>
+    <string name="card_sak_requires_raw">Ce mode NFC ne peut pas appliquer un SAK personnalisé. Activez le mode Raw ou utilisez le SAK Auto.</string>
+    <string name="card_active">La carte %1$s est active</string>
+    <string name="deactivate">Désactiver</string>
+    <string name="color">Couleur</string>
     <string name="save">Enregistrer</string>
     <string name="cancel">Annuler</string>
     <string name="back">Retour</string>

@@ -61,7 +61,7 @@ final class WatchNfcSession {
         String snapshot(Path path) throws Exception;
         String fallbackSnapshot(ProfileFailure reason, String restored) throws Exception;
         long elapsedRealtime();
-        void activate(Path path, byte[] uid, String snapshot) throws Exception;
+        void activate(Path path, byte[] uid, Integer sak, String snapshot) throws Exception;
         void restore(Pending pending) throws Exception;
     }
 
@@ -76,13 +76,25 @@ final class WatchNfcSession {
     }
 
     void activate(String cardId, byte[] uid, Path path, boolean rawConsent) throws Exception {
-        activate(cardId, uid, path, rawConsent, "", 0);
+        activate(cardId, uid, null, path, rawConsent, "", 0);
     }
 
     void activate(String cardId, byte[] uid, Path path, boolean rawConsent,
             String timerId, long stopAtElapsed) throws Exception {
+        activate(cardId, uid, null, path, rawConsent, timerId, stopAtElapsed);
+    }
+
+    void activate(String cardId, byte[] uid, Integer sak, Path path, boolean rawConsent) throws Exception {
+        activate(cardId, uid, sak, path, rawConsent, "", 0);
+    }
+
+    void activate(String cardId, byte[] uid, Integer sak, Path path, boolean rawConsent,
+            String timerId, long stopAtElapsed) throws Exception {
         if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
+        }
+        if (sak != null && !CardSak.INSTANCE.isByte(sak)) {
+            throw new IllegalArgumentException("SAK must fit in one byte");
         }
         if (store.load() != null) throw new IllegalStateException("Restore NFC first");
         if (path.requiresRawConsent() && !rawConsent) {
@@ -95,7 +107,7 @@ final class WatchNfcSession {
         try {
             snapshot = path.isRaw() ? backend.snapshot(path) : "";
             activateOnce(new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed),
-                    uid, false);
+                    uid, sak, false);
         } catch (ProfileFailure failure) {
             // Either the initial GET failed or activateOnce verified rollback and cleared recovery.
             if (path != Path.WATCH_NFC_A || failure.getSuppressed().length != 0
@@ -103,7 +115,7 @@ final class WatchNfcSession {
             String legacy = backend.fallbackSnapshot(failure, snapshot);
             if (!canRetry(timerId, stopAtElapsed)) throw failure;
             activateOnce(new Pending(Path.RAW, firmware, legacy, cardId, false, timerId, stopAtElapsed),
-                    uid, true);
+                    uid, sak, true);
         }
     }
 
@@ -112,7 +124,7 @@ final class WatchNfcSession {
                 && (timerId.isEmpty() || backend.elapsedRealtime() < stopAtElapsed);
     }
 
-    private void activateOnce(Pending pending, byte[] uid, boolean fallback) throws Exception {
+    private void activateOnce(Pending pending, byte[] uid, Integer sak, boolean fallback) throws Exception {
         if (pending.path.isRaw() && (pending.snapshot == null || pending.snapshot.isEmpty())) {
             throw new IllegalStateException("Could not save the original NFC configuration");
         }
@@ -121,7 +133,7 @@ final class WatchNfcSession {
             if (fallback && !canRetry(pending.timerId, pending.stopAtElapsed)) {
                 throw new BeforeWriteFailure(new IllegalStateException("Raw retry cancelled before activation"));
             }
-            backend.activate(pending.path, uid.clone(), pending.snapshot);
+            backend.activate(pending.path, uid.clone(), sak, pending.snapshot);
             store.save(new Pending(pending.path, firmware, pending.snapshot, pending.cardId, true,
                     pending.timerId, pending.stopAtElapsed));
         } catch (Throwable failure) {

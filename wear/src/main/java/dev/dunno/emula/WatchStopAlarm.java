@@ -24,6 +24,12 @@ public final class WatchStopAlarm extends BroadcastReceiver {
     private record StopFeedback(int tileId, long revision, Runnable tick) {}
     private static final AtomicReference<StopFeedback> waitingForTile = new AtomicReference<>();
 
+    static PendingIntent stopIntent(Context context, int flags) {
+        Intent action = new Intent(context, WatchStopAlarm.class)
+                .setAction("dev.dunno.emula.ACTION_STOP_EMULATION");
+        return PendingIntent.getBroadcast(context, 1, action, flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     private static PendingIntent intent(Context context, String id, int flags) {
         Intent action = new Intent(context, WatchStopAlarm.class)
                 .setData(new Uri.Builder().scheme("emula-timer").authority("stop").appendPath(id).build());
@@ -69,6 +75,23 @@ public final class WatchStopAlarm extends BroadcastReceiver {
     }
 
     @Override public void onReceive(Context context, Intent intent) {
+        if ("dev.dunno.emula.ACTION_STOP_EMULATION".equals(intent.getAction())) {
+            PendingResult result = goAsync();
+            WatchNfcRuntime.WORK.execute(() -> {
+                try {
+                    Context appContext = context.getApplicationContext();
+                    WatchSessionStore store = new WatchSessionStore(appContext);
+                    StringBuilder evidence = new StringBuilder();
+                    WatchNfcRuntime.requireNfc(appContext, android.nfc.NfcAdapter.getDefaultAdapter(appContext));
+                    new WatchNfcSession(store, new WatchHardwareBackend(appContext, evidence), Build.FINGERPRINT).restore();
+                    WatchNotification.cancel(appContext);
+                    int tileId = WatchNfcRuntime.tilePreferences(appContext).getInt("lastStartTile", -1);
+                    WatchCardTileService.refresh(appContext, tileId);
+                } catch (Exception ignored) {}
+                finally { result.finish(); }
+            });
+            return;
+        }
         if (intent.getData() == null) return;
         String id = intent.getData().getLastPathSegment();
         PendingResult result = goAsync();
@@ -93,6 +116,7 @@ public final class WatchStopAlarm extends BroadcastReceiver {
         try {
             WatchNfcRuntime.requireNfc(context, android.nfc.NfcAdapter.getDefaultAdapter(context));
             new WatchNfcSession(store, new WatchHardwareBackend(context, evidence), Build.FINGERPRINT).restore();
+            WatchNotification.cancel(context);
         } catch (Exception failure) {
             problem = failure; // The recovery record remains available for a manual Stop.
         }

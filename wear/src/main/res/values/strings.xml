@@ -28,6 +28,14 @@
     <string name="name">Name</string>
     <string name="uid" translatable="false">UID</string>
     <string name="uid_error">Enter 8, 14, or 20 HEX characters</string>
+    <string name="sak" translatable="false">SAK</string>
+    <string name="sak_auto">Auto</string>
+    <string name="sak_error">Enter 2 HEX characters</string>
+    <string name="raw_mode">Raw mode</string>
+    <string name="card_sak_requires_raw">This NFC mode cannot apply a custom SAK. Enable Raw mode or use Auto SAK.</string>
+    <string name="card_active">Card %1$s is active</string>
+    <string name="deactivate">Deactivate</string>
+    <string name="color">Color</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="back">Back</string>

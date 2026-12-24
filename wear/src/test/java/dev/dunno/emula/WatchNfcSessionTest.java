@@ -58,9 +58,9 @@ public class WatchNfcSessionTest {
             now += probeTime;
             return legacy;
         }
-        @Override public void activate(WatchNfcSession.Path path, byte[] uid, String original)
+        @Override public void activate(WatchNfcSession.Path path, byte[] uid, Integer sak, String original)
                 throws Exception {
-            events.add("activate:" + path);
+            events.add("activate:" + path + (sak != null ? ":sak=" + sak : ""));
             activatedUid = uid;
             assertNotNull(pending);
             assertFalse(pending.active);
@@ -469,5 +469,11 @@ public class WatchNfcSessionTest {
         assertFalse(RawNfcDeviceCatalog.prefersWatchDiscoveryControl(37, false, true));
         assertFalse(RawNfcDeviceCatalog.prefersWatchDiscoveryControl(34, true, true));
         assertFalse(RawNfcDeviceCatalog.shouldUseDiscoveryTechnologyFallback(37, "samsung", "phone"));
+    }
+
+    @Test public void customSakIsPassedToBackend() throws Exception {
+        Fixture f = new Fixture();
+        f.session("fw1").activate("c", UID, 0x20, WatchNfcSession.Path.RAW, true);
+        assertEquals(List.of("snapshot", "save:false", "activate:RAW:sak=32", "save:true"), f.events);
     }
 }

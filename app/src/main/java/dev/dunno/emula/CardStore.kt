@@ -48,20 +48,20 @@ internal object CardStore {
 
     @JvmStatic
     @Synchronized
-    @JvmOverloads
     fun save(
         context: Context,
         existing: SavedCard?,
         name: String?,
         uid: ByteArray,
-        sak: Int? = existing?.takeIf { it.hasSameUid(uid) }?.sak,
+        sak: Int?,
+        colorHue: Float?,
     ): SavedCard {
         val normalizedName = name
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: context.getString(R.string.default_card_name)
         val cards = getCards(context)
-        val hue = cards.firstOrNull { it.id == existing?.id }?.colorHue
+        val hue = colorHue ?: cards.firstOrNull { it.id == existing?.id }?.colorHue
             ?: unusedHue(cards.size, cards.mapNotNullTo(mutableSetOf()) { it.colorHue })
         val saved = SavedCard(
             id = existing?.id ?: UUID.randomUUID().toString(),
@@ -74,6 +74,17 @@ internal object CardStore {
         writeCards(context, CardCatalog.upsert(cards, saved))
         return saved
     }
+
+    @JvmStatic
+    @Synchronized
+    @JvmOverloads
+    fun save(
+        context: Context,
+        existing: SavedCard?,
+        name: String?,
+        uid: ByteArray,
+        sak: Int? = existing?.takeIf { it.hasSameUid(uid) }?.sak,
+    ): SavedCard = save(context, existing, name, uid, sak, existing?.takeIf { it.hasSameUid(uid) }?.colorHue)
 
     @JvmStatic
     @Synchronized

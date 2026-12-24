@@ -12,14 +12,20 @@ final class CardPalette {
     }
 
     static boolean valid(float hue) {
-        return hue >= 0f && hue < 360f;
+        return hue == -2f || (hue >= 0f && hue < 360f);
     }
 
     static GradientDrawable background(float hue, boolean active, int radius, int stroke) {
+        int[] colors;
+        if (hue == -2f) {
+            colors = active ? new int[]{0xFFFFFFFF, 0xFFE2E8F0} : new int[]{0xFFF8FAFC, 0xFFCBD5E1};
+        } else {
+            colors = gradientColors(hue, active);
+        }
         GradientDrawable shape = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR, gradientColors(hue, active));
+                GradientDrawable.Orientation.TL_BR, colors);
         shape.setCornerRadius(radius);
-        if (active) shape.setStroke(stroke, ACTIVE_OUTLINE);
+        if (active) shape.setStroke(stroke, hue == -2f ? 0xFF0F172A : ACTIVE_OUTLINE);
         return shape;
     }
 
