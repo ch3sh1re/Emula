@@ -1142,7 +1142,7 @@ public final class MainActivity extends Activity {
         if (busy || readerMode) return;
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(Menu.NONE, MENU_EDIT_CARD, Menu.NONE, R.string.menu_edit);
-        if (PhoneNfcBackend.supportsLockCard()) {
+        if (isLockCard(card) || PhoneNfcBackend.lockRoute(this) != PhoneNfcBackend.LockRoute.NONE) {
             popup.getMenu().add(Menu.NONE, MENU_LOCK_CARD, Menu.NONE,
                     isLockCard(card) ? R.string.lock_disable : R.string.lock_enable)
                     .setEnabled(isLockCard(card) || (card.sak == null && !isRawModeForced()));

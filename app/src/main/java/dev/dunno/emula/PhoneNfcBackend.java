@@ -318,37 +318,48 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     @Override public void change(SavedCard card, boolean confirmed) throws Exception {
-        change(card, confirmed, false);
+        change(card, confirmed, LockRoute.NONE);
     }
 
-    static boolean supportsLockCard() {
-        return OnePlusVendorNfcController.supportsLockCard();
+    enum LockRoute { NONE, VENDOR, ANDROID }
+
+    static LockRoute lockRoute(Context context) {
+        if (!LegacyNfcDiagnostics.isRawNciApiAvailable(context)) return LockRoute.NONE;
+        if (OnePlusVendorNfcController.lockApiAvailable(context)) return LockRoute.VENDOR;
+        return OemNfcController.androidApiAvailable(context) && !requiresRawTrial(context)
+                ? LockRoute.ANDROID : LockRoute.NONE;
     }
 
     @Override public void checkLockCard(SavedCard card) throws Exception {
+        requireLockRoute(card);
+    }
+
+    private LockRoute requireLockRoute(SavedCard card) throws Exception {
         requireReady();
-        if (!supportsLockCard() || card.sak != null || settings.getBoolean("force_raw_mode", false)) {
+        LockRoute route = lockRoute(context);
+        if (route == LockRoute.NONE || card.sak != null || settings.getBoolean("force_raw_mode", false)) {
             throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UNSUPPORTED);
         }
-        OnePlusVendorNfcController.resolveApi(context, null);
+        return route;
     }
 
     @Override public void activateLockCard(SavedCard card) throws Exception {
-        checkLockCard(card);
-        change(card, false, true);
+        change(card, false, requireLockRoute(card));
     }
 
-    private void change(SavedCard card, boolean confirmed, boolean vendorOnly) throws Exception {
+    private void change(SavedCard card, boolean confirmed, LockRoute lockRoute) throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
         PhoneActivationEvidence.Attempt attempt = new PhoneActivationEvidence.Attempt();
         boolean completed = false;
         try {
             OppoRetry offer = pendingOppoRetry;
             pendingOppoRetry = null;
-            if (vendorOnly) {
-                // A lock session always needs the vendor snapshot. Manual routing may prefer Android.
+            if (lockRoute != LockRoute.NONE) {
+                // Never fall through to a second writer on an automatic activation.
                 if (activeId() != null || recoveryPending()) throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.BUSY);
-                OemNfcController.activateLockCard(context, card.uid);
+                if (lockRoute == LockRoute.VENDOR) OemNfcController.activateLockCard(context, card.uid);
+                else manualSak.activateOnLock(card, OemNfcController.automaticProfile(Build.MANUFACTURER,
+                        Build.MODEL, Build.DEVICE, Build.VERSION.SDK_INT, false, true, card.uid.length));
                 CardSession.setActiveCardId(card.id);
             } else if (confirmed && offer != null && card != null) {
                 // Consume only the rejection which opened this consent prompt. Never repeat the setter.

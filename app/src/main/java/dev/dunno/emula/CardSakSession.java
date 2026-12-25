@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Phone-only overrides on the standard Android service. All calls run on the phone NFC queue. */
+/** Journaled manual SAK and lock profiles on the Android service, serialized on the NFC queue. */
 final class CardSakSession {
     interface Port {
         LegacyNfcDiagnostics.ProbeResult read() throws Exception;
@@ -44,12 +44,22 @@ final class CardSakSession {
     boolean pending() { return journal.contains("original"); }
 
     void change(SavedCard card, OemOperationReport.Operation operation) throws Exception {
+        change(card, operation, null);
+    }
+
+    void activateOnLock(SavedCard card, OemNfcController.EmulationProfile profile) throws Exception {
+        if (card == null || card.sak != null || profile == null) throw new IllegalArgumentException();
+        change(card, OemOperationReport.Operation.ACTIVATE, profile);
+    }
+
+    private void change(SavedCard card, OemOperationReport.Operation operation,
+            OemNfcController.EmulationProfile lockProfile) throws Exception {
         OemOperationReport report = new OemOperationReport(operation);
         report.path = OemOperationReport.Path.ANDROID_OEM_EXTENSION;
         OemNfcController.recordOperation(report);
         try {
             if (card == null) restore(report);
-            else activate(card, report);
+            else activate(card, report, lockProfile);
             report.stage = "COMPLETE";
             report.result = "SUCCESS";
         } catch (Exception failure) {
@@ -76,7 +86,9 @@ final class CardSakSession {
         byte[] uid = fields.get(0x33);
         if (fields.size() != 7 || uid == null || (uid.length != 0 && !UidCodec.isSupportedLength(uid.length))
                 || fields.get(0x59) == null || fields.get(0x59).length > 15) throw invalidSnapshot();
-        return new TreeMap<>(fields);
+        Map<Integer, byte[]> copy = new TreeMap<>();
+        fields.forEach((id, value) -> copy.put(id, value.clone()));
+        return copy;
     }
 
     private static IllegalStateException invalidSnapshot() {
@@ -97,13 +109,22 @@ final class CardSakSession {
         if (!editor.commit()) throw new IllegalStateException("Could not save NFC recovery state.");
     }
 
-    private void activate(SavedCard card, OemOperationReport report) throws Exception {
+    private void activate(SavedCard card, OemOperationReport report,
+            OemNfcController.EmulationProfile lockProfile) throws Exception {
         if (pending()) throw new IllegalStateException("Restore the previous NFC profile first.");
-        if (card.sak == null) throw new IllegalArgumentException("A manual SAK is required.");
-        report.sak = new byte[] {card.sak.byteValue()};
+        boolean onLock = lockProfile != null;
+        if (!onLock && card.sak == null) throw new IllegalArgumentException("A manual SAK is required.");
+        OemNfcController.EmulationProfile profile = onLock ? lockProfile : new OemNfcController.EmulationProfile(
+                automatic.name + " / manual SAK", automatic.bitFrameSdd, automatic.platformConfig,
+                card.sak.byteValue(), automatic.rats);
+        report.sak = new byte[] {profile.selInfo};
         report.uid = card.uid.clone();
         Map<Integer, byte[]> original = read("READ_ORIGINAL", report, false);
         byte[] idle = original.get(0x33);
+        if (onLock && (!OnePlusLegacyRecovery.matchesPostBootProfile(original)
+                || !sameProfile(original, read("CONFIRM_LOCK_BASELINE", report, false)))) {
+            throw new IllegalStateException("Idle NFC profile not confirmed twice. Automatic activation stopped.");
+        }
         // The OEM interface requires a valid UID argument even for disable. A four-byte
         // placeholder cannot guarantee exact restoration of an empty controller field.
         if (idle.length == 0) {
@@ -112,9 +133,6 @@ final class CardSakSession {
         if (original.get(0x85)[0] != 1 || !Arrays.equals(idle, new byte[]{8, 0, 0, 0})) {
             throw new IllegalStateException("Stop the active NFC-A profile before using a manual SAK.");
         }
-        OemNfcController.EmulationProfile profile = new OemNfcController.EmulationProfile(
-                automatic.name + " / manual SAK", automatic.bitFrameSdd, automatic.platformConfig,
-                card.sak.byteValue(), automatic.rats);
         Map<Integer, byte[]> requested = new TreeMap<>(original);
         requested.put(0x30, new byte[]{profile.bitFrameSdd});
         requested.put(0x31, new byte[]{profile.platformConfig});
@@ -123,11 +141,12 @@ final class CardSakSession {
         requested.put(0x58, new byte[]{profile.rats});
         requested.put(0x85, new byte[]{0});
         commit(journal.edit().remove("observed_sak").putString("firmware", firmware)
+                .putBoolean("on_lock", onLock)
                 .putString("original", RawNciCodec.encodeConfiguration(original))
                 .putString("requested", RawNciCodec.encodeConfiguration(requested)).putBoolean("disabled", false));
         try {
             port.configure(true, card.uid, profile, original.get(0x59), report);
-            Map<Integer, byte[]> actual = read("CHECK_MANUAL_SAK", report, true);
+            Map<Integer, byte[]> actual = read(onLock ? "VERIFY_LOCK_CARD_ACTIVATION" : "CHECK_MANUAL_SAK", report, true);
             if (!sameProfile(requested, actual)) {
                 report.androidReadbackStatus = "MISMATCH";
                 int observed = actual.get(0x32)[0] & 255;
@@ -136,6 +155,7 @@ final class CardSakSession {
                 if (onlySakDiffers(requested, actual) && !Arrays.equals(idle, card.uid)) {
                     commit(journal.edit().putInt("observed_sak", observed));
                 }
+                if (onLock) throw new IllegalStateException("Automatic NFC-A profile or UID was not confirmed.");
                 if (observed != card.sak) throw new IllegalStateException("Requested SAK 0x"
                         + CardSak.hex(card.sak) + ", controller returned 0x" + CardSak.hex(observed) + ".");
                 throw new IllegalStateException("SAK matched, but another NFC-A parameter differed from the request.");
@@ -155,6 +175,14 @@ final class CardSakSession {
         }
     }
 
+    private void confirmOriginal(Map<Integer, byte[]> original, OemOperationReport report) throws Exception {
+        if (journal.getBoolean("on_lock", false)
+                && !sameProfile(original, read("CONFIRM_LOCK_RESTORE", report, true))) {
+            throw new IllegalStateException("Automatic NFC restore not confirmed twice. Recovery retained.");
+        }
+        commit(journal.edit().clear());
+    }
+
     private void restore(OemOperationReport report) throws Exception {
         if (!pending()) return;
         report.stage = "CHECK_SAVED_PROFILE";
@@ -165,8 +193,12 @@ final class CardSakSession {
         Map<Integer, byte[]> requested = validated(RawNciCodec.decodeConfiguration(journal.getString("requested", null)));
         Map<Integer, byte[]> current = read("READ_BEFORE_RESTORE", report, false);
         if (sameProfile(original, current)) {
-            commit(journal.edit().clear());
+            confirmOriginal(original, report);
             return;
+        }
+        if (journal.getBoolean("on_lock", false) && journal.getBoolean("disabled", false)
+                && !sameProfile(requested, current)) {
+            throw new IllegalStateException("Auto profile changed after disable. Recovery retained.");
         }
         if (original.get(0x33).length == 0 && journal.getBoolean("disabled", false)) {
             throw new IllegalStateException("The original empty NFC identifier has not returned. "
@@ -183,13 +215,14 @@ final class CardSakSession {
         }
         // Only journals written by earlier versions can have an empty original UID.
         byte[] uid = original.get(0x33);
-        OemNfcController.EmulationProfile profile = new OemNfcController.EmulationProfile("restore manual SAK",
+        OemNfcController.EmulationProfile profile = new OemNfcController.EmulationProfile(
+                journal.getBoolean("on_lock", false) ? "restore Auto" : "restore manual SAK",
                 original.get(0x30)[0], original.get(0x31)[0], original.get(0x32)[0], original.get(0x58)[0]);
         port.configure(false, uid.length == 0 ? new byte[4] : uid, profile, original.get(0x59), report);
         commit(journal.edit().putBoolean("disabled", true));
         if (!sameProfile(original, read("VERIFY_RESTORE", report, true))) {
             throw new IllegalStateException("The original NFC profile has not returned. SAK recovery retained.");
         }
-        commit(journal.edit().clear());
+        confirmOriginal(original, report);
     }
 }

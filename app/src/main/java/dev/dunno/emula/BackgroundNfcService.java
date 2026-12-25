@@ -92,15 +92,22 @@ public final class BackgroundNfcService extends Service {
         return intent;
     }
 
-    @Override public void onCreate() {
-        super.onCreate();
-        runtime = PhoneNfcRuntime.get(this);
-        if (PhoneNfcBackend.supportsLockCard()) {
+    private boolean watchingScreen;
+
+    private void watchScreen(boolean enabled) {
+        if (watchingScreen == enabled) return;
+        if (enabled) {
             IntentFilter events = new IntentFilter(Intent.ACTION_SCREEN_OFF);
             events.addAction(Intent.ACTION_SCREEN_ON);
             events.addAction(Intent.ACTION_USER_PRESENT);
             registerReceiver(screen, events, RECEIVER_NOT_EXPORTED);
-        }
+        } else unregisterReceiver(screen);
+        watchingScreen = enabled;
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        runtime = PhoneNfcRuntime.get(this);
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                 getString(R.string.background_channel), NotificationManager.IMPORTANCE_LOW));
@@ -196,6 +203,7 @@ public final class BackgroundNfcService extends Service {
             return;
         }
         SavedCard automatic = runtime.session.lockCard();
+        watchScreen(automatic != null);
         main.removeCallbacks(watchUnlock);
         if (automatic != null && runtime.activeOrRecovery()
                 && getSystemService(PowerManager.class).isInteractive()) {
@@ -366,7 +374,7 @@ public final class BackgroundNfcService extends Service {
         updates.removeCallbacksAndMessages(null);
         main.removeCallbacks(reconcile);
         main.removeCallbacks(watchUnlock);
-        if (PhoneNfcBackend.supportsLockCard()) unregisterReceiver(screen);
+        watchScreen(false);
         runtime.serviceGone(this);
         super.onDestroy();
     }

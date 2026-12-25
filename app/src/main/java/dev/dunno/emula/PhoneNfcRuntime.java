@@ -188,7 +188,8 @@ final class PhoneNfcRuntime {
         return "Polling method (foreground): " + (!rawApi || activity == null ? "UNAVAILABLE"
                 : uidOnly ? uidMethod : LegacyNfcController.pollingMethod(activity))
                 + "\nPolling method (background): " + (!rawApi || uidOnly ? "UNAVAILABLE"
-                : LegacyNfcController.pollingMethod(context)) + recovery;
+                : LegacyNfcController.pollingMethod(context)) + recovery
+                + "\nAuto on lock candidate: " + PhoneNfcBackend.lockRoute(context);
     }
 
     PhoneNfcSession.Reason quickProblem(String id) {

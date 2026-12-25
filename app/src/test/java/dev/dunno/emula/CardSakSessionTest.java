@@ -11,6 +11,7 @@ public final class CardSakSessionTest {
     private static final String ORIGINAL = "30=04;31=00;32=20;33=08000000;58=74;59=;85=01";
     private static final OemNfcController.EmulationProfile BASE = OemNfcController.resolveProfile("samsung", false);
     private static final SavedCard MANUAL = new SavedCard("test", "Test", new byte[]{1, 2, 3, 4}, null, 8);
+    private static final SavedCard AUTO = new SavedCard("auto", "Auto", new byte[]{1, 2, 3, 4});
 
     private static final class Controller implements CardSakSession.Port {
         Map<Integer, byte[]> current = new TreeMap<>(RawNciCodec.decodeConfiguration(ORIGINAL));
@@ -20,8 +21,12 @@ public final class CardSakSessionTest {
         boolean keepActive;
         boolean alterHistory;
         int writes;
+        int reads;
+        int driftAt;
+        boolean ignoreUid;
 
         public LegacyNfcDiagnostics.ProbeResult read() {
+            if (++reads == driftAt) current.put(0x59, new byte[]{42});
             RawOperationReport raw = new RawOperationReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG);
             raw.result = failedRead ? "FAILED" : "OK";
             return new LegacyNfcDiagnostics.ProbeResult("", "", "", current, raw);
@@ -43,11 +48,75 @@ public final class CardSakSessionTest {
             current.put(0x30, new byte[]{profile.bitFrameSdd});
             current.put(0x31, new byte[]{profile.platformConfig});
             current.put(0x32, new byte[]{enable && normalize != null ? normalize.byteValue() : profile.selInfo});
-            current.put(0x33, uid);
+            if (!enable || !ignoreUid) current.put(0x33, uid);
             current.put(0x58, new byte[]{profile.rats});
             current.put(0x59, alterHistory && enable ? new byte[]{1} : history);
             current.put(0x85, new byte[]{(byte) (enable ? 0 : 1)});
         }
+    }
+
+    @Test public void lockUsesDeviceProfileAndRestoresAfterRestart() throws Exception {
+        for (String brand : new String[]{"Google", "Samsung"}) {
+            var profile = OemNfcController.resolveProfile(brand, false);
+            var store = new InMemorySharedPreferences();
+            var controller = new Controller();
+            var session = new CardSakSession(store, "firmware", BASE, controller);
+            session.activateOnLock(AUTO, profile);
+            check(session.pending() && controller.reads == 3, "Two baseline reads and activation");
+            check(controller.current.get(0x32)[0] == profile.selInfo, "Automatic profile");
+            check(Arrays.equals(AUTO.uid, controller.current.get(0x33)), "Requested UID");
+            var restarted = new CardSakSession(store, "firmware", BASE, controller);
+            restarted.change(null, OemOperationReport.Operation.STARTUP_RESTORE);
+            check(!restarted.pending() && controller.writes == 2 && controller.reads == 6, "Verified restore");
+            check(ORIGINAL.equals(RawNciCodec.encodeConfiguration(controller.current)), "Exact profile");
+        }
+    }
+
+    @Test public void lockRejectsDriftBeforeAnyWrite() {
+        for (int read : new int[]{1, 2}) {
+            var controller = new Controller();
+            controller.driftAt = read;
+            var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+            org.junit.Assert.assertThrows(IllegalStateException.class, () -> session.activateOnLock(AUTO, BASE));
+            check(controller.writes == 0 && !session.pending(), "Never adopt an unverified profile");
+        }
+    }
+
+    @Test public void lockRejectsSuccessWithUnchangedUid() {
+        var controller = new Controller();
+        controller.ignoreUid = true;
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+        org.junit.Assert.assertThrows(IllegalStateException.class, () -> session.activateOnLock(AUTO, BASE));
+        check(!session.pending() && controller.writes == 2, "Unconfirmed UID must roll back");
+    }
+
+    @Test public void lockRetryMustStillOwnTheEntireActiveProfile() throws Exception {
+        var controller = new Controller();
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+        session.activateOnLock(AUTO, BASE);
+        controller.keepActive = true;
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.DEACTIVATE));
+        controller.keepActive = false;
+        controller.current.put(0x33, new byte[]{8, 0, 0, 0});
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.STARTUP_RESTORE));
+        check(controller.writes == 2 && session.pending(), "Partial match cannot repeat disable");
+        controller.current.put(0x33, AUTO.uid.clone());
+        session.change(null, OemOperationReport.Operation.STARTUP_RESTORE);
+        check(controller.writes == 3 && !session.pending(), "Verified retry");
+    }
+
+    @Test public void lockKeepsSnapshotWhenSecondRestoreReadDrifts() throws Exception {
+        var controller = new Controller();
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+        session.activateOnLock(AUTO, BASE);
+        controller.driftAt = 6;
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.DEACTIVATE));
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.STARTUP_RESTORE));
+        check(controller.writes == 2 && session.pending(), "Do not touch another profile");
     }
 
     @Test public void normalizedThirdSakRestoresTheExactOriginal() {

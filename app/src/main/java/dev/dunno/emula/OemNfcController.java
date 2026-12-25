@@ -317,6 +317,15 @@ final class OemNfcController {
         return watch ? PIXEL_WATCH_PROFILE : PIXEL_PROFILE;
     }
 
+    static boolean androidApiAvailable(Context context) {
+        try {
+            resolveAndroidApi(context);
+            return true;
+        } catch (Exception | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     private static EmulationApi resolveAndroidApi(Context context) throws Exception {
         NfcAdapter adapter = NfcAdapter.getDefaultAdapter(context);
         if (adapter == null) throw new IllegalStateException("NFC adapter is unavailable");

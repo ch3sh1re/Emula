@@ -57,17 +57,20 @@ final class OnePlusVendorNfcController {
                         || "cph2707".equalsIgnoreCase(model));
     }
 
-    static boolean supportsLockCard() {
-        return supportsLockCard(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
+    // Eligibility for probing only. Manual vendor routing stays model-specific.
+    static boolean lockCandidate(int sdk, String manufacturer) {
+        return sdk >= 35 && ("OnePlus".equalsIgnoreCase(manufacturer)
+                || "OPPO".equalsIgnoreCase(manufacturer) || "realme".equalsIgnoreCase(manufacturer));
     }
 
-    // Regional OnePlus 15 builds share a device ID. OTA builds keep Auto eligibility,
-    // while each saved original still belongs to the exact firmware that captured it.
-    static boolean supportsLockCard(int sdk, String manufacturer, String model, String device) {
-        return sdk == 36 && "OnePlus".equalsIgnoreCase(manufacturer)
-                && "OP611FL1".equalsIgnoreCase(device)
-                && ("CPH2745".equalsIgnoreCase(model) || "CPH2747".equalsIgnoreCase(model)
-                    || "CPH2749".equalsIgnoreCase(model));
+    static boolean lockApiAvailable(Context context) {
+        if (!lockCandidate(Build.VERSION.SDK_INT, Build.MANUFACTURER)) return false;
+        try {
+            resolveApi(context, null);
+            return true;
+        } catch (ResolutionException unavailable) {
+            return false;
+        }
     }
 
     static boolean vendorFallback() {
@@ -147,7 +150,8 @@ final class OnePlusVendorNfcController {
     static Api resolveApi(Context context, OemOperationReport report)
             throws ResolutionException {
         // The lock-only candidate does not change manual routing on regional builds.
-        if (!isTargetDevice() && !supportsLockCard()) {
+        if (!isTargetDevice() && !lockCandidate(Build.VERSION.SDK_INT, Build.MANUFACTURER)
+                && !hasPendingRestore(context)) {
             throw new ResolutionException(Probe.notTargeted(),
                     "OnePlus vendor HCE is not enabled for this device");
         }
