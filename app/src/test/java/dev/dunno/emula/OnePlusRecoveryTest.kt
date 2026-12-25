@@ -31,6 +31,7 @@ class OnePlusRecoveryTest {
         var vendorCalls = 0
         var settingsWrites = 0
         var reads = 0
+        var ignoreUid = false
         var afterDisable: ((Device) -> Unit)? = null
         var settle: ((Device) -> Unit)? = null
         override fun waitForController() { settle?.invoke(this) }
@@ -65,7 +66,7 @@ class OnePlusRecoveryTest {
                 config[0x30] = byteArrayOf(atqa!![0])
                 config[0x31] = byteArrayOf(atqa[1])
                 config[0x32] = sak!!.copyOf()
-                config[0x33] = uid.copyOf()
+                if (!ignoreUid) config[0x33] = uid.copyOf()
                 values["hce_access_card_mode"] = "1"
             } else {
                 assertNull(atqa)
@@ -139,7 +140,7 @@ class OnePlusRecoveryTest {
             if (it.reads == 1) it.config[0x30] = byteArrayOf(6) else it.idle()
         }
         lock(device)
-        assertEquals(4, device.reads)
+        assertEquals(5, device.reads) // Four baseline samples, then activation confirmation.
         assertEquals(1, device.vendorCalls)
         assertEquals("04/00/20/08 00 00 00/74//01/", device.saved!!.autoBaseline)
     }
@@ -155,12 +156,73 @@ class OnePlusRecoveryTest {
     @Test fun delayedRestoreWaitsForTwoMatchingReadsWithoutRepeatingDisable() {
         val device = Device().apply { idle() }
         lock(device)
-        assertEquals(2, device.reads)
+        assertEquals(3, device.reads)
         device.settle = { it.idle() }
         assertEquals("RESTORED_VERIFIED", restore(device).snapshotState)
-        assertEquals(5, device.reads)
+        assertEquals(6, device.reads)
         assertEquals(2, device.vendorCalls)
         assertNull(device.saved)
+    }
+
+    @Test fun acceptedAutoActivationWithUnchangedUidRollsBack() {
+        val device = Device().apply {
+            idle()
+            ignoreUid = true
+            afterDisable = { it.idle() }
+        }
+        val report = OemOperationReport(OemOperationReport.Operation.ACTIVATE)
+        assertThrows(IllegalStateException::class.java) {
+            OnePlusVendorNfcController.setCardEnabled(device, byteArrayOf(1, 2, 3, 4), true, report, true)
+        }
+        assertEquals(true, report.vendorCallSucceeded)
+        assertEquals("VERIFY_LOCK_CARD_ACTIVATION", report.stage)
+        assertEquals(true, report.rollbackSucceeded)
+        assertNull(device.saved)
+        assertEquals(2, device.vendorCalls)
+    }
+
+    @Test fun failedUidConfirmationKeepsRecoveryWhenRollbackAlsoFails() {
+        val device = Device().apply { idle(); ignoreUid = true }
+        val report = OemOperationReport(OemOperationReport.Operation.ACTIVATE)
+        assertThrows(IllegalStateException::class.java) {
+            OnePlusVendorNfcController.setCardEnabled(device, byteArrayOf(1, 2, 3, 4), true, report, true)
+        }
+        assertEquals("VERIFY_LOCK_CARD_ACTIVATION", report.stage)
+        assertEquals(false, report.rollbackSucceeded)
+        assertNotNull(report.rollbackFailure)
+        assertNotNull(device.saved)
+        assertEquals(2, device.vendorCalls)
+    }
+
+    @Test fun delayedUidIsConfirmedWithoutRepeatingActivation() {
+        val device = Device().apply { idle(); ignoreUid = true }
+        device.settle = { if (it.vendorCalls == 1) it.config[0x33] = byteArrayOf(1, 2, 3, 4) }
+        lock(device)
+        assertEquals(1, device.vendorCalls)
+        assertEquals(4, device.reads)
+        assertEquals("06/0C/20/01 02 03 04/74//01/", device.saved!!.autoProfile)
+    }
+
+    @Test fun driftInAnyActiveFieldPreventsSecondDisable() {
+        for (field in listOf(0x59, 0x58, 0x85, 0x30, 0x31, 0x32, 0x33)) {
+            val device = Device().apply { idle() }
+            lock(device)
+            device.afterDisable = { it.config[field] = byteArrayOf(0x7f) }
+            assertThrows(IllegalStateException::class.java) { restore(device) }
+            assertEquals("field $field", 2, device.vendorCalls)
+            assertNotNull(device.saved)
+        }
+    }
+
+    @Test fun oldSnapshotWithoutVerifiedProfileCannotRetryDisable() {
+        val device = Device().apply { idle() }
+        lock(device)
+        val saved = device.saved!!
+        device.saved = OnePlusVendorNfcController.Snapshot(saved.mode, saved.atqa, saved.sak,
+            saved.uid, saved.fingerprint, saved.autoBaseline, saved.autoUid)
+        assertThrows(IllegalStateException::class.java) { restore(device) }
+        assertEquals(2, device.vendorCalls)
+        assertNotNull(device.saved)
     }
 
     @Test fun onlyConfirmedStalePassCanRetryDisableOnce() {

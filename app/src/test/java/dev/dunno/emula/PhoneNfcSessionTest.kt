@@ -47,6 +47,38 @@ class PhoneNfcSessionTest {
         assertNull(session.lockCard())
     }
 
+    @Test fun failedManualSwitchKeepsUnlockRestoreForThePreviousAutoCard() {
+        for (quick in listOf(false, true)) {
+            val backend = Backend(listOf(first, second))
+            val session = PhoneNfcSession(backend)
+            session.armLockCard(first.id)
+            session.syncLockCard(true)
+            backend.changeFails = true
+            assertThrows(IllegalStateException::class.java) {
+                if (quick) session.toggle(second.id) else session.change(second.id, false)
+            }
+            assertEquals(first.id, backend.active)
+            backend.changeFails = false
+            session.syncLockCard(false)
+            assertNull(backend.active)
+            assertEquals("change:null:false", backend.calls.last())
+        }
+    }
+
+    @Test fun failedSwitchAfterRemovingAutoCardDoesNotRearmIt() {
+        val backend = Backend(listOf(first, second))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        session.syncLockCard(true)
+        backend.clearBeforeFailure = true
+        backend.changeFails = true
+        assertThrows(IllegalStateException::class.java) { session.change(second.id, false) }
+        assertNull(session.lockCard())
+        backend.changeFails = false
+        session.syncLockCard(true)
+        assertNull(backend.active)
+    }
+
     @Test fun failedLockDoesNotRetryOrUseManualFallback() {
         val backend = Backend(listOf(first))
         val session = PhoneNfcSession(backend)
@@ -155,6 +187,7 @@ class PhoneNfcSessionTest {
         var initializationFails = false
         var initializationReady = true
         var changeFails = false
+        var clearBeforeFailure = false
         var onStop: () -> Unit = {}
         var needsUi = false
         var consent = false
@@ -187,7 +220,10 @@ class PhoneNfcSessionTest {
         override fun change(card: SavedCard?, confirmed: Boolean) {
             calls += "change:${card?.id}:$confirmed"
             if (card == null) onStop()
-            if (changeFails) throw IllegalStateException("NFC write failed")
+            if (changeFails) {
+                if (clearBeforeFailure) active = null
+                throw IllegalStateException("NFC write failed")
+            }
             if (consent && card != null && !confirmed) {
                 throw PhoneNfcSession.Failure(PhoneNfcSession.Reason.CONSENT)
             }

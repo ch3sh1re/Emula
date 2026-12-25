@@ -154,20 +154,20 @@ final class PhoneNfcSession {
 
     void toggle(String id) throws Exception {
         selected(id); // A stale launcher item must not trigger even startup controller writes.
-        boolean wasArmed = lockCard != null;
-        lockCard = null;
         initialize();
         SavedCard card = selected(id);
         backend.remember(card);
         boolean stop = QuickCardPolicy.deactivate(card, backend.activeId());
-        if (wasArmed && stop) deactivateLockCard();
-        else applyChange(stop ? null : card, false);
+        if (stop && lockCard != null) {
+            lockCard = null;
+            deactivateLockCard();
+        } else manualChange(stop ? null : card, false);
     }
 
     void change(String id, boolean confirmed) throws Exception {
         SavedCard card = id == null ? null : selected(id);
         boolean wasArmed = lockCard != null;
-        lockCard = null;
+        if (id == null) lockCard = null;
         if (wasArmed && id == null && backend.activeId() == null && !backend.recoveryPending()) return;
         boolean restoring = needsInitialization();
         initialize();
@@ -178,7 +178,18 @@ final class PhoneNfcSession {
             backend.remember(card);
         }
         if (wasArmed && card == null) deactivateLockCard();
-        else applyChange(card, confirmed);
+        else manualChange(card, confirmed);
+    }
+
+    private void manualChange(SavedCard card, boolean confirmed) throws Exception {
+        try {
+            applyChange(card, confirmed);
+        } catch (Exception failure) {
+            // Unlock still owns the old pass if the switch failed before replacing it.
+            if (lockCard != null && !lockCard.id.equals(backend.activeId())) lockCard = null;
+            throw failure;
+        }
+        lockCard = null;
     }
 
     private void applyChange(SavedCard card, boolean confirmed) throws Exception {
