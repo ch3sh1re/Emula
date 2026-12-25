@@ -27,6 +27,9 @@ final class OnePlusVendorNfcController {
     private static final String PREF_ATQA = "atqa";
     private static final String PREF_SAK = "sak";
     private static final String PREF_UID = "uid";
+    private static final String PREF_AUTO_BASELINE = "auto_baseline";
+    private static final String PREF_AUTO_UID = "auto_uid";
+    private static final String PREF_AUTO_PROFILE = "auto_profile";
     private static final int SNAPSHOT_VERSION = 1;
     private static final String NULL_VALUE = "\u0000";
     private static final String SAFE_NFC_PERMISSION = "com.oplus.permission.safe.NFC";
@@ -52,6 +55,22 @@ final class OnePlusVendorNfcController {
                 && "oneplus".equalsIgnoreCase(manufacturer)
                 && ("cph2747".equalsIgnoreCase(model)
                         || "cph2707".equalsIgnoreCase(model));
+    }
+
+    // Eligibility for probing only. Manual vendor routing stays model-specific.
+    static boolean lockCandidate(int sdk, String manufacturer) {
+        return sdk >= 35 && ("OnePlus".equalsIgnoreCase(manufacturer)
+                || "OPPO".equalsIgnoreCase(manufacturer) || "realme".equalsIgnoreCase(manufacturer));
+    }
+
+    static boolean lockApiAvailable(Context context) {
+        if (!lockCandidate(Build.VERSION.SDK_INT, Build.MANUFACTURER)) return false;
+        try {
+            resolveApi(context, null);
+            return true;
+        } catch (ResolutionException unavailable) {
+            return false;
+        }
     }
 
     static boolean vendorFallback() {
@@ -130,7 +149,9 @@ final class OnePlusVendorNfcController {
 
     static Api resolveApi(Context context, OemOperationReport report)
             throws ResolutionException {
-        if (!isTargetDevice()) {
+        // The lock-only candidate does not change manual routing on regional builds.
+        if (!isTargetDevice() && !lockCandidate(Build.VERSION.SDK_INT, Build.MANUFACTURER)
+                && !hasPendingRestore(context)) {
             throw new ResolutionException(Probe.notTargeted(),
                     "OnePlus vendor HCE is not enabled for this device");
         }
@@ -197,12 +218,17 @@ final class OnePlusVendorNfcController {
     }
 
     static void setCardEnabled(Context context, Api api, byte[] uid, boolean enable,
-            OemOperationReport report) throws Exception {
-        setCardEnabled(new AndroidPlatform(context, api), uid, enable, report);
+            OemOperationReport report, boolean lockCard) throws Exception {
+        setCardEnabled(new AndroidPlatform(context, api), uid, enable, report, lockCard);
     }
 
     static void setCardEnabled(Platform platform, byte[] uid, boolean enable,
             OemOperationReport report) throws Exception {
+        setCardEnabled(platform, uid, enable, report, false);
+    }
+
+    static void setCardEnabled(Platform platform, byte[] uid, boolean enable,
+            OemOperationReport report, boolean lockCard) throws Exception {
         report.path = OemOperationReport.Path.ONEPLUS_VENDOR_HCE;
         report.profile = "OPPO".equalsIgnoreCase(Build.MANUFACTURER)
                 ? "cts-type-4a / OPPO vendor HCE (trial)" : "cts-type-4a / OnePlus vendor HCE";
@@ -214,14 +240,14 @@ final class OnePlusVendorNfcController {
         report.vendorMethodResolved = true;
 
         if (enable) {
-            activate(platform, uid, report);
+            activate(platform, uid, report, lockCard);
         } else {
             restore(platform, report, false);
         }
     }
 
     private static void activate(Platform platform, byte[] uid,
-            OemOperationReport report) throws Exception {
+            OemOperationReport report, boolean lockCard) throws Exception {
         report.stage = "SNAPSHOT_ORIGINAL_STATE";
         Snapshot existing = platform.load();
         boolean capturedNow = existing == null;
@@ -232,6 +258,18 @@ final class OnePlusVendorNfcController {
         validateSnapshot(snapshot);
         if (!Objects.equals(snapshot.fingerprint, platform.fingerprint())) {
             throw new IllegalStateException("Pending OnePlus state belongs to another firmware; snapshot retained");
+        }
+        if (lockCard) {
+            report.stage = "CAPTURE_LOCK_CARD_BASELINE";
+            if (!capturedNow || (snapshot.mode != null && !"0".equals(snapshot.mode))) {
+                throw new IllegalStateException("Restore the previous OnePlus session first");
+            }
+            String baseline = captureLockBaseline(platform, report);
+            if (!sameSettings(snapshot, captureSnapshot(platform))) {
+                throw new IllegalStateException("OnePlus settings changed during idle NFC verification");
+            }
+            snapshot = new Snapshot(snapshot.mode, snapshot.atqa, snapshot.sak, snapshot.uid,
+                    snapshot.fingerprint, baseline, Hex.bytes(uid));
         }
         if (capturedNow) {
             platform.save(snapshot);
@@ -270,6 +308,12 @@ final class OnePlusVendorNfcController {
                 throw new IllegalStateException(
                         "Could not restore original OnePlus access-card metadata");
             }
+            if (lockCard) {
+                report.stage = "VERIFY_LOCK_CARD_ACTIVATION";
+                String active = verifyLockActivation(platform, snapshot, report);
+                platform.save(new Snapshot(snapshot.mode, snapshot.atqa, snapshot.sak, snapshot.uid,
+                        snapshot.fingerprint, snapshot.autoBaseline, snapshot.autoUid, active));
+            }
             report.result = "SUCCESS";
             report.stage = "COMPLETE";
         } catch (Throwable failure) {
@@ -287,10 +331,13 @@ final class OnePlusVendorNfcController {
                 if (checkIdle) checkRejectedCall(platform, report, snapshot, before, failure);
                 else if (capturedNow) platform.clear();
             } else {
+                String failedStage = report.stage;
                 try {
                     restore(platform, report, true);
                 } catch (Throwable rollbackFailure) {
                     report.rollbackFailure = describe(rollbackFailure);
+                } finally {
+                    if (lockCard) report.stage = failedStage;
                 }
             }
             throw asException(failure);
@@ -396,10 +443,14 @@ final class OnePlusVendorNfcController {
                 throw new IllegalStateException(
                         "Could not restore original OnePlus HCE settings");
             }
+            if (snapshot.autoBaseline != null) {
+                verifyLockRestore(platform, snapshot, report, rollback);
+            }
             if (!platform.clear()) {
                 throw new IllegalStateException(
                         "Original HCE state was restored but the pending marker remains");
             }
+            if (snapshot.autoBaseline != null) report.snapshotState = "RESTORED_VERIFIED";
             if (rollback) {
                 report.rollbackSucceeded = true;
             } else {
@@ -411,6 +462,80 @@ final class OnePlusVendorNfcController {
             if (rollback) report.rollbackSucceeded = false;
             throw asException(failure);
         }
+    }
+
+    private static String captureLockBaseline(Platform platform, OemOperationReport report) throws Exception {
+        int consecutive = 0;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (attempt > 0) platform.waitForController();
+            Map<Integer, byte[]> current = platform.configuration(report);
+            boolean idle = OnePlusLegacyRecovery.matchesPostBootProfile(current);
+            report.notes.add("Lock baseline GET " + (attempt + 1) + ": " + (idle ? "idle" : "not idle"));
+            consecutive = idle ? consecutive + 1 : 0;
+            if (consecutive == 2) return profile(current);
+        }
+        throw new IllegalStateException("Idle NFC profile not confirmed twice. Automatic activation stopped.");
+    }
+
+    // Compare the validated GET fields, including empty historical bytes. Never replay as SET.
+    private static String profile(Map<Integer, byte[]> config) {
+        if (config == null) return null;
+        StringBuilder result = new StringBuilder();
+        for (int id : new int[] {0x30, 0x31, 0x32, 0x33, 0x58, 0x59, 0x85}) {
+            byte[] value = config.get(id);
+            if (value == null) return null;
+            result.append(Hex.bytes(value)).append('/');
+        }
+        return result.toString();
+    }
+
+    private static String verifyLockActivation(Platform platform, Snapshot snapshot,
+            OemOperationReport report) throws Exception {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (attempt > 0) platform.waitForController();
+            Map<Integer, byte[]> current = platform.configuration(report);
+            String active = profile(current);
+            boolean matched = active != null && snapshot.autoUid.equals(Hex.bytes(current.get(0x33)))
+                    && !active.equals(snapshot.autoBaseline);
+            report.notes.add("Lock activation GET " + (attempt + 1) + ": " + (matched ? "matched" : "not matched"));
+            if (matched) return active;
+        }
+        throw new IllegalStateException("Requested OnePlus Auto UID was not confirmed after activation");
+    }
+
+    private static boolean ownsLockProfile(Snapshot snapshot, String observed, Map<Integer, byte[]> current) {
+        // A pre-upgrade snapshot or an interrupted activation has no confirmed active profile.
+        return observed != null && observed.equals(snapshot.autoProfile)
+                && Hex.bytes(current.get(0x33)).equals(snapshot.autoUid)
+                && Arrays.equals(current.get(0x30), new byte[] {CTS_ATQA[0]})
+                && Arrays.equals(current.get(0x31), new byte[] {CTS_ATQA[1]})
+                && Arrays.equals(current.get(0x32), CTS_SAK);
+    }
+
+    private static void verifyLockRestore(Platform platform, Snapshot snapshot,
+            OemOperationReport report, boolean rollback) throws Exception {
+        if (!rollback) report.stage = "VERIFY_LOCK_CARD_RESTORE";
+        int consecutive = 0;
+        boolean stalePass = !rollback;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            if (attempt > 0) platform.waitForController();
+            Map<Integer, byte[]> current = platform.configuration(report);
+            String observed = profile(current);
+            boolean match = snapshot.autoBaseline.equals(observed);
+            report.notes.add("Lock restore GET " + (attempt + 1) + ": " + (match ? "matched" : "not matched"));
+            consecutive = match ? consecutive + 1 : 0;
+            if (consecutive == 2) return;
+            // Only retry a stale, positively identified pass. Never write on ambiguous GETs.
+            stalePass = stalePass && !match && ownsLockProfile(snapshot, observed, current);
+            if (attempt == 2 && stalePass && sameSettings(snapshot, captureSnapshot(platform))) {
+                report.notes.add("Lock card still active, retrying OnePlus disable once");
+                report.vendorCallSucceeded = platform.invoke(false, null, null, null);
+                if (!report.vendorCallSucceeded || !restoreAllSettings(platform, snapshot)) {
+                    throw new IllegalStateException("OnePlus restore retry failed");
+                }
+            }
+        }
+        throw new IllegalStateException("NFC profile not verified after unlock. Use Deactivate to retry.");
     }
 
     private static boolean invoke(Api api, boolean enable, byte[] atqa, byte[] sak,
@@ -517,6 +642,9 @@ final class OnePlusVendorNfcController {
                 .putString(PREF_ATQA, encode(snapshot.atqa))
                 .putString(PREF_SAK, encode(snapshot.sak))
                 .putString(PREF_UID, encode(snapshot.uid))
+                .putString(PREF_AUTO_BASELINE, snapshot.autoBaseline)
+                .putString(PREF_AUTO_UID, snapshot.autoUid)
+                .putString(PREF_AUTO_PROFILE, snapshot.autoProfile)
                 .commit();
         if (!committed) {
             throw new IllegalStateException("Could not persist original OnePlus HCE state");
@@ -549,7 +677,10 @@ final class OnePlusVendorNfcController {
                 decode(preferences.getString(PREF_ATQA, NULL_VALUE)),
                 decode(preferences.getString(PREF_SAK, NULL_VALUE)),
                 decode(preferences.getString(PREF_UID, NULL_VALUE)),
-                decode(preferences.getString(PREF_FINGERPRINT, NULL_VALUE)));
+                decode(preferences.getString(PREF_FINGERPRINT, NULL_VALUE)),
+                preferences.getString(PREF_AUTO_BASELINE, null),
+                preferences.getString(PREF_AUTO_UID, null),
+                preferences.getString(PREF_AUTO_PROFILE, null));
     }
 
     private static boolean clearSnapshot(Context context) {
@@ -687,6 +818,7 @@ final class OnePlusVendorNfcController {
     }
 
     interface Platform {
+        default void waitForController() throws InterruptedException { Thread.sleep(100); }
         String fingerprint();
         String read(String name);
         boolean write(String name, String value);
@@ -740,8 +872,24 @@ final class OnePlusVendorNfcController {
         final String sak;
         final String uid;
         final String fingerprint;
+        final String autoBaseline;
+        final String autoUid;
+        final String autoProfile;
 
         Snapshot(String mode, String atqa, String sak, String uid, String fingerprint) {
+            this(mode, atqa, sak, uid, fingerprint, null, null);
+        }
+
+        Snapshot(String mode, String atqa, String sak, String uid, String fingerprint,
+                String autoBaseline, String autoUid) {
+            this(mode, atqa, sak, uid, fingerprint, autoBaseline, autoUid, null);
+        }
+
+        Snapshot(String mode, String atqa, String sak, String uid, String fingerprint,
+                String autoBaseline, String autoUid, String autoProfile) {
+            this.autoProfile = autoProfile;
+            this.autoBaseline = autoBaseline;
+            this.autoUid = autoUid;
             this.mode = mode;
             this.atqa = atqa;
             this.sak = sak;

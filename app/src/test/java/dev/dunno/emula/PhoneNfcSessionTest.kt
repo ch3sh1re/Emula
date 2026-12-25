@@ -4,6 +4,162 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneNfcSessionTest {
+    @Test fun switchingActiveCardToAutoRestoresBeforeNextLock() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.change(first.id, false)
+        session.armLockCard(first.id)
+        assertNull(backend.active)
+        assertEquals(listOf("restore", "change:first:false", "change:null:false"), backend.calls)
+        session.syncLockCard(true)
+        assertEquals("vendor:first", backend.calls.last())
+    }
+
+    @Test fun lockEventsAreIdempotentAndUnlockRestoresBeforeRearming() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        session.syncLockCard(false)
+        assertNull(backend.active)
+        repeat(2) { session.syncLockCard(true) }
+        assertEquals(first.id, backend.active)
+        repeat(2) { session.syncLockCard(false) }
+        assertNull(backend.active)
+        session.syncLockCard(true)
+        session.change(null, false)
+        session.syncLockCard(true)
+        assertNull(session.lockCard())
+        assertEquals(listOf("restore", "vendor:first", "change:null:false",
+            "vendor:first", "change:null:false"), backend.calls)
+    }
+
+    @Test fun stopWhileWaitingAndManualChangesCancelAutomaticActivation() {
+        val backend = Backend(listOf(first, second))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        session.change(null, false)
+        session.syncLockCard(true)
+        assertEquals(listOf("restore"), backend.calls)
+        session.armLockCard(first.id)
+        session.toggle(second.id)
+        session.syncLockCard(false)
+        assertEquals(second.id, backend.active)
+        assertNull(session.lockCard())
+    }
+
+    @Test fun failedManualSwitchKeepsUnlockRestoreForThePreviousAutoCard() {
+        for (quick in listOf(false, true)) {
+            val backend = Backend(listOf(first, second))
+            val session = PhoneNfcSession(backend)
+            session.armLockCard(first.id)
+            session.syncLockCard(true)
+            backend.changeFails = true
+            assertThrows(IllegalStateException::class.java) {
+                if (quick) session.toggle(second.id) else session.change(second.id, false)
+            }
+            assertEquals(first.id, backend.active)
+            backend.changeFails = false
+            session.syncLockCard(false)
+            assertNull(backend.active)
+            assertEquals("change:null:false", backend.calls.last())
+        }
+    }
+
+    @Test fun failedSwitchAfterRemovingAutoCardDoesNotRearmIt() {
+        val backend = Backend(listOf(first, second))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        session.syncLockCard(true)
+        backend.clearBeforeFailure = true
+        backend.changeFails = true
+        assertThrows(IllegalStateException::class.java) { session.change(second.id, false) }
+        assertNull(session.lockCard())
+        backend.changeFails = false
+        session.syncLockCard(true)
+        assertNull(backend.active)
+    }
+
+    @Test fun failedLockDoesNotRetryOrUseManualFallback() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        backend.changeFails = true
+        assertThrows(IllegalStateException::class.java) { session.syncLockCard(true) }
+        session.syncLockCard(true)
+        assertNull(session.lockCard())
+        assertEquals(listOf("restore", "vendor:first"), backend.calls)
+    }
+
+    @Test fun failedUnlockRetainsRecoveryAndStopsAutomaticRetries() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        session.syncLockCard(true)
+        backend.pending = true
+        backend.changeFails = true
+        assertThrows(IllegalStateException::class.java) { session.syncLockCard(false) }
+        assertTrue(backend.pending)
+        assertNull(backend.active)
+        assertNull(session.lockCard())
+        session.syncLockCard(true)
+        assertEquals(3, backend.calls.size)
+        backend.initializationFails = true
+        assertThrows(IllegalStateException::class.java) { session.retryRestore() }
+        assertTrue(backend.pending)
+        backend.initializationFails = false
+        assertTrue(session.retryRestore())
+        assertFalse(backend.pending)
+        assertNull(session.lockCard())
+        assertFalse(session.retryRestore())
+        assertEquals(5, backend.calls.size)
+    }
+
+    @Test fun staleRetryDoesNotDeactivateANewerCardOrArmedSession() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        assertFalse(session.retryRestore())
+        assertNotNull(session.lockCard())
+        session.change(first.id, false)
+        backend.pending = true
+        assertFalse(session.retryRestore())
+        assertEquals(first.id, backend.active)
+        assertEquals(listOf("restore", "change:first:false"), backend.calls)
+    }
+
+    @Test fun retryCannotReportSuccessWhenInitializationIsUnavailable() {
+        val backend = Backend(listOf(first)).apply { pending = true; initializationReady = false }
+        val session = PhoneNfcSession(backend)
+        assertThrows(PhoneNfcSession.Failure::class.java) { session.retryRestore() }
+        assertTrue(backend.pending)
+        assertEquals(listOf("restore"), backend.calls)
+    }
+
+    @Test fun editedOrDeletedCardCannotBeReactivatedOnLock() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        session.beforeSave(first.id, byteArrayOf(9, 8, 7, 6))
+        session.syncLockCard(true)
+        assertNull(backend.active)
+        session.armLockCard(first.id)
+        session.syncLockCard(true)
+        session.beforeDelete(first.id)
+        session.syncLockCard(true)
+        assertNull(backend.active)
+        assertNull(session.lockCard())
+    }
+
+    @Test fun automaticActivationRejectsCustomSakAndChangedUid() {
+        val backend = Backend(listOf(first, SavedCard(second.id, second.name, second.uid, sak = 8)))
+        val session = PhoneNfcSession(backend)
+        assertThrows(PhoneNfcSession.Failure::class.java) { session.armLockCard(second.id) }
+        session.armLockCard(first.id)
+        backend.cards[0] = SavedCard(first.id, first.name, byteArrayOf(1, 1, 1, 1))
+        assertThrows(PhoneNfcSession.Failure::class.java) { session.syncLockCard(true) }
+        assertNull(session.lockCard())
+        assertNull(backend.active)
+    }
 
     @Test fun clearingAnActiveCustomSakRestoresNfcBeforeSaving() {
         val custom = SavedCard(first.id, first.name, first.uid, sak = 0x08)
@@ -31,6 +187,7 @@ class PhoneNfcSessionTest {
         var initializationFails = false
         var initializationReady = true
         var changeFails = false
+        var clearBeforeFailure = false
         var onStop: () -> Unit = {}
         var needsUi = false
         var consent = false
@@ -43,6 +200,12 @@ class PhoneNfcSessionTest {
         override fun remember(card: SavedCard) { last = card.id }
         override fun forgetActive() { active = null }
         override fun recoveryPending(): Boolean = pending
+        override fun checkLockCard(card: SavedCard) = Unit
+        override fun activateLockCard(card: SavedCard) {
+            calls += "vendor:${card.id}"
+            if (changeFails) throw IllegalStateException("Vendor rejected activation")
+            active = card.id
+        }
         override fun preflight(card: SavedCard?): PhoneNfcSession.Reason? =
             if (needsUi && card == null) PhoneNfcSession.Reason.FOREGROUND_REQUIRED
             else if (consent && card != null) PhoneNfcSession.Reason.CONSENT else null
@@ -57,7 +220,10 @@ class PhoneNfcSessionTest {
         override fun change(card: SavedCard?, confirmed: Boolean) {
             calls += "change:${card?.id}:$confirmed"
             if (card == null) onStop()
-            if (changeFails) throw IllegalStateException("NFC write failed")
+            if (changeFails) {
+                if (clearBeforeFailure) active = null
+                throw IllegalStateException("NFC write failed")
+            }
             if (consent && card != null && !confirmed) {
                 throw PhoneNfcSession.Failure(PhoneNfcSession.Reason.CONSENT)
             }
@@ -322,6 +488,67 @@ class PhoneNfcSessionTest {
             assertEquals(scheduled, previous)
             scheduled = next
         }
+    }
+
+    @Test fun lockModeRetiresTheManualTimerAndIgnoresItsLateStop() {
+        val backend = Backend(listOf(first, second))
+        val clock = Clock()
+        val session = PhoneNfcSession(backend, clock)
+        session.toggle(first.id)
+        val old = clock.scheduled!!
+        session.armLockCard(second.id)
+        assertNull(clock.scheduled)
+        session.syncLockCard(true)
+        assertNull(clock.scheduled)
+        clock.time = old.atElapsed()
+        assertFalse(session.stopIfDue(old.id()))
+        assertFalse(session.stopTimed(old.id()))
+        assertEquals(second.id, backend.active)
+        session.syncLockCard(false)
+        assertNull(backend.active)
+        session.toggle(first.id)
+        assertNull(session.lockCard())
+        assertNotNull(clock.scheduled)
+        session.syncLockCard(true)
+        assertEquals(first.id, backend.active)
+    }
+
+    @Test fun failedLockCardRemovalPreservesRecoveryForEditsDeletesAndImports() {
+        for (operation in listOf("save", "delete", "replace")) {
+            val backend = Backend(listOf(first))
+            val session = PhoneNfcSession(backend)
+            session.armLockCard(first.id)
+            session.syncLockCard(true)
+            backend.pending = true
+            backend.changeFails = true
+            assertThrows(IllegalStateException::class.java) {
+                when (operation) {
+                    "save" -> session.beforeSave(first.id, byteArrayOf(4, 3, 2, 1))
+                    "delete" -> session.beforeDelete(first.id)
+                    else -> session.beforeReplace()
+                }
+            }
+            assertNull(session.lockCard())
+            assertNull(backend.active)
+            assertTrue(backend.pending)
+            assertEquals(NfcNotificationState.RECOVERY, NfcNotificationState.resolve(false, false,
+                backend.activeId() != null, backend.recoveryPending()))
+        }
+    }
+
+    @Test fun failedManualStopLeavesTheExistingSessionAndItsRetryAvailable() {
+        val backend = Backend(listOf(first))
+        val session = PhoneNfcSession(backend)
+        session.toggle(first.id)
+        backend.pending = true
+        backend.changeFails = true
+        backend.retryId = "manual"
+        assertThrows(IllegalStateException::class.java) { session.change(null, false) }
+        assertEquals(first.id, backend.active)
+        assertFalse(session.retryRestore())
+        backend.changeFails = false
+        assertTrue(session.stopUidRetry("manual"))
+        assertNull(backend.active)
     }
 
     @Test fun zeroOrAnEmptyFieldDisablesAutoStop() {

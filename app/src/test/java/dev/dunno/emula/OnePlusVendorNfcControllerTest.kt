@@ -46,6 +46,38 @@ class OnePlusVendorNfcControllerTest {
     }
 
     @Test
+    fun vendorAutoProbesOplusFamilyStartingWithAndroid15() {
+        for (brand in listOf("OnePlus", "OPPO", "realme")) {
+            assertFalse(OnePlusVendorNfcController.lockCandidate(34, brand))
+            for (sdk in 35..38) {
+                assertTrue(OnePlusVendorNfcController.lockCandidate(sdk, brand))
+                assertTrue(OnePlusVendorNfcController.lockCandidate(sdk, brand.lowercase()))
+            }
+        }
+    }
+
+    @Test
+    fun newerAndroidDoesNotRouteOtherBrandsThroughOplus() {
+        for (brand in listOf("Samsung", "Google", "Xiaomi", null)) {
+            for (sdk in 35..38) {
+                assertFalse(OnePlusVendorNfcController.lockCandidate(sdk, brand))
+            }
+        }
+    }
+
+    @Test
+    fun extendingAutoDoesNotExpandManualVendorRouting() {
+        for (model in listOf("CPH2767", "CPH2769", "PLK110", null)) {
+            assertFalse(OnePlusVendorNfcController.prefersVendor(36, "OnePlus", model))
+            assertFalse(OnePlusVendorNfcController.vendorFallback(36, "OnePlus", model, "other"))
+        }
+        for (model in listOf("CPH2745", "CPH2749")) {
+            assertFalse(OnePlusVendorNfcController.vendorFallback(37, "OnePlus", model, "OP611FL1"))
+            assertFalse(OnePlusVendorNfcController.vendorFallback(36, "OnePlus", model, "other"))
+        }
+    }
+
+    @Test
     fun vendorPathPreservesCph2747Compatibility() {
         assertTrue(OnePlusVendorNfcController.prefersVendor(36, "OnePlus", "CPH2747"))
         assertTrue(OnePlusVendorNfcController.prefersVendor(37, "oneplus", "cph2747"))

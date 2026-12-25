@@ -119,8 +119,8 @@ final class OnePlusLegacyRecovery {
         }
     }
 
-    // Observed on CPH2447, CPH2573, CPH2655 and CPH2745. All seven must match in a fresh post-boot read.
-    // This is a post-boot compatibility check, never a payload or a saved original.
+    // Observed idle on CPH2447, CPH2573, CPH2655 and CPH2745. Compare fresh GETs only.
+    // Never use these constants as a payload or as a saved original.
     private static final byte[][] REPORTED_VALUES = {
             {4}, {0}, {0x20}, {8, 0, 0, 0}, {0x74}, {}, {1}
     };
