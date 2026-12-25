@@ -101,6 +101,15 @@ final class OemNfcController {
 
     private static void setCardEnabled(Context context, byte[] uid, boolean enable,
             OemOperationReport.Operation operation) throws Exception {
+        setCardEnabled(context, uid, enable, operation, false);
+    }
+
+    static void activateLockCard(Context context, byte[] uid) throws Exception {
+        setCardEnabled(context, uid, true, OemOperationReport.Operation.ACTIVATE, true);
+    }
+
+    private static void setCardEnabled(Context context, byte[] uid, boolean enable,
+            OemOperationReport.Operation operation, boolean lockCard) throws Exception {
         OemOperationReport report = new OemOperationReport(operation);
         lastOperationReport = report;
         if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
@@ -159,7 +168,7 @@ final class OemNfcController {
             // Prefer a backported Android API on fallback models unless a
             // previous vendor session still owns restoration.
             EmulationApi api = null;
-            if (OnePlusVendorNfcController.vendorFallback()
+            if (!lockCard && OnePlusVendorNfcController.vendorFallback()
                     && !OnePlusVendorNfcController.hasPendingRestore(context)) {
                 report.stage = "RESOLVE_ANDROID_OEM_EXTENSION";
                 try {
@@ -170,7 +179,7 @@ final class OemNfcController {
             }
 
             boolean onePlusAccessDenied = false;
-            if (api == null && (OnePlusVendorNfcController.isTargetDevice()
+            if (api == null && (lockCard || OnePlusVendorNfcController.isTargetDevice()
                     || OnePlusVendorNfcController.hasPendingRestore(context))) {
                 try {
                     report.stage = "RESOLVE_ONEPLUS_VENDOR_HCE";
@@ -179,9 +188,10 @@ final class OemNfcController {
                     AppLog.info("NFC-A path=OnePlus vendor HCE, enabled=" + enable
                             + ", device=" + Build.MANUFACTURER + " " + Build.MODEL);
                     OnePlusVendorNfcController.setCardEnabled(
-                            context, vendorApi, Arrays.copyOf(uid, uid.length), enable, report);
+                            context, vendorApi, Arrays.copyOf(uid, uid.length), enable, report, lockCard);
                     return;
                 } catch (OnePlusVendorNfcController.ResolutionException unavailable) {
+                    if (lockCard) throw unavailable;
                     if (OnePlusVendorNfcController.hasPendingRestore(context)) {
                         report.path = OemOperationReport.Path.ONEPLUS_VENDOR_HCE;
                         report.notes.add("OnePlus vendor HCE unavailable; pending state kept: "
@@ -194,7 +204,7 @@ final class OemNfcController {
                             + describe(unavailable));
                     onePlusAccessDenied = OnePlusVendorNfcController.isPermissionBlocked(context);
                 } catch (Exception failure) {
-                    if (!OnePlusVendorNfcController.isPermissionDenied(failure)
+                    if (lockCard || !OnePlusVendorNfcController.isPermissionDenied(failure)
                             || OnePlusVendorNfcController.hasPendingRestore(context)) throw failure;
                     onePlusAccessDenied = true;
                     report.vendorResolutionFailure = describe(failure);

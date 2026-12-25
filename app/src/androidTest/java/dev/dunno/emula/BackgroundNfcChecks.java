@@ -306,6 +306,25 @@ final class BackgroundNfcChecks {
             check(runtime.session.autoStop.pending() == null && second.id.equals(backend.active)
                     && backend.writes == beforeTimed + 3, "A stale timer must not stop a newer card");
             job(test, runtime, true, state -> { state.change(null, false); return null; }, false);
+            await(test, () -> !runtime.serviceRunning(), "Stop before recovery check");
+            job(test, runtime, true, state -> { state.toggle(first.id); return null; }, false);
+            backend.fail = true;
+            job(test, runtime, true, state -> { state.change(null, false); return null; }, true);
+            // Simulate loss of the active session while a recovery snapshot remains.
+            test.runOnMainSync(() -> PhoneNfcRuntime.adapterOff(false));
+            await(test, () -> !runtime.isBusy() && notification(context, 203) != null, "Recovery alert");
+            android.app.Notification alert = notification(context, 203).getNotification();
+            check(backend.pending && backend.active == null && alert.actions.length == 2,
+                    "Unverified stop must offer retry and diagnostics instead of an active card");
+            check(context.getString(R.string.nfc_retry).contentEquals(alert.actions[0].title),
+                    "First recovery action must retry restoration");
+            backend.fail = false;
+            int beforeRetry = backend.restores;
+            alert.actions[0].actionIntent.send();
+            await(test, () -> !runtime.isBusy() && !backend.pending && !runtime.serviceRunning()
+                    && notification(context, 203) == null, "Retry restores and removes the alert");
+            check(backend.restores == beforeRetry + 1, "Retry must restore exactly once");
+            check(mainOpened.get() == 2, "Background retry must not open another Activity");
             await(test, () -> !runtime.serviceRunning(), "Stop before foreground-only trial");
             backend.requiredWindow = runtime.pollingUi;
             settings.edit().putInt(PhoneStopAlarm.SECONDS, 3).apply();
