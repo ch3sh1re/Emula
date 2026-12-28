@@ -1148,10 +1148,15 @@ public final class MainActivity extends Activity {
         if (busy || readerMode) return;
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(Menu.NONE, MENU_EDIT_CARD, Menu.NONE, R.string.menu_edit);
-        if (PhoneNfcBackend.supportsLockCard()) {
-            popup.getMenu().add(Menu.NONE, MENU_LOCK_CARD, Menu.NONE,
-                    isLockCard(card) ? R.string.lock_disable : R.string.lock_enable)
-                    .setEnabled(isLockCard(card) || (card.sak == null && !isRawModeForced()));
+        boolean armed = isLockCard(card);
+        LockCardProfile route = armed ? LockCardProfile.NONE : PhoneNfcBackend.lockRoute(this);
+        if (armed || route != LockCardProfile.NONE) {
+            boolean originalVendor = route == LockCardProfile.VENDOR
+                    && LockCardProfile.onePlus15(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.DEVICE);
+            int title = armed ? R.string.lock_disable
+                    : originalVendor ? R.string.lock_enable : R.string.lock_enable_trial;
+            popup.getMenu().add(Menu.NONE, MENU_LOCK_CARD, Menu.NONE, title)
+                    .setEnabled(armed || (card.sak == null && !isRawModeForced()));
         }
         boolean selectedForTile = card.id.equals(QuickAccess.selectedTileCard(this));
         popup.getMenu().add(Menu.NONE, MENU_TILE_CARD, Menu.NONE,
@@ -1222,7 +1227,7 @@ public final class MainActivity extends Activity {
         if (profileSupported) {
             MenuItem profileItem = popup.getMenu().add(
                     Menu.NONE, MENU_NFC_PROFILE, Menu.NONE, R.string.menu_nfc_profile);
-            profileItem.setEnabled(!nfc.activeOrRecovery());
+            profileItem.setEnabled(!nfc.activeOrRecovery() && nfc.session.lockCard() == null);
         }
         SharedPreferences settings = getSharedPreferences(APP_PREFS, MODE_PRIVATE);
         if (OemUidRetry.hasConsent(settings, Build.FINGERPRINT)) {

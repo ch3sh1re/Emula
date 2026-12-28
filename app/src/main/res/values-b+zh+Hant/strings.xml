@@ -218,6 +218,7 @@
     <string name="nfc_status_pass">🟢 卡片已啟用</string>
     <string name="nfc_pass_unknown">NFC 卡片</string>
     <string name="lock_enable">鎖定時啟用</string>
+    <string name="lock_enable_trial">鎖定時啟用（測試版）</string>
     <string name="lock_disable">關閉自動啟用</string>
     <string name="lock_badge">自動</string>
     <string name="lock_waiting">標準 NFC · 鎖定時會啟用「%1$s」</string>

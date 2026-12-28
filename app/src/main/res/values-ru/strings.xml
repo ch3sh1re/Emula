@@ -221,6 +221,7 @@
     <string name="nfc_status_pass">🟢 Карта активна</string>
     <string name="nfc_pass_unknown">Карта NFC</string>
     <string name="lock_enable">Включать при блокировке</string>
+    <string name="lock_enable_trial">Включать при блокировке (бета)</string>
     <string name="lock_disable">Отключить автоматическое включение</string>
     <string name="lock_badge">Авто</string>
     <string name="lock_waiting">Стандартный режим NFC · «%1$s» включится при блокировке</string>

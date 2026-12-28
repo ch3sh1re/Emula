@@ -45,6 +45,16 @@ Readers that require authentication may reject the UID alone.
 Switching cards replaces the active UID. Emula won’t automatically reactivate
 a card after a process restart, reboot or NFC shutdown.
 
+### Activate on lock
+
+When available, choose **Activate on lock** from a card’s menu. Leave SAK
+blank and Force Raw off. Lock the phone to activate the card and unlock to
+restore NFC. Tap the card or use the notification to turn Auto off.
+
+The beta option requires a compatible NFC service. Emula checks the original
+settings before activation and verifies them again on unlock. Test both steps
+with a reader before relying on Auto.
+
 ### Auto-deactivation
 
 Tap the timer beside Search. Set **1–99 seconds** or clear the field for Off

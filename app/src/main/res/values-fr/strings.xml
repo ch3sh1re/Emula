@@ -220,6 +220,7 @@
     <string name="nfc_status_pass">🟢 Carte active</string>
     <string name="nfc_pass_unknown">Carte NFC</string>
     <string name="lock_enable">Activer au verrouillage</string>
+    <string name="lock_enable_trial">Activer au verrouillage (bêta)</string>
     <string name="lock_disable">Désactiver l’activation automatique</string>
     <string name="lock_badge">Auto</string>
     <string name="lock_waiting">NFC standard · « %1$s » sera activée au verrouillage</string>

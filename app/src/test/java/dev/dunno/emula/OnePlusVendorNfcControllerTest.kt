@@ -46,23 +46,30 @@ class OnePlusVendorNfcControllerTest {
     }
 
     @Test
-    fun regionalOnePlus15ModelsOfferAutoOnlyOnAndroid16() {
-        for (model in listOf("CPH2745", "CPH2747", "CPH2749")) {
-            assertTrue(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, "OP611FL1"))
-            assertTrue(OnePlusVendorNfcController.supportsLockCard(36, "oneplus", model.lowercase(), "op611fl1"))
-            for (sdk in listOf(35, 37)) {
-                assertFalse(OnePlusVendorNfcController.supportsLockCard(sdk, "OnePlus", model, "OP611FL1"))
+    fun vendorAutoProbesOplusFamilyStartingWithAndroid15() {
+        for (brand in listOf("OnePlus", "OPPO", "realme")) {
+            assertFalse(OnePlusVendorNfcController.lockCandidate(34, brand))
+            for (sdk in 35..38) {
+                assertTrue(OnePlusVendorNfcController.lockCandidate(sdk, brand))
+                assertTrue(OnePlusVendorNfcController.lockCandidate(sdk, brand.lowercase()))
             }
-            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OPPO", model, "OP611FL1"))
-            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, "OP5D55L1"))
-            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, null))
         }
     }
 
     @Test
-    fun autoDoesNotExtendToOtherOnePlusModelsOrChineseFirmwareIdentity() {
-        for (model in listOf("CPH2707", "CPH2767", "CPH2769", "PLK110", null)) {
-            assertFalse(OnePlusVendorNfcController.supportsLockCard(36, "OnePlus", model, "OP611FL1"))
+    fun newerAndroidDoesNotRouteOtherBrandsThroughOplus() {
+        for (brand in listOf("Samsung", "Google", "Xiaomi", null)) {
+            for (sdk in 35..38) {
+                assertFalse(OnePlusVendorNfcController.lockCandidate(sdk, brand))
+            }
+        }
+    }
+
+    @Test
+    fun extendingAutoDoesNotExpandManualVendorRouting() {
+        for (model in listOf("CPH2767", "CPH2769", "PLK110", null)) {
+            assertFalse(OnePlusVendorNfcController.prefersVendor(36, "OnePlus", model))
+            assertFalse(OnePlusVendorNfcController.vendorFallback(36, "OnePlus", model, "other"))
         }
         for (model in listOf("CPH2745", "CPH2749")) {
             assertFalse(OnePlusVendorNfcController.vendorFallback(37, "OnePlus", model, "OP611FL1"))
