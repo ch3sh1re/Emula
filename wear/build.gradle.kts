@@ -18,6 +18,7 @@ val syncWatchSources by tasks.registering(Sync::class) {
     from(rootProject.file("app/src/main/java")) {
         include(
             "dev/dunno/emula/OemNfcController.java",
+            "dev/dunno/emula/NfcProfileOverride.java",
             "dev/dunno/emula/OemOperationReport.java",
             "dev/dunno/emula/OnePlusVendorNfcController.java",
             "dev/dunno/emula/MotorolaStNfcController.java",
