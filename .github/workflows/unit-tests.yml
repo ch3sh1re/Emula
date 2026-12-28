@@ -30,4 +30,24 @@ jobs:
           java-version: '17'
 
       - name: Run JVM tests
+        id: tests
         run: ./gradlew --no-daemon --continue :app:testDebugUnitTest :wear:testDebugUnitTest
+
+      - name: Save Gradle HTML reports
+        id: reports
+        if: failure() && steps.tests.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-${{ github.run_attempt }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            wear/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Summarize JVM tests
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          REPORT_URL: ${{ steps.reports.outputs.artifact-url }}
+        run: python3 .github/scripts/test_summary.py
