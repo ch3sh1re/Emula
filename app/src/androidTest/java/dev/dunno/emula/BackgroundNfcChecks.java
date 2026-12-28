@@ -48,7 +48,16 @@ final class BackgroundNfcChecks {
         }
         public void remember(SavedCard card) { last = card.id; }
         public void forgetActive() { active = null; CardSession.clearActiveCard(); }
-        public boolean initialize() { restores++; pending = false; forgetActive(); return true; }
+        public void checkLockCard(SavedCard card) {}
+        public void activateLockCard(SavedCard card) throws Exception { change(card, false); }
+        public boolean initialize() {
+            check(!pending || requiredWindow == null || requiredWindow.hasFocus(),
+                    "Foreground recovery needs a focused Activity");
+            restores++;
+            pending = false;
+            forgetActive();
+            return true;
+        }
         public void change(SavedCard card, boolean confirmed) throws Exception {
             if (changeEntered != null) {
                 changeEntered.countDown();
@@ -246,6 +255,8 @@ final class BackgroundNfcChecks {
             job(test, runtime, true, state -> { state.toggle(second.id); return null; }, false);
             check(backend.restores == 2 && second.id.equals(backend.active), "Next explicit action must restore before activation");
             check(mainOpened.get() == 1, "Ordinary background actions must not open MainActivity");
+            // Let the preceding burst drain so Android accepts the synthetic stale notification below.
+            Thread.sleep(1500);
             backend.retryId = "fake-uid-retry";
             test.runOnMainSync(runtime::refresh);
             await(test, () -> {
@@ -388,6 +399,12 @@ final class BackgroundNfcChecks {
             await(test, () -> runtime.pollingUi.attached() == null, "Close failure message");
             check(backend.writes == beforeWindow + 8 && backend.pending && runtime.session.autoStop.pending() == null,
                     "Closing a failure must preserve recovery without replaying Stop");
+            backend.fail = false;
+            test.runOnMainSync(() -> PhoneNfcRuntime.adapterOff(false));
+            checkForegroundRetry(test, runtime, backend, mainOpened);
+            backend.requiredWindow = null;
+            settings.edit().remove(PhoneStopAlarm.SECONDS).apply();
+            checkAutoStop(test, runtime, first);
         } finally {
             PhoneNfcRuntime runtime = installed.get();
             if (runtime != null) {
@@ -413,6 +430,53 @@ final class BackgroundNfcChecks {
                 });
             }
             test.getUiAutomation().dropShellPermissionIdentity();
+        }
+    }
+
+    private static void checkForegroundRetry(Instrumentation test, PhoneNfcRuntime runtime,
+                                              Backend backend, AtomicInteger opened) throws Exception {
+        Context context = test.getTargetContext();
+        int beforeOpen = opened.get();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt == 2) {
+                test.runOnMainSync(() -> runtime.pollingUi.attached().moveTaskToBack(true));
+                await(test, () -> !runtime.pollingUi.hasFocus(), "Background Emula before retry");
+            }
+            if (attempt > 0) job(test, runtime, true, state -> { backend.pending = true; return null; }, false);
+            await(test, () -> !runtime.isBusy() && notification(context, 203) != null, "Foreground retry alert");
+            int before = backend.restores;
+            notification(context, 203).getNotification().actions[0].actionIntent.send(context, 0,
+                    null, null, null, null, android.app.ActivityOptions.makeBasic()
+                            .setPendingIntentBackgroundActivityStartMode(
+                                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle());
+            await(test, () -> runtime.pollingUi.hasFocus() && !backend.pending && !runtime.isBusy()
+                    && !runtime.serviceRunning() && notification(context, 203) == null,
+                    "Focused restore on attempt " + (attempt + 1));
+            check(backend.restores == before + 1, "Exactly one restore per notification");
+            check(opened.get() == beforeOpen + 1, "Reuse the existing MainActivity for retries");
+        }
+        test.runOnMainSync(() -> runtime.pollingUi.attached().finish());
+        await(test, () -> runtime.pollingUi.attached() == null, "Close retry screen");
+    }
+
+    private static void checkAutoStop(Instrumentation test, PhoneNfcRuntime runtime, SavedCard card)
+            throws Exception {
+        Context context = test.getTargetContext();
+        android.app.PendingIntent previous = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            job(test, runtime, true, state -> { state.armLockCard(card.id); return null; }, false);
+            await(test, () -> {
+                StatusBarNotification posted = notification(context, 201);
+                Notification.Action[] actions = posted == null ? null : posted.getNotification().actions;
+                return actions != null && actions.length == 1
+                        && context.getString(R.string.nfc_auto_stop).contentEquals(actions[0].title);
+            }, "Auto notification offers Stop Auto on attempt " + (attempt + 1));
+            android.app.PendingIntent stop = notification(context, 201).getNotification().actions[0].actionIntent;
+            check(!stop.equals(previous), "Rearming the same card must create a distinct stop action");
+            stop.send();
+            await(test, () -> runtime.session.lockCard() == null && !runtime.serviceRunning()
+                    && notification(context, 201) == null, "Stop Auto from the notification");
+            previous = stop;
         }
     }
 

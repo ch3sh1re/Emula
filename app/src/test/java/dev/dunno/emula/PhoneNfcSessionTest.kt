@@ -47,6 +47,48 @@ class PhoneNfcSessionTest {
         assertNull(session.lockCard())
     }
 
+    @Test fun stopAutoAppliesOnlyToTheSessionThatPostedIt() {
+        val backend = Backend(listOf(first, second))
+        val session = PhoneNfcSession(backend)
+        session.armLockCard(first.id)
+        val old = session.autoSessionId()
+        assertTrue(session.stopAuto(old))
+        assertEquals(listOf("restore"), backend.calls)
+
+        session.armLockCard(first.id)
+        val current = session.autoSessionId()
+        assertNotEquals(old, current)
+        assertFalse(session.stopAuto(null))
+        assertFalse(session.stopAuto(old))
+        session.syncLockCard(true)
+        assertEquals(first.id, backend.active)
+        assertEquals(current, session.autoSessionId())
+        assertTrue(session.stopAuto(current))
+        assertNull(session.lockCard())
+        assertNull(backend.active)
+
+        session.armLockCard(first.id)
+        val stale = session.autoSessionId()
+        session.toggle(second.id)
+        val calls = backend.calls.toList()
+        assertFalse(session.stopAuto(stale))
+        assertEquals(calls, backend.calls)
+        assertEquals(second.id, backend.active)
+    }
+
+    @Test fun foregroundRetryWaitsForTheScreenAndRestoresOnlyOnce() {
+        val backend = Backend(listOf(first)).apply { pending = true; needsUi = true }
+        val session = PhoneNfcSession(backend)
+        val failure = assertThrows(PhoneNfcSession.Failure::class.java) { session.retryRestore() }
+        assertEquals(PhoneNfcSession.Reason.FOREGROUND_REQUIRED, failure.reason)
+        assertTrue(backend.pending)
+        assertTrue(backend.calls.isEmpty())
+        backend.needsUi = false
+        assertTrue(session.retryRestore())
+        assertFalse(session.retryRestore())
+        assertEquals(listOf("restore"), backend.calls)
+    }
+
     @Test fun failedManualSwitchKeepsUnlockRestoreForThePreviousAutoCard() {
         for (quick in listOf(false, true)) {
             val backend = Backend(listOf(first, second))

@@ -16,7 +16,7 @@ final class CardQuickActions {
     interface Host {
         boolean canRun();
         void toggle(SavedCard card);
-        void stopUidRetry(String id);
+        void restoreNfc(String uidRetryId);
         void message(int resource);
         Dialog chooseCard(List<SavedCard> cards, String selectedId,
                 String query, Consumer<String> queryChanged,
@@ -26,7 +26,9 @@ final class CardQuickActions {
     private static final String PENDING = "quick.pending";
     private static final String CARD = "quick.card";
     private static final String STOP_RETRY = "quick.stop_retry";
+    private static final String RETRY_RESTORE = "quick.retry_restore";
     private String stopRetryId;
+    private boolean retryRestore;
     private static final String CHOOSE = "quick.choose";
     private static final String SEARCH = "quick.search";
     private final Activity activity;
@@ -46,8 +48,14 @@ final class CardQuickActions {
             choose = state.getBoolean(CHOOSE);
             cardId = state.getString(CARD);
             stopRetryId = state.getString(STOP_RETRY);
+            retryRestore = state.getBoolean(RETRY_RESTORE);
             search = state.getString(SEARCH, "");
         }
+    }
+
+    boolean isRestoreRequest(Intent intent) {
+        return intent != null && QuickAccess.action(activity, "RETRY_RESTORE").equals(intent.getAction())
+                && QuickAccess.trusted(activity, intent);
     }
 
     boolean handle(Intent intent) {
@@ -57,7 +65,8 @@ final class CardQuickActions {
         boolean preferences = TileService.ACTION_QS_TILE_PREFERENCES.equals(action)
                 || QuickAccess.action(activity, "CHOOSE_TILE_CARD").equals(action);
         boolean stop = QuickAccess.action(activity, "STOP_UID_RETRY").equals(action);
-        if (!stop && !explicit && !preferences && !QuickAccess.action(activity, "TOGGLE_LAST_CARD").equals(action)) {
+        boolean retry = isRestoreRequest(intent);
+        if (!retry && !stop && !explicit && !preferences && !QuickAccess.action(activity, "TOGGLE_LAST_CARD").equals(action)) {
             return false;
         }
         if (!TileService.ACTION_QS_TILE_PREFERENCES.equals(action) && !QuickAccess.trusted(activity, intent)) {
@@ -69,6 +78,7 @@ final class CardQuickActions {
         cardId = null;
         search = "";
         stopRetryId = stop ? intent.getIdentifier() : null;
+        retryRestore = retry;
         if (stop && (stopRetryId == null || stopRetryId.isBlank())) {
             host.message(R.string.quick_invalid_request);
             return true;
@@ -92,6 +102,7 @@ final class CardQuickActions {
     void saveState(Bundle state) {
         state.putBoolean(PENDING, pending);
         if (stopRetryId != null) state.putString(STOP_RETRY, stopRetryId);
+        state.putBoolean(RETRY_RESTORE, retryRestore);
         state.putBoolean(CHOOSE, choose);
         if (cardId != null) state.putString(CARD, cardId);
         state.putString(SEARCH, search);
@@ -104,6 +115,7 @@ final class CardQuickActions {
     void clear() {
         pending = false;
         stopRetryId = null;
+        retryRestore = false;
         cardId = null;
         search = "";
         if (chooser != null) { chooser.dismiss(); chooser = null; }
@@ -111,7 +123,7 @@ final class CardQuickActions {
 
     boolean matches(Intent intent) {
         String action = intent.getAction();
-        return QuickAccess.action(activity, "STOP_UID_RETRY").equals(action)
+        return isRestoreRequest(intent) || QuickAccess.action(activity, "STOP_UID_RETRY").equals(action)
                 || QuickAccess.action(activity, "TOGGLE_CARD").equals(action)
                 || QuickAccess.action(activity, "TOGGLE_LAST_CARD").equals(action)
                 || QuickAccess.action(activity, "CHOOSE_TILE_CARD").equals(action)
@@ -123,10 +135,10 @@ final class CardQuickActions {
                 || activity.isFinishing() || activity.isDestroyed()) return;
         KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
         if (keyguard != null && keyguard.isKeyguardLocked()) return;
-        if (stopRetryId != null) {
+        if (retryRestore || stopRetryId != null) {
             String id = stopRetryId;
             clear();
-            host.stopUidRetry(id);
+            host.restoreNfc(id);
             return;
         }
         List<SavedCard> cards = CardStore.getCards(activity);

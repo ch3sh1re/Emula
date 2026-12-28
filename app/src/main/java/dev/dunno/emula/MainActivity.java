@@ -228,9 +228,10 @@ public final class MainActivity extends Activity {
                         && getWindow().getDecorView().hasWindowFocus();
             }
             @Override public void toggle(SavedCard card) { toggleCard(card); }
-            @Override public void stopUidRetry(String id) {
+            @Override public void restoreNfc(String uidRetryId) {
                 runNfcWork(true, getString(R.string.progress_restore_standard_nfc),
-                        state -> state.stopUidRetry(id), (stopped, failure) -> {
+                        state -> uidRetryId == null ? state.retryRestore() : state.stopUidRetry(uidRetryId),
+                        (stopped, failure) -> {
                             if (failure != null) showNfcFailure(failure, true);
                             else if (Boolean.TRUE.equals(stopped)) {
                                 showIdleStatus();
@@ -256,7 +257,9 @@ public final class MainActivity extends Activity {
                 || cardTransfer.hasPendingImport()));
         busy = nfc.isBusy();
         boolean diagnostics = isNotificationDiagnostics(getIntent());
-        if (!diagnostics && !nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
+        // A foreground retry owns the restore once the Activity has focus.
+        if (!diagnostics && !quickActions.isRestoreRequest(getIntent())
+                && !nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
 
         if (savedInstanceState != null
                 && savedInstanceState.getBoolean(STATE_EDITOR_OPEN, false)) {
@@ -307,6 +310,8 @@ public final class MainActivity extends Activity {
         autoStopButton.refresh();
         resumed = true;
         nfc.resumeUi(this);
+        // A notification can pause and resume the same window without a focus change.
+        if (hasWindowFocus() && !nfc.pollingUi.hasFocus()) nfc.focusUi(this, true);
         if (nfc.session.needsForegroundBootCheck()) {
             nfc.checkForegroundBootRecord((ignored, failure) -> {
                 if (!resumed || isFinishing() || isDestroyed()) return;

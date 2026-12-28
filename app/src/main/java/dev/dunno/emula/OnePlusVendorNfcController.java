@@ -274,7 +274,7 @@ final class OnePlusVendorNfcController {
 
         // The OPPO client may also return false on a Binder error. A retry needs
         // independent evidence that the controller and access-card settings stayed idle.
-        boolean checkIdle = capturedNow && (snapshot.mode == null || "0".equals(snapshot.mode))
+        boolean checkIdle = !lockCard && capturedNow && (snapshot.mode == null || "0".equals(snapshot.mode))
                 && platform.checkIdleRejection();
         Map<Integer, byte[]> before = checkIdle ? platform.trialConfiguration() : null;
         boolean invocationStarted = false;
@@ -324,7 +324,8 @@ final class OnePlusVendorNfcController {
             } else if (!invocationStarted) {
                 if (capturedNow) platform.clear();
             } else if (Boolean.FALSE.equals(report.vendorCallSucceeded)) {
-                if (checkIdle) checkRejectedCall(platform, report, snapshot, before, failure);
+                if (lockCard) checkRejectedAuto(platform, report, snapshot);
+                else if (checkIdle) checkRejectedCall(platform, report, snapshot, before, failure);
                 else if (capturedNow) platform.clear();
             } else {
                 String failedStage = report.stage;
@@ -338,6 +339,19 @@ final class OnePlusVendorNfcController {
             }
             throw asException(failure);
         }
+    }
+
+    private static void checkRejectedAuto(Platform platform, OemOperationReport report, Snapshot snapshot) {
+        // A false return alone cannot prove that the controller stayed idle.
+        report.snapshotState = "RETAINED_AFTER_VENDOR_FAILURE";
+        if (!report.originalGuardMode.equals(report.guardModeAfterVendorCall)
+                || !snapshot.autoBaseline.equals(profile(platform.trialConfiguration()))
+                || !sameSettings(snapshot, captureSnapshot(platform))) {
+            report.notes.add("Could not verify the original OnePlus Auto state. Recovery retained.");
+            return;
+        }
+        if (platform.clear()) report.snapshotState = "CLEARED_AFTER_VENDOR_FAILURE";
+        else report.notes.add("Could not clear the OnePlus Auto recovery record.");
     }
 
     private static void checkRejectedCall(Platform platform, OemOperationReport report, Snapshot snapshot,

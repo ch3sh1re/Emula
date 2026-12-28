@@ -194,6 +194,53 @@ class OnePlusRecoveryTest {
         assertEquals(2, device.vendorCalls)
     }
 
+    @Test fun rejectedAutoClearsOnlyAnUnchangedBaseline() {
+        for (scenario in listOf("idle", "uid", "metadata", "missing", "other field", "unreadable", "clear failed")) {
+            val device = Device().apply {
+                idle()
+                reject = {
+                    when (scenario) {
+                        "uid" -> config[0x33] = byteArrayOf(1, 2, 3, 4)
+                        "metadata" -> values["hce_access_card_uid"] = "01020304"
+                        "missing" -> config.remove(0x59)
+                        "other field" -> config[0x58] = byteArrayOf(0)
+                        "unreadable" -> unavailableCheck = 1
+                        "clear failed" -> clearFails = true
+                    }
+                }
+            }
+            val failure = assertThrows(IllegalStateException::class.java) { lock(device) }
+            assertFalse(failure is OnePlusVendorNfcController.UnchangedRejection)
+            assertEquals(scenario, scenario != "idle", device.saved != null)
+            assertEquals(1, device.vendorCalls)
+            assertEquals(0, device.settingsWrites)
+        }
+    }
+
+    @Test fun failedManualSwitchClearsAutoOnlyAfterVerifiedRollback() {
+        for (accepted in listOf(false, true)) {
+            val device = Device().apply { idle() }
+            lock(device)
+            val report = OemOperationReport(OemOperationReport.Operation.ACTIVATE)
+            if (accepted) {
+                device.failGuardWrite = true
+                device.afterDisable = { it.failGuardWrite = false; it.idle() }
+            } else device.reject = {}
+            CardSession.setActiveCardId("A")
+            try {
+                assertThrows(IllegalStateException::class.java) {
+                    OnePlusVendorNfcController.setCardEnabled(device, byteArrayOf(5, 6, 7, 8), true, report)
+                }
+                PhoneNfcBackend.reconcileFailedOemChange(report)
+                assertEquals(accepted, report.rollbackSucceeded == true)
+                assertEquals(accepted, device.saved == null)
+                assertEquals(!accepted, CardSession.isActive("A"))
+            } finally {
+                CardSession.clearActiveCard()
+            }
+        }
+    }
+
     @Test fun delayedUidIsConfirmedWithoutRepeatingActivation() {
         val device = Device().apply { idle(); ignoreUid = true }
         device.settle = { if (it.vendorCalls == 1) it.config[0x33] = byteArrayOf(1, 2, 3, 4) }

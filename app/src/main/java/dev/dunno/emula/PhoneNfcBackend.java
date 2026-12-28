@@ -340,6 +340,15 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         return OnePlusVendorNfcController.supportsLockCard();
     }
 
+    static void reconcileFailedOemChange(OemOperationReport report) {
+        if (report == null) return;
+        // A rejected switch can leave the Auto card live. Only a verified rollback ended it.
+        boolean restoredAuto = report.path == OemOperationReport.Path.ONEPLUS_VENDOR_HCE
+                && Boolean.TRUE.equals(report.rollbackSucceeded)
+                && "RESTORED_VERIFIED".equals(report.snapshotState);
+        if (report.endedAndroidProfile() || restoredAuto) CardSession.clearActiveCard();
+    }
+
     @Override public void checkLockCard(SavedCard card) throws Exception {
         requireReady();
         if (!supportsLockCard() || card.sak != null || settings.getBoolean("force_raw_mode", false)) {
@@ -547,7 +556,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         } catch (Throwable error) {
             OemOperationReport report = OemNfcController.getLastOperationReport();
             OemOperationReport st = report == null ? null : report.stAttempt == null ? report : report.stAttempt;
-            if (report != null && report.endedAndroidProfile()) CardSession.clearActiveCard();
+            reconcileFailedOemChange(report);
             if (st != null && st.path == OemOperationReport.Path.ST_VENDOR_HCE) CardSession.clearActiveCard();
             if (st != null && (st.path == OemOperationReport.Path.MOTOROLA_ST_VENDOR_HCE
                     || st.path == OemOperationReport.Path.HONOR_ST_VENDOR_HCE)
