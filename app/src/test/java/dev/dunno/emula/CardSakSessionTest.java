@@ -6,10 +6,12 @@ import android.content.SharedPreferences;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 public final class CardSakSessionTest {
     private static final String ORIGINAL = "30=04;31=00;32=20;33=08000000;58=74;59=;85=01";
-    private static final OemNfcController.EmulationProfile BASE = OemNfcController.resolveProfile("samsung", false);
+    private static final Supplier<OemNfcController.EmulationProfile> BASE =
+            () -> OemNfcController.resolveProfile("samsung", false);
     private static final SavedCard MANUAL = new SavedCard("test", "Test", new byte[]{1, 2, 3, 4}, null, 8);
 
     private static final class Controller implements CardSakSession.Port {
@@ -47,6 +49,25 @@ public final class CardSakSessionTest {
             current.put(0x58, new byte[]{profile.rats});
             current.put(0x59, alterHistory && enable ? new byte[]{1} : history);
             current.put(0x85, new byte[]{(byte) (enable ? 0 : 1)});
+        }
+    }
+
+    @Test public void manualSakReplacesOnlyTheSakOfTheSelectedProfile() throws Exception {
+        String[] choice = {NfcProfileOverride.DEFAULT};
+        var controller = new Controller();
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware",
+                () -> OemNfcController.applyProfileOverride(BASE.get(), choice[0]), controller);
+        String[][] expected = {
+                {NfcProfileOverride.DEFAULT, "30=06;31=0C;32=08;33=01020304;58=40;59=;85=00"},
+                {NfcProfileOverride.MIFARE_ISO_DEP, "30=04;31=00;32=08;33=01020304;58=40;59=;85=00"},
+                {NfcProfileOverride.CTS_TYPE_4A, "30=06;31=0C;32=08;33=01020304;58=40;59=;85=00"}};
+        for (String[] profile : expected) {
+            choice[0] = profile[0]; // The selection can change while this session object lives.
+            session.change(MANUAL, OemOperationReport.Operation.ACTIVATE);
+            check(profile[1].equals(RawNciCodec.encodeConfiguration(controller.current)), profile[0]);
+            choice[0] = NfcProfileOverride.DEFAULT;
+            session.change(null, OemOperationReport.Operation.DEACTIVATE);
+            check(ORIGINAL.equals(RawNciCodec.encodeConfiguration(controller.current)), "Restore " + profile[0]);
         }
     }
 

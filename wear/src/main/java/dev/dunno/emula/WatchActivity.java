@@ -651,10 +651,38 @@ public final class WatchActivity extends Activity {
                 null, Operation.RESTORE);
     }
 
+    private void addNfcProfileButton() {
+        String current = NfcProfileOverride.read(this);
+        int label;
+        String next;
+        switch (current) {
+            case NfcProfileOverride.MIFARE_ISO_DEP -> {
+                label = R.string.nfc_profile_mifare;
+                next = NfcProfileOverride.CTS_TYPE_4A;
+            }
+            case NfcProfileOverride.CTS_TYPE_4A -> {
+                label = R.string.nfc_profile_iso_dep;
+                next = NfcProfileOverride.DEFAULT;
+            }
+            default -> {
+                label = R.string.nfc_profile_default;
+                next = NfcProfileOverride.MIFARE_ISO_DEP;
+            }
+        }
+        Button profile = button(getString(R.string.nfc_profile_button, getString(label)), () -> {
+            NfcProfileOverride.write(this, next);
+            render();
+        });
+        profile.setEnabled(!busy && store.load() == null);
+    }
+
     private void renderSettings() {
         addText(getString(R.string.settings), 18, Color.WHITE);
         button(getString(R.string.setup), () -> navigate(Screen.SETUP));
         button(getString(R.string.diagnostics), this::openDiagnostics);
+        if (!WatchNfcRuntime.isGalaxyWatch7() || activationPath() != WatchNfcSession.Path.WATCH_NFC_A) {
+            addNfcProfileButton();
+        }
         button(getString(R.string.language), () -> navigate(Screen.LANGUAGE));
         if (!WatchNfcRuntime.isGalaxyWatch7() && hasRawConsent()) {
             button(getString(R.string.disable_experimental), () -> runTask(() -> {
