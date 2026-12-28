@@ -106,6 +106,4 @@ Each device follows its system language until a user chooses an override.
 
 ## Checks
 
-[`unit-tests.yml`](../.github/workflows/unit-tests.yml) runs the Phone and Wear debug JVM tests on PRs into `main` and pushes to `main`. The run summary shows JUnit results by module. On failure, download the HTML reports within seven days and open each module’s `index.html`.
-
 JVM tests live in `app/src/test` and `wear/src/test`. `UidEditorTestInstrumentation` covers Android input and phone storage. `WatchFlowInstrumentation` covers watch controls, gestures and error states. Hardware activation additionally needs an external reader. [Build and test commands](../CONTRIBUTING.md) · [Compatibility](compatibility.md)
