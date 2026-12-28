@@ -46,8 +46,21 @@ jobs:
           retention-days: 7
 
       - name: Summarize JVM tests
-        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
-        env:
-          TEST_OUTCOME: ${{ steps.tests.outcome }}
-          REPORT_URL: ${{ steps.reports.outputs.artifact-url }}
-        run: python3 .github/scripts/test_summary.py
+        if: ${{ !cancelled() && hashFiles('*/build/test-results/testDebugUnitTest/TEST-*.xml') != '' }}
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          # Fork PRs can annotate the job without checks: write.
+          annotate_only: true
+          check_name: |
+            📱 Phone
+            ⌚ Wear OS
+          report_paths: |
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+            wear/build/test-results/testDebugUnitTest/TEST-*.xml
+          include_time_in_summary: true
+          detailed_summary: true
+          failed_summary_logs: true
+          verbose_summary: false
+          job_summary_text: >-
+            ${{ steps.reports.outputs.artifact-url &&
+                format('<p><a href="{0}">Download HTML reports</a></p>', steps.reports.outputs.artifact-url) || '' }}
