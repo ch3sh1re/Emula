@@ -320,7 +320,7 @@ final class SamsungHostRouting {
 
     private static boolean identifiesFirmware(String fingerprint) {
         return fingerprint != null && !fingerprint.isBlank()
-                && !"unknown".equalsIgnoreCase(fingerprint);
+                && !"unknown".equalsIgnoreCase(fingerprint.strip());
     }
 
     /**
@@ -350,8 +350,15 @@ final class SamsungHostRouting {
             throw new IllegalStateException(
                     "Saved Samsung routing baseline is unavailable; recovery left pending");
         }
-        if (currentFingerprint == null || currentFingerprint.isEmpty()
-                || !currentFingerprint.equals(record.fingerprint)) {
+        if (!identifiesFirmware(currentFingerprint) || !identifiesFirmware(record.fingerprint)) {
+            if (sink != null) {
+                sink.addNote("Samsung host routing " + phase
+                        + " skipped: saved or current firmware fingerprint unavailable");
+            }
+            throw new IllegalStateException(
+                    "Cannot identify Samsung firmware build; recovery left pending");
+        }
+        if (!currentFingerprint.equals(record.fingerprint)) {
             if (sink != null) {
                 sink.addNote("Samsung host routing " + phase
                         + " skipped: saved firmware fingerprint does not match current firmware");
@@ -398,7 +405,7 @@ final class SamsungHostRouting {
 
         @Override
         public void saveBaseline(Routes routes, String fingerprint) {
-            if (fingerprint == null || fingerprint.isEmpty()) {
+            if (!identifiesFirmware(fingerprint)) {
                 throw new IllegalStateException("Firmware fingerprint unavailable for Samsung routing baseline");
             }
             boolean ok = preferences.edit()

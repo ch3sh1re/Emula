@@ -12,6 +12,7 @@ class SamsungHostRoutingTest {
     companion object {
         private const val FINGERPRINT =
             "samsung/e2quew/e2q:16/BP2A.250605.031.A3/S926U1UES4CZA1:user/release-keys"
+        private val UNIDENTIFIED = listOf(null, "", "   ", "unknown", "UNKNOWN", " unknown ")
     }
 
     private class FakeGateway(var routes: SamsungHostRouting.Routes) : SamsungHostRouting.Gateway {
@@ -362,10 +363,43 @@ class SamsungHostRoutingTest {
     }
 
     @Test
-    fun keepsRecordUnlessBothFingerprintsIdentifyDifferentFirmware() {
+    fun refusesToSaveOrSwitchRoutesWithoutAFirmwareIdentity() {
+        for (fingerprint in UNIDENTIFIED) {
+            val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1))
+            val prefs = InMemorySharedPreferences()
+            val store = SamsungHostRouting.PrefsStore(prefs)
+            assertThrows("[$fingerprint]", IllegalStateException::class.java) {
+                SamsungHostRouting.activate(gateway, store, fingerprint, null as OemOperationReport?)
+            }
+            assertTrue(prefs.all.isEmpty())
+            assertEquals(0, gateway.writes)
+            assertEquals(0, gateway.commits)
+        }
+    }
+
+    @Test
+    fun rejectsAnExistingBaselineEvenWhenUnidentifiedFingerprintsMatch() {
+        for (fingerprint in UNIDENTIFIED) {
+            val gateway = FakeGateway(SamsungHostRouting.Routes(1, 1, 1))
+            val prefs = InMemorySharedPreferences()
+            val store = SamsungHostRouting.PrefsStore(prefs)
+            store.saveBaseline(gateway.routes, FINGERPRINT)
+            // Simulate a record persisted by an older build.
+            prefs.edit().putString("fingerprint", fingerprint).commit()
+            val original = prefs.all.toMap()
+            assertThrows("[$fingerprint]", IllegalStateException::class.java) {
+                SamsungHostRouting.activate(gateway, store, fingerprint, null as OemOperationReport?)
+            }
+            assertEquals(original, prefs.all)
+            assertEquals(0, gateway.writes)
+            assertEquals(0, gateway.commits)
+        }
+    }
+
+    @Test
+    fun keepsRecoveryPendingIfEitherFirmwareIsUnidentified() {
         val baseline = SamsungHostRouting.Routes(1, 1, 1)
-        val unidentified = listOf(null, "", " ", "unknown")
-        val pairs = unidentified.map { it to FINGERPRINT } + unidentified.map { FINGERPRINT to it } +
+        val pairs = UNIDENTIFIED.flatMap { listOf(it to FINGERPRINT, FINGERPRINT to it, it to it) } +
             listOf(null to "unknown", "" to " ")
         for ((saved, current) in pairs) {
             val gateway = FakeGateway(baseline)
@@ -379,7 +413,10 @@ class SamsungHostRoutingTest {
                 }
             }
             assertTrue("$saved -> $current", store.isPending())
+            assertEquals(baseline, store.saved?.toRoutes())
+            assertEquals(saved, store.saved?.fingerprint)
             assertEquals(0, gateway.writes)
+            assertEquals(0, gateway.commits)
         }
     }
 

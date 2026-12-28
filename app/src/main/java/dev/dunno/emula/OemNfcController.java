@@ -247,7 +247,7 @@ final class OemNfcController {
                 final OemOperationReport activeReport = report;
                 SamsungHostRouting.restore(context, adapter, activeReport, () -> {
                     applyAndroidProfile(activeApi, uid, false, profile, null, activeReport);
-                    clearPendingDeactivation(recovery(context));
+                    clearPendingDeactivation(recovery(context), activeReport);
                     return null;
                 });
             }
@@ -273,7 +273,7 @@ final class OemNfcController {
             report.notes.add("Could not save the pending NFC-A deactivation.");
         }
         String profileFailure = rollBack(disableProfile, cause);
-        if (profileFailure == null) clearPendingDeactivation(recovery);
+        if (profileFailure == null) clearPendingDeactivation(recovery, report);
         String routeFailure = rollBack(restoreRoutes, cause);
         report.rollbackProfile = profileFailure == null ? "OK" : "FAILED";
         report.rollbackRoutes = routeFailure == null ? "OK" : "FAILED";
@@ -295,9 +295,11 @@ final class OemNfcController {
         }
     }
 
-    private static void clearPendingDeactivation(SharedPreferences recovery) {
-        // If this is not stored, the next start only repeats the deactivation.
-        if (recovery.contains(PENDING_DEACTIVATION)) recovery.edit().clear().commit();
+    private static void clearPendingDeactivation(SharedPreferences recovery, OemOperationReport report) {
+        if (recovery.contains(PENDING_DEACTIVATION)
+                && !recovery.edit().remove(PENDING_DEACTIVATION).commit()) {
+            report.notes.add("Could not clear the NFC-A recovery flag. Deactivation may repeat on restart.");
+        }
     }
 
     static void applyAndroidProfile(Context context, byte[] uid, boolean enable,

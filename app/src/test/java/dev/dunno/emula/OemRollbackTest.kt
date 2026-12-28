@@ -59,10 +59,12 @@ class OemRollbackTest {
 
     @Test
     fun aRolledBackSwitchEndsThePreviousCard() {
+        recovery.edit().putBoolean("other_recovery", true).commit()
         assertFalse(report.endedAndroidProfile())
         OemNfcController.rollBackActivation(recovery, report, cause, {}, {})
         assertEquals(true, report.rollbackSucceeded)
         assertFalse(pending())
+        assertTrue(recovery.getBoolean("other_recovery", false))
         assertTrue(report.endedAndroidProfile())
     }
 
