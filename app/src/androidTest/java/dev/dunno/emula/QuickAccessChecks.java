@@ -51,6 +51,11 @@ final class QuickAccessChecks {
                     "Launcher actions must use the no-display background router");
             check((QuickAccess.launcherIntent(context, card.id).getFlags() & Intent.FLAG_ACTIVITY_NO_ANIMATION) != 0,
                     "Launcher route must suppress task launch animation");
+            Intent chooseOverlay = CardTilePreferencesActivity.chooseIntent(context, true);
+            check(chooseOverlay.getComponent().equals(new ComponentName(context, CardTilePreferencesActivity.class))
+                            && QuickAccess.trusted(context, chooseOverlay)
+                            && (chooseOverlay.getFlags() & Intent.FLAG_ACTIVITY_NO_ANIMATION) != 0,
+                    "Unset tile chooser must use the authenticated overlay without launch animation");
             check(intent.getData().getLastPathSegment().equals(card.id), "Link must contain the record ID");
             check(QuickAccess.trusted(context, intent), "Own launcher request must be authenticated");
             Intent forged = new Intent(context, MainActivity.class).setAction(intent.getAction())
@@ -113,9 +118,41 @@ final class QuickAccessChecks {
                 "Placed widgets must support selecting another card");
         Intent preferences = new Intent(android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES)
                 .setPackage(context.getPackageName());
-        check(new ComponentName(context, CardTilePreferencesActivity.class).equals(
-                        preferences.resolveActivity(context.getPackageManager())),
+        ComponentName preferencesComponent = new ComponentName(context, CardTilePreferencesActivity.class);
+        check(preferencesComponent.equals(preferences.resolveActivity(context.getPackageManager())),
                 "System tile preferences must always open card selection");
+        android.content.pm.ActivityInfo preferencesInfo =
+                context.getPackageManager().getActivityInfo(preferencesComponent, 0);
+        check((preferencesInfo.flags & android.content.pm.ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS) != 0
+                        && (preferencesInfo.flags & android.content.pm.ActivityInfo.FLAG_AUTO_REMOVE_FROM_RECENTS) != 0
+                        && (preferencesInfo.taskAffinity == null || preferencesInfo.taskAffinity.isEmpty())
+                        && preferencesInfo.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE,
+                "Tile preferences overlay must stay singleInstance, excluded and auto-removed from recents, and outside the main task");
+        TypedArray overlayWindow = new ContextThemeWrapper(context, preferencesInfo.theme)
+                .obtainStyledAttributes(new int[] {
+                        android.R.attr.windowIsFloating,
+                        android.R.attr.windowIsTranslucent,
+                        android.R.attr.windowDisablePreview,
+                        android.R.attr.windowBackground,
+                        android.R.attr.colorBackground,
+                        android.R.attr.windowSplashScreenBackground,
+                        android.R.attr.windowAnimationStyle});
+        try {
+            check(overlayWindow.getBoolean(0, false)
+                            && overlayWindow.getBoolean(1, false)
+                            && overlayWindow.getBoolean(2, false),
+                    "Tile preferences overlay must be floating and translucent without a launch preview");
+            android.graphics.drawable.Drawable bg = overlayWindow.getDrawable(3);
+            boolean transparentBg = bg == null || (bg instanceof android.graphics.drawable.ColorDrawable color
+                    && android.graphics.Color.alpha(color.getColor()) == 0);
+            boolean transparentColorBg = android.graphics.Color.alpha(
+                    overlayWindow.getColor(4, android.graphics.Color.WHITE)) == 0;
+            boolean transparentSplashBg = android.graphics.Color.alpha(
+                    overlayWindow.getColor(5, android.graphics.Color.WHITE)) == 0;
+            check(transparentBg && transparentColorBg && transparentSplashBg
+                            && overlayWindow.getResourceId(6, 0) == 0,
+                    "Tile preferences overlay must not inherit an opaque background, splash screen, or window animations");
+        } finally { overlayWindow.recycle(); }
     }
 
     private static void check(boolean condition, String message) {
