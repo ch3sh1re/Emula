@@ -62,6 +62,16 @@
     <string name="menu_edit">Edit</string>
     <string name="menu_delete">Delete</string>
     <string name="menu_raw_mode">Raw mode</string>
+    <string name="menu_nfc_profile">NFC profile</string>
+    <string name="nfc_profile_dialog_title">NFC reader profile</string>
+    <string name="nfc_profile_dialog_message">Choose the ATQA / SAK listen parameters for access readers. Leave on Default unless a reader rejects the default profile.</string>
+    <string name="nfc_profile_selected_format">%1$s (Selected)</string>
+    <string name="nfc_profile_default">Default (automatic)</string>
+    <string name="nfc_profile_default_desc">Use the standard device profile</string>
+    <string name="nfc_profile_mifare">MIFARE-compatible (04 00 / 28)</string>
+    <string name="nfc_profile_mifare_desc">For MIFARE / SOYAL access readers</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP Type 4A (06 0C / 20)</string>
+    <string name="nfc_profile_iso_dep_desc">Standard Android CTS Type 4A profile</string>
     <string name="menu_nfc_diagnostics">NFC diagnostics</string>
     <string name="menu_language">Language</string>
     <string name="language_settings_unavailable">Open system settings to change the app language.</string>

@@ -7,6 +7,7 @@ import android.os.Build;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 /** Phone-only overrides on the standard Android service. All calls run on the phone NFC queue. */
 final class CardSakSession {
@@ -18,12 +19,14 @@ final class CardSakSession {
 
     private final SharedPreferences journal;
     private final String firmware;
-    private final OemNfcController.EmulationProfile automatic;
+    private final Supplier<OemNfcController.EmulationProfile> selected;
     private final Port port;
 
     CardSakSession(Context context) {
         this(context.getSharedPreferences("card_sak_session", Context.MODE_PRIVATE), Build.FINGERPRINT,
-                OemNfcController.resolveProfile(Build.MANUFACTURER, false), new Port() {
+                () -> OemNfcController.applyProfileOverride(
+                        OemNfcController.resolveProfile(Build.MANUFACTURER, false),
+                        NfcProfileOverride.read(context)), new Port() {
                     public LegacyNfcDiagnostics.ProbeResult read() throws Exception {
                         return LegacyNfcDiagnostics.runReadOnlyProbe(context);
                     }
@@ -34,10 +37,11 @@ final class CardSakSession {
                 });
     }
 
-    CardSakSession(SharedPreferences journal, String firmware, OemNfcController.EmulationProfile automatic, Port port) {
+    CardSakSession(SharedPreferences journal, String firmware,
+            Supplier<OemNfcController.EmulationProfile> selected, Port port) {
         this.journal = journal;
         this.firmware = firmware;
-        this.automatic = automatic;
+        this.selected = selected;
         this.port = port;
     }
 
@@ -112,9 +116,11 @@ final class CardSakSession {
         if (original.get(0x85)[0] != 1 || !Arrays.equals(idle, new byte[]{8, 0, 0, 0})) {
             throw new IllegalStateException("Stop the active NFC-A profile before using a manual SAK.");
         }
+        // The card's SAK replaces only that field of the profile selected for all cards.
+        OemNfcController.EmulationProfile base = selected.get();
         OemNfcController.EmulationProfile profile = new OemNfcController.EmulationProfile(
-                automatic.name + " / manual SAK", automatic.bitFrameSdd, automatic.platformConfig,
-                card.sak.byteValue(), automatic.rats);
+                base.name + " / manual SAK", base.bitFrameSdd, base.platformConfig,
+                card.sak.byteValue(), base.rats);
         Map<Integer, byte[]> requested = new TreeMap<>(original);
         requested.put(0x30, new byte[]{profile.bitFrameSdd});
         requested.put(0x31, new byte[]{profile.platformConfig});

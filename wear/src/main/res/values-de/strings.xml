@@ -72,6 +72,10 @@
     <string name="controls">Zum Starten oder Stoppen auf eine Karte tippen. Zum Bearbeiten gedrückt halten. Für die Löschabfrage nach links wischen und nach der Vibration loslassen.</string>
     <string name="support_scope">Experimentell auf Uhren ab Android 15. Manche Uhren bitten bei der ersten Aktivierung pro Firmwareversion um Ihre Zustimmung. Lesegeräte bestätigten eine 4-Byte-UID über die Hersteller-API auf Samsung SM-L355F und Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Diagnose</string>
+    <string name="nfc_profile_button">Profil: %1$s</string>
+    <string name="nfc_profile_default">Standard</string>
+    <string name="nfc_profile_mifare">MIFARE-kompatibel (04 00 / 28)</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP Typ 4A (06 0C / 20)</string>
     <string name="prepare_report">Bericht erstellen</string>
     <string name="experimental_nfc">Experimentelles NFC</string>
     <string name="experimental_nfc_note">Andere Emulation testen? Die Kompatibilität mit dieser Firmware ist ungeprüft. Emula sichert die NFC-Einstellungen und stellt sie beim Stoppen wieder her. Falls das fehlschlägt, vor der Nutzung anderer NFC-Apps auf „NFC wiederherstellen“ tippen. Nach einem Firmwareupdate ist eine neue Zustimmung nötig.</string>

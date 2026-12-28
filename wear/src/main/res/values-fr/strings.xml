@@ -72,6 +72,10 @@
     <string name="controls">Touchez la carte pour démarrer ou arrêter. Maintenez pour modifier. Glissez à gauche et relâchez après la vibration pour afficher la demande de suppression.</string>
     <string name="support_scope">Fonction expérimentale sur les montres sous Android 15 ou ultérieur. Certaines montres demandent votre accord à la première activation de chaque version du micrologiciel. Des lecteurs ont confirmé un UID de 4 octets via l’API du fabricant sur Samsung SM-L355F et Pixel Watch 3 (luna).</string>
     <string name="diagnostics">Diagnostic</string>
+    <string name="nfc_profile_button">Profil : %1$s</string>
+    <string name="nfc_profile_default">Par défaut</string>
+    <string name="nfc_profile_mifare">Compatible MIFARE (04 00 / 28)</string>
+    <string name="nfc_profile_iso_dep">ISO-DEP Type 4A (06 0C / 20)</string>
     <string name="prepare_report">Créer le rapport</string>
     <string name="experimental_nfc">NFC expérimental</string>
     <string name="experimental_nfc_note">Essayer une autre méthode ? La compatibilité avec ce micrologiciel reste à vérifier. Emula enregistre les réglages NFC et les rétablit à l’arrêt. En cas d’échec, touchez « Rétablir le NFC » avant d’utiliser d’autres applications NFC. Une mise à jour du micrologiciel impose un nouvel accord.</string>
