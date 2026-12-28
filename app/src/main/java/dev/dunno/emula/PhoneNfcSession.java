@@ -1,6 +1,7 @@
 package dev.dunno.emula;
 
 import java.util.List;
+import java.util.UUID;
 
 /** Worker-owned phone session. Resolve IDs and toggle decisions only inside the shared queue. */
 final class PhoneNfcSession {
@@ -25,6 +26,12 @@ final class PhoneNfcSession {
         void forgetActive();
         boolean initialize() throws Exception;
         void change(SavedCard card, boolean confirmed) throws Exception;
+        default void checkLockCard(SavedCard card) throws Exception {
+            throw new Failure(Reason.UNSUPPORTED);
+        }
+        default void activateLockCard(SavedCard card) throws Exception {
+            throw new Failure(Reason.UNSUPPORTED);
+        }
         Reason preflight(SavedCard card);
         boolean recoveryPending();
         default boolean stopNeedsScreen() { return false; }
@@ -39,12 +46,88 @@ final class PhoneNfcSession {
     final Backend backend;
     final PhoneAutoStop autoStop;
     private boolean initialized;
+    // User opt-in lasts only for this process. Recovery snapshots remain durable.
+    private record AutoSession(SavedCard card, String id) {}
+    private volatile AutoSession automatic;
+
+    SavedCard lockCard() {
+        AutoSession current = automatic;
+        return current == null ? null : current.card();
+    }
+
+    String autoSessionId() {
+        AutoSession current = automatic;
+        return current == null ? null : current.id();
+    }
+
+    boolean stopAuto(String id) throws Exception {
+        // Check on the worker. The same card may have been armed again since notification delivery.
+        if (id == null || !id.equals(autoSessionId())) return false;
+        change(null, false);
+        return true;
+    }
+
+    void armLockCard(String id) throws Exception {
+        SavedCard card = selected(id);
+        if (card.sak != null) throw new Failure(Reason.SAK_UNAVAILABLE);
+        backend.checkLockCard(card);
+        automatic = null;
+        initialize();
+        if (!initialized) throw new Failure(Reason.DISABLED);
+        if (backend.activeId() != null) deactivateLockCard();
+        if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
+        automatic = new AutoSession(card, UUID.randomUUID().toString());
+    }
+
+    void syncLockCard(boolean locked) throws Exception {
+        SavedCard expected = lockCard();
+        if (expected == null) return;
+        try {
+            String active = backend.activeId();
+            if (active != null && !expected.id.equals(active)) throw new Failure(Reason.BUSY);
+            if (!locked) {
+                if (active != null || backend.recoveryPending()) {
+                    if (active == null) initialize();
+                    else deactivateLockCard();
+                    if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
+                }
+            } else if (active == null) {
+                if (backend.recoveryPending()) throw new Failure(Reason.BUSY);
+                SavedCard card = selected(expected.id);
+                if (!card.hasSameUid(expected.uid) || card.sak != null) throw new Failure(Reason.MISSING);
+                backend.activateLockCard(card);
+            }
+        } catch (Exception failure) {
+            automatic = null;
+            throw failure;
+        }
+    }
 
     PhoneNfcSession(Backend backend) { this(backend, null); }
 
     PhoneNfcSession(Backend backend, PhoneAutoStop.Scheduler scheduler) {
         this.backend = backend;
         autoStop = new PhoneAutoStop(scheduler);
+    }
+
+    private void deactivateLockCard() throws Exception {
+        try {
+            applyChange(null, false);
+        } catch (Exception failure) {
+            // An unverified restore has a durable snapshot but no trustworthy active UID.
+            if (backend.recoveryPending()) backend.forgetActive();
+            if (backend.activeId() == null) autoStop.cancel();
+            throw failure;
+        }
+    }
+
+    boolean retryRestore() throws Exception {
+        // A notification can outlive its session. Never stop a subsequently selected card.
+        if (automatic != null || backend.activeId() != null || !backend.recoveryPending()) return false;
+        if (!backend.canStopNow()) throw new Failure(Reason.FOREGROUND_REQUIRED);
+        initialize();
+        if (!initialized || backend.recoveryPending()) throw new Failure(Reason.BUSY);
+        return true;
     }
 
     void initialize() throws Exception {
@@ -68,6 +151,7 @@ final class PhoneNfcSession {
     }
 
     void adapterOff() {
+        automatic = null;
         initialized = false;
         autoStop.cancel();
         backend.forgetActive(); // Recovery snapshots remain intact until an explicit operation.
@@ -91,11 +175,18 @@ final class PhoneNfcSession {
         initialize();
         SavedCard card = selected(id);
         backend.remember(card);
-        applyChange(QuickCardPolicy.deactivate(card, backend.activeId()) ? null : card, false);
+        boolean stop = QuickCardPolicy.deactivate(card, backend.activeId());
+        if (stop && automatic != null) {
+            automatic = null;
+            deactivateLockCard();
+        } else manualChange(stop ? null : card, false);
     }
 
     void change(String id, boolean confirmed) throws Exception {
         SavedCard card = id == null ? null : selected(id);
+        boolean wasArmed = automatic != null;
+        if (id == null) automatic = null;
+        if (wasArmed && id == null && backend.activeId() == null && !backend.recoveryPending()) return;
         boolean restoring = needsInitialization();
         initialize();
         if (id == null && restoring && initialized
@@ -104,7 +195,19 @@ final class PhoneNfcSession {
             card = selected(id);
             backend.remember(card);
         }
-        applyChange(card, confirmed);
+        if (wasArmed && card == null) deactivateLockCard();
+        else manualChange(card, confirmed);
+    }
+
+    private void manualChange(SavedCard card, boolean confirmed) throws Exception {
+        try {
+            applyChange(card, confirmed);
+        } catch (Exception failure) {
+            // Unlock still owns the old pass if the switch failed before replacing it.
+            if (automatic != null && !automatic.card().id.equals(backend.activeId())) automatic = null;
+            throw failure;
+        }
+        automatic = null;
     }
 
     private void applyChange(SavedCard card, boolean confirmed) throws Exception {
@@ -146,7 +249,7 @@ final class PhoneNfcSession {
     }
 
     void beforeDelete(String id) throws Exception {
-        if (id.equals(backend.activeId())) applyChange(null, false);
+        if (id.equals(backend.activeId()) || (automatic != null && id.equals(automatic.card().id))) beforeReplace();
     }
 
     void beforeSave(String id, byte[] uid) throws Exception {
@@ -156,13 +259,13 @@ final class PhoneNfcSession {
     void beforeSave(String id, byte[] uid, Integer sak, boolean editSak) throws Exception {
         if (id == null) return;
         SavedCard current = selected(id);
-        if (id.equals(backend.activeId())
-                && (!current.hasSameUid(uid) || (editSak && !java.util.Objects.equals(current.sak, sak)))) {
-            applyChange(null, false);
+        if (!current.hasSameUid(uid) || (editSak && !java.util.Objects.equals(current.sak, sak))) {
+            beforeDelete(id);
         }
     }
 
     void beforeReplace() throws Exception {
-        if (backend.activeId() != null) applyChange(null, false);
+        if (automatic != null) change(null, false);
+        else if (backend.activeId() != null) applyChange(null, false);
     }
 }
