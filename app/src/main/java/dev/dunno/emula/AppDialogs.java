@@ -39,10 +39,10 @@ final class AppDialogs {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
-    private static GradientDrawable rounded(Activity activity, int color, int radius) {
+    static GradientDrawable rounded(Context context, int color, int radius) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
-        shape.setCornerRadius(dp(activity, radius));
+        shape.setCornerRadius(dp(context, radius));
         return shape;
     }
 
@@ -105,6 +105,10 @@ final class AppDialogs {
     static void fit(Activity activity, Dialog dialog, LinearLayout panel) {
         Window window = dialog.getWindow();
         if (window == null) return;
+        fitWindow(activity, window, panel);
+    }
+
+    static void fitWindow(Activity activity, Window window, LinearLayout panel) {
         WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
         Insets safe = metrics.getWindowInsets().getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -118,6 +122,7 @@ final class AppDialogs {
         WindowManager.LayoutParams params = window.getAttributes();
         params.width = width;
         params.height = panel.getMeasuredHeight();
+        params.gravity = Gravity.CENTER;
         params.dimAmount = 0.68f;
         window.setAttributes(params);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);

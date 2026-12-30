@@ -7,12 +7,20 @@ import android.app.Dialog;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Insets;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
+import android.service.quicksettings.TileService;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.List;
@@ -183,6 +191,9 @@ final class BackgroundNfcChecks {
             activeNotification.getNotification().actions[0].actionIntent.send();
             await(test, () -> backend.active == null && !runtime.isBusy() && !runtime.serviceRunning(),
                     "Notification stop and idle shutdown");
+
+            checkTileChooser(test, runtime, backend);
+            check(mainOpened.get() == 1, "The tile chooser must not launch MainActivity");
 
             CountDownLatch both = new CountDownLatch(2);
             AtomicReference<Throwable> rapidFailure = new AtomicReference<>();
@@ -405,6 +416,7 @@ final class BackgroundNfcChecks {
             backend.requiredWindow = null;
             settings.edit().remove(PhoneStopAlarm.SECONDS).apply();
             checkAutoStop(test, runtime, first);
+            checkEmptyTileChooser(test, runtime, prefs, mainOpened);
         } finally {
             PhoneNfcRuntime runtime = installed.get();
             if (runtime != null) {
@@ -430,6 +442,166 @@ final class BackgroundNfcChecks {
                 });
             }
             test.getUiAutomation().dropShellPermissionIdentity();
+        }
+    }
+
+    private static void checkTileChooser(Instrumentation test, PhoneNfcRuntime runtime, Backend backend)
+            throws Exception {
+        Context context = test.getTargetContext();
+        String original = QuickAccess.selectedTileCard(context);
+        int before = backend.writes;
+        try {
+            SavedCard first = backend.cards.get(0), second = backend.cards.get(1);
+            Intent preferences = new Intent(TileService.ACTION_QS_TILE_PREFERENCES)
+                    .setClass(context, CardTilePreferencesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            selectTileCard(test, preferences, second);
+            check(second.id.equals(QuickAccess.selectedTileCard(context)) && backend.writes == before,
+                    "Long press only saves the tile choice");
+
+            selectTileCard(test, CardTilePreferencesActivity.chooseIntent(context, true), first);
+            await(test, () -> first.id.equals(backend.active) && !runtime.isBusy(), "Activate from the chooser");
+            check(first.id.equals(QuickAccess.selectedTileCard(context)) && backend.writes == before + 1,
+                    "Choosing from an unset tile must save and activate exactly once");
+            job(test, runtime, true, state -> { state.change(null, false); return null; }, false);
+            await(test, () -> !runtime.serviceRunning(), "Stop the simulated tile activation");
+            checkTileChooserModes(test);
+        } finally {
+            context.getSharedPreferences(QuickAccess.PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("last_card", original).apply();
+        }
+    }
+
+    private static void selectTileCard(Instrumentation test, Intent intent, SavedCard card) throws Exception {
+        Activity chooser = test.startActivitySync(intent);
+        test.runOnMainSync(() -> {
+            WindowManager.LayoutParams params = chooser.getWindow().getAttributes();
+            check(params.gravity == Gravity.CENTER && params.y == 0,
+                    "Tile chooser window must stay centered without shifting to the top");
+            check((params.getFitInsetsTypes() & WindowInsets.Type.ime()) != 0,
+                    "Tile chooser window must fit IME insets");
+            WindowMetrics metrics = chooser.getWindowManager().getCurrentWindowMetrics();
+            Insets safe = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int maxHeight = Math.max(1, Math.min(metrics.getBounds().height() - safe.top - safe.bottom
+                    - AppDialogs.dp(chooser, 36), AppDialogs.dp(chooser, 720)));
+            check(params.height < maxHeight,
+                    "Two-card tile chooser must measure shorter than the maximum dialog height");
+            View root = chooser.getWindow().getDecorView();
+            EditText search = (EditText) find(root, view -> view instanceof EditText);
+            search.setText(card.name);
+            View row = find(root, view -> String.valueOf(view.getContentDescription()).startsWith(card.name + ","));
+            check(row != null && row.performClick(), "Select the matching card from the floating chooser");
+        });
+        await(test, chooser::isDestroyed, "Closing the tile chooser");
+    }
+
+    private static void checkTileChooserModes(Instrumentation test) throws Exception {
+        Context context = test.getTargetContext();
+        List<SavedCard> cards = CardStore.getCards(context);
+        Activity host = test.startActivitySync(new Intent(TileService.ACTION_QS_TILE_PREFERENCES)
+                .setClass(context, CardTilePreferencesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        AtomicReference<TileCardChooser.Content> contentRef = new AtomicReference<>();
+        AtomicReference<Dialog> dialogRef = new AtomicReference<>();
+        try {
+            test.runOnMainSync(() -> {
+                TileCardChooser.Content content = TileCardChooser.build(host, cards, cards.get(0).id,
+                        "", q -> {}, c -> {}, () -> {});
+                contentRef.set(content);
+                Dialog dialog = new Dialog(host);
+                dialogRef.set(dialog);
+                dialog.setContentView(content.panel());
+                dialog.show();
+            });
+            TileCardChooser.Content content = contentRef.get();
+            await(test, () -> content.panel().isAttachedToWindow() && content.search().isAttachedToWindow(),
+                    "Attach chooser content for mode checks");
+            test.runOnMainSync(() -> {
+                EditText input = (EditText) find(content.search(), view -> view instanceof EditText);
+                check(input != null && input.isAttachedToWindow(), "Search input must be attached");
+                AtomicInteger detachments = new AtomicInteger();
+                View.OnAttachStateChangeListener watch = new View.OnAttachStateChangeListener() {
+                    @Override public void onViewAttachedToWindow(View v) {}
+                    @Override public void onViewDetachedFromWindow(View v) { detachments.incrementAndGet(); }
+                };
+                content.search().addOnAttachStateChangeListener(watch);
+                input.addOnAttachStateChangeListener(watch);
+                try {
+                    TileCardChooser.LayoutMode[] modes = {
+                            TileCardChooser.LayoutMode.NORMAL,
+                            TileCardChooser.LayoutMode.SIDE_BY_SIDE_STACKED,
+                            TileCardChooser.LayoutMode.SIDE_BY_SIDE_INLINE,
+                            TileCardChooser.LayoutMode.COMPACT_STACKED,
+                            TileCardChooser.LayoutMode.NORMAL
+                    };
+                    for (TileCardChooser.LayoutMode mode : modes) {
+                        TileCardChooser.applyMode(host, content, mode);
+                        check(content.search().getParent() == content.searchRow(),
+                                "Search pill must stay inside searchRow in " + mode);
+                        check(content.search().indexOfChild(content.cancel()) == -1,
+                                "Cancel button must never be placed inside the search pill in " + mode);
+                        boolean compact = mode != TileCardChooser.LayoutMode.NORMAL;
+                        boolean sideBySide = mode == TileCardChooser.LayoutMode.SIDE_BY_SIDE_STACKED
+                                || mode == TileCardChooser.LayoutMode.SIDE_BY_SIDE_INLINE;
+                        check(content.title().getVisibility() == (compact ? View.GONE : View.VISIBLE),
+                                "Title visibility mismatch in " + mode);
+                        check(content.footer().getVisibility() == (compact ? View.GONE : View.VISIBLE),
+                                "Footer visibility mismatch in " + mode);
+                        check(content.body().getOrientation()
+                                == (sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL),
+                                "Body orientation mismatch in " + mode);
+                        View expectedParent = mode == TileCardChooser.LayoutMode.NORMAL ? content.footer()
+                                : mode == TileCardChooser.LayoutMode.SIDE_BY_SIDE_STACKED ? content.controls()
+                                : content.searchRow();
+                        check(content.cancel().getParent() == expectedParent,
+                                "Cancel parent mismatch in " + mode);
+                    }
+                    check(detachments.get() == 0,
+                            "Switching chooser layout modes must not detach search or its EditText");
+                } finally {
+                    content.search().removeOnAttachStateChangeListener(watch);
+                    input.removeOnAttachStateChangeListener(watch);
+                    dialogRef.get().dismiss();
+                }
+            });
+        } finally {
+            test.runOnMainSync(() -> {
+                if (dialogRef.get() != null && dialogRef.get().isShowing()) dialogRef.get().dismiss();
+                if (!host.isFinishing() && !host.isDestroyed()) host.finish();
+            });
+            await(test, host::isDestroyed, "Close chooser mode test host");
+        }
+    }
+
+    private static void checkEmptyTileChooser(Instrumentation test, PhoneNfcRuntime runtime,
+            SharedPreferences prefs, AtomicInteger mainOpened) throws Exception {
+        Context context = test.getTargetContext();
+        String savedCards = prefs.getString("cards", null);
+        int beforeOpen = mainOpened.get();
+        try {
+            test.runOnMainSync(() -> prefs.edit().remove("cards").commit());
+            context.startActivity(new Intent(TileService.ACTION_QS_TILE_PREFERENCES)
+                    .setClass(context, CardTilePreferencesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            await(test, () -> {
+                Activity current = runtime.pollingUi.attached();
+                if (!(current instanceof MainActivity)) return false;
+                View message = find(current.getWindow().getDecorView(),
+                        v -> v instanceof TextView text && text.getVisibility() == View.VISIBLE
+                                && context.getString(R.string.quick_add_card_first)
+                                        .contentEquals(text.getText()));
+                return message != null;
+            }, "Empty tile preferences must open MainActivity with the add-card prompt");
+            check(mainOpened.get() == beforeOpen + 1, "Open MainActivity once for empty tile preferences");
+        } finally {
+            Activity current = runtime.pollingUi.attached();
+            if (current instanceof MainActivity) {
+                test.runOnMainSync(current::finish);
+                await(test, () -> runtime.pollingUi.attached() == null, "Close empty-tile MainActivity");
+            }
+            test.runOnMainSync(() -> {
+                SharedPreferences.Editor edit = prefs.edit();
+                if (savedCards == null) edit.remove("cards"); else edit.putString("cards", savedCards);
+                edit.commit();
+            });
         }
     }
 

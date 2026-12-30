@@ -87,6 +87,9 @@ public final class CardTileService extends TileService {
                     + " duration_ms=" + (android.os.SystemClock.elapsedRealtime() - started));
             if (reason == PhoneNfcSession.Reason.BUSY) {
                 android.widget.Toast.makeText(this, R.string.background_busy, android.widget.Toast.LENGTH_SHORT).show();
+            } else if (reason == PhoneNfcSession.Reason.CHOOSE && !CardStore.getCards(this).isEmpty()) {
+                startActivityAndCollapse(QuickAccess.pending(this,
+                        CardTilePreferencesActivity.chooseIntent(this, true), 206));
             } else if (TimedCardActivity.useWindow(this, reason)) {
                 startActivityAndCollapse(QuickAccess.pending(this, TimedCardActivity.launch(this, null), 204));
             } else if (reason != null) {
