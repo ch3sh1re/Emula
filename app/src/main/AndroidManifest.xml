@@ -86,7 +86,12 @@
         <service android:name=".BackgroundNfcService" android:exported="false"
             android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
         <activity android:name=".CardTilePreferencesActivity"
-            android:exported="true" android:excludeFromRecents="true">
+            android:enableOnBackInvokedCallback="true"
+            android:launchMode="singleInstance"
+            android:exported="true" android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Emula.TilePreferences">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />
