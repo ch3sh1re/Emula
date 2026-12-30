@@ -8,6 +8,7 @@ final class CardPalette {
     static final int ACTIVE_OUTLINE = 0xFFDAF0FF;
     static final float WHITE_HUE = -2f;
     private static final int ON_WHITE = 0xFF0F172A;
+    private static final int WHITE_CARD_OUTLINE = 0xFF2062D4;
 
     static float defaultHue(int index) {
         return (268f + index * 137.50776f) % 360f;
@@ -22,7 +23,7 @@ final class CardPalette {
     }
 
     static int outlineColor(float hue) {
-        return hue == WHITE_HUE ? ON_WHITE : ACTIVE_OUTLINE;
+        return hue == WHITE_HUE ? WHITE_CARD_OUTLINE : ACTIVE_OUTLINE;
     }
 
     static GradientDrawable background(float hue, boolean active, int radius, int stroke) {

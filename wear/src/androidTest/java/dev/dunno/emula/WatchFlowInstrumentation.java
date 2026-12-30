@@ -9,6 +9,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.nfc.NfcAdapter;
 import android.os.Bundle;
 import android.os.LocaleList;
@@ -106,6 +107,12 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             checkColorTransfer(cards.get(0));
             runOnMainSync(() -> check(findCard(activity.getWindow().getDecorView()).getCurrentTextColor()
                     == CardPalette.textColor(CardPalette.WHITE_HUE), "White card uses a dark label"));
+            float outline = Color.luminance(CardPalette.outlineColor(CardPalette.WHITE_HUE)) + .05f;
+            for (int edge : CardPalette.gradientColors(CardPalette.WHITE_HUE, false)) {
+                check(outline / .05f >= 3 && (Color.luminance(edge) + .05f) / outline >= 3,
+                        "White card outline contrasts with both the black screen and the card");
+            }
+            feedbackChecks++;
             checks++;
             runOnMainSync(() -> findCard(activity.getWindow().getDecorView()).performLongClick());
             runOnMainSync(() -> editor(R.id.card_uid_input).setText("04112233445566778899"));
@@ -161,8 +168,8 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                 checkThresholdHaptic(130, 51);
                 checkThresholdHaptic(200, 51);
             });
-            checkCardList();
             checkStableCardToggle(id);
+            checkCardList();
             checkSessionLifecycle(id);
             checkDisableRaw();
             preflightError(id, WatchUiError.PERMISSION, R.string.error_permission, R.string.setup);
