@@ -7,9 +7,11 @@ import android.app.Dialog;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
+import android.service.quicksettings.TileService;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -183,6 +185,9 @@ final class BackgroundNfcChecks {
             activeNotification.getNotification().actions[0].actionIntent.send();
             await(test, () -> backend.active == null && !runtime.isBusy() && !runtime.serviceRunning(),
                     "Notification stop and idle shutdown");
+
+            checkTileChooser(test, runtime, backend);
+            check(mainOpened.get() == 1, "The tile chooser must not launch MainActivity");
 
             CountDownLatch both = new CountDownLatch(2);
             AtomicReference<Throwable> rapidFailure = new AtomicReference<>();
@@ -431,6 +436,43 @@ final class BackgroundNfcChecks {
             }
             test.getUiAutomation().dropShellPermissionIdentity();
         }
+    }
+
+    private static void checkTileChooser(Instrumentation test, PhoneNfcRuntime runtime, Backend backend)
+            throws Exception {
+        Context context = test.getTargetContext();
+        String original = QuickAccess.selectedTileCard(context);
+        int before = backend.writes;
+        try {
+            SavedCard first = backend.cards.get(0), second = backend.cards.get(1);
+            Intent preferences = new Intent(TileService.ACTION_QS_TILE_PREFERENCES)
+                    .setClass(context, CardTilePreferencesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            selectTileCard(test, preferences, second);
+            check(second.id.equals(QuickAccess.selectedTileCard(context)) && backend.writes == before,
+                    "Long press only saves the tile choice");
+
+            selectTileCard(test, CardTilePreferencesActivity.chooseIntent(context, true), first);
+            await(test, () -> first.id.equals(backend.active) && !runtime.isBusy(), "Activate from the chooser");
+            check(first.id.equals(QuickAccess.selectedTileCard(context)) && backend.writes == before + 1,
+                    "Choosing from an unset tile must save and activate exactly once");
+            job(test, runtime, true, state -> { state.change(null, false); return null; }, false);
+            await(test, () -> !runtime.serviceRunning(), "Stop the simulated tile activation");
+        } finally {
+            context.getSharedPreferences(QuickAccess.PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("last_card", original).apply();
+        }
+    }
+
+    private static void selectTileCard(Instrumentation test, Intent intent, SavedCard card) throws Exception {
+        Activity chooser = test.startActivitySync(intent);
+        test.runOnMainSync(() -> {
+            View root = chooser.getWindow().getDecorView();
+            EditText search = (EditText) find(root, view -> view instanceof EditText);
+            search.setText(card.name);
+            View row = find(root, view -> String.valueOf(view.getContentDescription()).startsWith(card.name + ","));
+            check(row != null && row.performClick(), "Select the matching card from the floating chooser");
+        });
+        await(test, chooser::isDestroyed, "Closing the tile chooser");
     }
 
     private static void checkForegroundRetry(Instrumentation test, PhoneNfcRuntime runtime,

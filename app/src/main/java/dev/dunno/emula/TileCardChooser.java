@@ -6,6 +6,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.Editable;
 import android.text.InputType;
@@ -34,7 +35,6 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /** Searchable card chooser dialog shared by MainActivity and the QS tile overlay. */
@@ -54,37 +54,29 @@ final class TileCardChooser {
                 card -> { dialog.dismiss(); selected.accept(card); },
                 () -> { cancelled.run(); dialog.dismiss(); });
         dialog.setOnCancelListener(d -> cancelled.run());
-        if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
+        Window window = dialog.getWindow();
+        if (window != null) window.setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                         | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         AppDialogs.show(activity, dialog, content.panel());
-        if (dialog.getWindow() != null) {
-            Runnable detach = fitSearchWindowToKeyboard(activity, dialog.getWindow(), dialog::isShowing,
-                    content.panel(), content.search(), content.cancel(), content.rows());
-            dialog.setOnDismissListener(d -> detach.run());
-        }
+        if (window != null) fitSearchWindowToKeyboard(activity, window, content);
         content.filter().run();
         return dialog;
     }
 
-    static Runnable attach(Activity activity, List<SavedCard> cards, String selectedId,
+    static void attach(Activity activity, List<SavedCard> cards, String selectedId,
             String query, Consumer<String> queryChanged,
             Consumer<SavedCard> selected, Runnable cancelled) {
         Content content = build(activity, cards, selectedId, query, queryChanged, selected, cancelled);
         activity.setContentView(content.panel());
         Window window = activity.getWindow();
-        if (window == null) {
-            content.filter().run();
-            return () -> {};
+        if (window != null) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            AppDialogs.fitWindow(activity, window, content.panel());
+            fitSearchWindowToKeyboard(activity, window, content);
         }
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        AppDialogs.fitWindow(activity, window, content.panel());
-        Runnable detach = fitSearchWindowToKeyboard(activity, window,
-                () -> !activity.isFinishing() && !activity.isDestroyed(),
-                content.panel(), content.search(), content.cancel(), content.rows());
         content.filter().run();
-        return detach;
     }
 
     private static Content build(Activity activity, List<SavedCard> cards, String selectedId,
@@ -114,16 +106,13 @@ final class TileCardChooser {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         searchParams.bottomMargin = AppDialogs.dp(activity, 12);
         panel.addView(search, panel.indexOfChild((View) list.getParent()), searchParams);
-        for (int i = 0; i < cards.size(); i++) {
-            SavedCard card = cards.get(i);
+        for (SavedCard card : cards) {
             boolean checked = card.id.equals(selectedId);
             String uidLabel = activity.getString(R.string.card_uid, Hex.bytes(card.uid));
             LinearLayout row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(AppDialogs.dp(activity, 16), AppDialogs.dp(activity, 14),
-                    AppDialogs.dp(activity, 12), AppDialogs.dp(activity, 14));
-            row.setMinimumHeight(AppDialogs.dp(activity, 82));
+            sizeRow(activity, row, false);
             row.setBackground(CardPalette.background(card.colorHue, checked,
                     AppDialogs.dp(activity, 22), AppDialogs.dp(activity, 3)));
             row.setForeground(new RippleDrawable(ColorStateList.valueOf(Color.argb(40, 255, 255, 255)),
@@ -172,10 +161,7 @@ final class TileCardChooser {
                     AppDialogs.dp(activity, 40), AppDialogs.dp(activity, 48));
             markParams.setMarginStart(AppDialogs.dp(activity, 8));
             row.addView(mark, markParams);
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) rowParams.topMargin = AppDialogs.dp(activity, 10);
-            list.addView(row, rowParams);
+            list.addView(row, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rows.add(row);
         }
         list.addView(empty);
@@ -183,6 +169,12 @@ final class TileCardChooser {
         panel.setFocusableInTouchMode(true);
         panel.requestFocus();
         return new Content(panel, search, cancel, rows, filter);
+    }
+
+    private static void sizeRow(Activity activity, View row, boolean compact) {
+        int vertical = AppDialogs.dp(activity, compact ? 4 : 14);
+        row.setPadding(AppDialogs.dp(activity, 16), vertical, AppDialogs.dp(activity, 12), vertical);
+        row.setMinimumHeight(AppDialogs.dp(activity, compact ? 56 : 82));
     }
 
     static EditText newSearchInput(Activity activity, String query) {
@@ -262,6 +254,12 @@ final class TileCardChooser {
         scroll.setClipToPadding(false);
         LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
+        // Keep the gap between visible results even if filtering hides the first card.
+        GradientDrawable gap = new GradientDrawable();
+        gap.setColor(Color.TRANSPARENT);
+        gap.setSize(1, AppDialogs.dp(activity, 10));
+        list.setDividerDrawable(gap);
+        list.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
         scroll.addView(list, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         panel.addView(scroll, new LinearLayout.LayoutParams(
@@ -281,8 +279,10 @@ final class TileCardChooser {
         return cancel;
     }
 
-    private static Runnable fitSearchWindowToKeyboard(Activity activity, Window window,
-            BooleanSupplier active, LinearLayout panel, LinearLayout search, Button cancel, List<View> rows) {
+    private static void fitSearchWindowToKeyboard(Activity activity, Window window, Content content) {
+        LinearLayout panel = content.panel();
+        LinearLayout search = content.search();
+        Button cancel = content.cancel();
         int originalHeight = window.getAttributes().height;
         View title = panel.getChildAt(0);
         LinearLayout footer = (LinearLayout) cancel.getParent();
@@ -290,7 +290,7 @@ final class TileCardChooser {
         View decor = window.getDecorView();
         // A fixed-height floating window can extend behind the IME despite ADJUST_RESIZE.
         ViewTreeObserver.OnGlobalLayoutListener listener = () -> {
-            if (!active.getAsBoolean()) return;
+            if (activity.isFinishing() || activity.isDestroyed()) return;
             WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
             WindowInsets insets = metrics.getWindowInsets();
             WindowInsets windowInsets = decor.getRootWindowInsets();
@@ -312,19 +312,17 @@ final class TileCardChooser {
                 wasCompact[0] = compact;
                 title.setVisibility(compact ? View.GONE : View.VISIBLE);
                 panel.setPadding(AppDialogs.dp(activity, compact ? 16 : 24),
-                        AppDialogs.dp(activity, compact ? 8 : 22),
+                        AppDialogs.dp(activity, compact ? 4 : 22),
                         AppDialogs.dp(activity, compact ? 16 : 24),
-                        AppDialogs.dp(activity, compact ? 8 : 12));
+                        AppDialogs.dp(activity, compact ? 4 : 12));
                 ((ViewGroup) cancel.getParent()).removeView(cancel);
                 (compact ? search : footer).addView(cancel, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, AppDialogs.dp(activity, 48)));
                 footer.setVisibility(compact ? View.GONE : View.VISIBLE);
                 LinearLayout.LayoutParams searchParams = (LinearLayout.LayoutParams) search.getLayoutParams();
-                searchParams.bottomMargin = AppDialogs.dp(activity, compact ? 8 : 12);
+                searchParams.bottomMargin = AppDialogs.dp(activity, compact ? 4 : 12);
                 search.setLayoutParams(searchParams);
-                for (View row : rows) row.setPadding(AppDialogs.dp(activity, 16),
-                        AppDialogs.dp(activity, compact ? 8 : 14),
-                        AppDialogs.dp(activity, 12), AppDialogs.dp(activity, compact ? 8 : 14));
+                for (View row : content.rows()) sizeRow(activity, row, compact);
             }
             WindowManager.LayoutParams params = window.getAttributes();
             int gravity = keyboard ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER;
@@ -336,10 +334,18 @@ final class TileCardChooser {
                 window.setAttributes(params);
             }
         };
-        decor.getViewTreeObserver().addOnGlobalLayoutListener(listener);
-        return () -> {
-            ViewTreeObserver observer = decor.getViewTreeObserver();
-            if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listener);
+        // The dialog owns its dismiss callback, and a reused tile window can replace just the panel.
+        View.OnAttachStateChangeListener binding = new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {
+                view.getViewTreeObserver().addOnGlobalLayoutListener(listener);
+            }
+
+            @Override public void onViewDetachedFromWindow(View view) {
+                ViewTreeObserver observer = view.getViewTreeObserver();
+                if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listener);
+            }
         };
+        panel.addOnAttachStateChangeListener(binding);
+        if (panel.isAttachedToWindow()) binding.onViewAttachedToWindow(panel);
     }
 }

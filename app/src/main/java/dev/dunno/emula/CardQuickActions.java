@@ -171,7 +171,9 @@ final class CardQuickActions {
                             onReady();
                         }
                     }, () -> pending = false);
-            chooser.setOnDismissListener(dialog -> chooser = null);
+            chooser.setOnDismissListener(dialog -> {
+                if (chooser == dialog) chooser = null;
+            });
         } else {
             pending = false;
             QuickAccess.used(activity, card);

@@ -23,7 +23,6 @@ public final class CardTilePreferencesActivity extends Activity {
     private boolean shown;
     private boolean resumed;
     private boolean unlocking;
-    private Runnable detachKeyboard;
     private ValueAnimator fadeIn;
 
     static Intent chooseIntent(Context context, boolean activate) {
@@ -52,7 +51,6 @@ public final class CardTilePreferencesActivity extends Activity {
         search = "";
         shown = false;
         cancelFadeIn();
-        detachKeyboard();
     }
 
     @Override protected void onResume() {
@@ -106,8 +104,7 @@ public final class CardTilePreferencesActivity extends Activity {
         }
         SavedCard current = QuickCardPolicy.tileCard(cards,
                 CardSession.getActiveCardId(), QuickAccess.tileCardId(this));
-        detachKeyboard();
-        detachKeyboard = TileCardChooser.attach(this, cards, current == null ? null : current.id,
+        TileCardChooser.attach(this, cards, current == null ? null : current.id,
                 search, value -> search = value, this::saveSelection, this::closeOverlay);
         shown = true;
         if (animate) playFadeIn();
@@ -188,16 +185,8 @@ public final class CardTilePreferencesActivity extends Activity {
         }
     }
 
-    private void detachKeyboard() {
-        if (detachKeyboard != null) {
-            detachKeyboard.run();
-            detachKeyboard = null;
-        }
-    }
-
     private void closeOverlay() {
         cancelFadeIn();
-        detachKeyboard();
         finishAndRemoveTask();
     }
 
@@ -208,7 +197,6 @@ public final class CardTilePreferencesActivity extends Activity {
 
     @Override protected void onDestroy() {
         cancelFadeIn();
-        detachKeyboard();
         super.onDestroy();
     }
 }
