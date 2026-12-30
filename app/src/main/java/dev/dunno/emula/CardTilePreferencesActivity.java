@@ -98,7 +98,7 @@ public final class CardTilePreferencesActivity extends Activity {
         if (shown || isFinishing() || isDestroyed()) return;
         List<SavedCard> cards = CardStore.getCards(this);
         if (cards.isEmpty()) {
-            Toast.makeText(this, R.string.quick_add_card_first, Toast.LENGTH_SHORT).show();
+            startActivity(QuickAccess.tileIntent(this, !shouldActivate()));
             closeOverlay();
             return;
         }

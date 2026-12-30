@@ -41,8 +41,42 @@ import java.util.function.Consumer;
 final class TileCardChooser {
     private TileCardChooser() {}
 
-    private record Content(LinearLayout panel, LinearLayout search, Button cancel,
-            List<View> rows, Runnable filter) {}
+    enum LayoutMode { NORMAL, COMPACT_STACKED, SIDE_BY_SIDE_STACKED, SIDE_BY_SIDE_INLINE }
+
+    record WindowLayout(LayoutMode mode, int width, int height) {}
+
+    record RowViews(LinearLayout container, TextView name, TextView uid, RadioButton mark) {}
+
+    record Content(LinearLayout panel, View title, LinearLayout body, LinearLayout controls,
+            LinearLayout searchRow, LinearLayout search, ScrollView scroll, LinearLayout list,
+            TextView empty, LinearLayout footer, Button cancel, List<RowViews> rows, Runnable filter) {}
+
+    static WindowLayout computeLayout(int boundsWidth, int boundsHeight,
+            int safeLeft, int safeTop, int safeRight, int safeBottom,
+            int originalWidth, int originalHeight,
+            boolean keyboardVisible, int keyboardBottom, float density) {
+        if (!keyboardVisible || keyboardBottom <= safeBottom) {
+            return new WindowLayout(LayoutMode.NORMAL, originalWidth, originalHeight);
+        }
+        int safeWidth = Math.max(1, boundsWidth - safeLeft - safeRight);
+        int rawAvailable = Math.max(1, boundsHeight - safeTop - keyboardBottom);
+        boolean compact = rawAvailable < Math.round(280 * density);
+        int verticalMargin = Math.round((compact ? 4 : 8) * density);
+        int available = Math.max(1, rawAvailable - verticalMargin);
+        int height = Math.min(originalHeight, available);
+        if (!compact) {
+            return new WindowLayout(LayoutMode.NORMAL, originalWidth, height);
+        }
+        if (safeWidth >= Math.round(500 * density)) {
+            int width = Math.max(originalWidth,
+                    Math.min(Math.max(1, safeWidth - Math.round(24 * density)), Math.round(760 * density)));
+            LayoutMode mode = height >= Math.round(112 * density)
+                    ? LayoutMode.SIDE_BY_SIDE_STACKED
+                    : LayoutMode.SIDE_BY_SIDE_INLINE;
+            return new WindowLayout(mode, width, height);
+        }
+        return new WindowLayout(LayoutMode.COMPACT_STACKED, originalWidth, height);
+    }
 
     static Dialog show(Activity activity, List<SavedCard> cards, String selectedId,
             String query, Consumer<String> queryChanged,
@@ -79,20 +113,33 @@ final class TileCardChooser {
         content.filter().run();
     }
 
-    private static Content build(Activity activity, List<SavedCard> cards, String selectedId,
+    static Content build(Activity activity, List<SavedCard> cards, String selectedId,
             String query, Consumer<String> queryChanged,
             Consumer<SavedCard> selected, Runnable cancelled) {
         LinearLayout panel = AppDialogs.panel(activity, R.string.quick_choose_card);
-        LinearLayout list = choiceDialogList(activity, panel);
+        View title = panel.getChildAt(0);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout controls = new LinearLayout(activity);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout searchRow = new LinearLayout(activity);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setClipToPadding(false);
+        LinearLayout list = choiceList(activity, scroll);
+
         EditText input = newSearchInput(activity, query);
-        List<View> rows = new ArrayList<>();
+        List<RowViews> rows = new ArrayList<>();
         TextView empty = searchEmptyMessage(activity);
         Runnable filter = () -> {
             CardSearch search = new CardSearch(input.getText().toString());
             int visible = 0;
             for (int i = 0; i < cards.size(); i++) {
                 boolean matches = search.matches(cards.get(i));
-                rows.get(i).setVisibility(matches ? View.VISIBLE : View.GONE);
+                rows.get(i).container().setVisibility(matches ? View.VISIBLE : View.GONE);
                 if (matches) visible++;
             }
             empty.setVisibility(visible == 0 ? View.VISIBLE : View.GONE);
@@ -100,19 +147,23 @@ final class TileCardChooser {
         LinearLayout search = searchField(activity, input, value -> {
             queryChanged.accept(value);
             filter.run();
-            ((ScrollView) list.getParent()).scrollTo(0, 0);
+            scroll.scrollTo(0, 0);
         });
-        LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
+        searchRow.addView(search, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        controls.addView(searchRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchParams.bottomMargin = AppDialogs.dp(activity, 12);
-        panel.addView(search, panel.indexOfChild((View) list.getParent()), searchParams);
+        controlsParams.bottomMargin = AppDialogs.dp(activity, 12);
+        body.addView(controls, controlsParams);
+
         for (SavedCard card : cards) {
             boolean checked = card.id.equals(selectedId);
             String uidLabel = activity.getString(R.string.card_uid, Hex.bytes(card.uid));
             LinearLayout row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            sizeRow(activity, row, false);
             row.setBackground(CardPalette.background(card.colorHue, checked,
                     AppDialogs.dp(activity, 22), AppDialogs.dp(activity, 3)));
             row.setForeground(new RippleDrawable(ColorStateList.valueOf(Color.argb(40, 255, 255, 255)),
@@ -161,20 +212,40 @@ final class TileCardChooser {
                     AppDialogs.dp(activity, 40), AppDialogs.dp(activity, 48));
             markParams.setMarginStart(AppDialogs.dp(activity, 8));
             row.addView(mark, markParams);
+
+            RowViews rowViews = new RowViews(row, name, uid, mark);
+            sizeRow(activity, rowViews, false);
             list.addView(row, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rows.add(row);
+            rows.add(rowViews);
         }
         list.addView(empty);
+        body.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        panel.addView(body, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         Button cancel = addChoiceCancel(activity, panel, cancelled);
+        LinearLayout footer = (LinearLayout) cancel.getParent();
         panel.setFocusableInTouchMode(true);
         panel.requestFocus();
-        return new Content(panel, search, cancel, rows, filter);
+        return new Content(panel, title, body, controls, searchRow, search, scroll, list, empty,
+                footer, cancel, rows, filter);
     }
 
-    private static void sizeRow(Activity activity, View row, boolean compact) {
-        int vertical = AppDialogs.dp(activity, compact ? 4 : 14);
-        row.setPadding(AppDialogs.dp(activity, 16), vertical, AppDialogs.dp(activity, 12), vertical);
-        row.setMinimumHeight(AppDialogs.dp(activity, compact ? 56 : 82));
+    private static void sizeRow(Activity activity, RowViews row, boolean compact) {
+        int vertical = AppDialogs.dp(activity, compact ? 6 : 14);
+        row.container().setPadding(AppDialogs.dp(activity, compact ? 14 : 16), vertical,
+                AppDialogs.dp(activity, compact ? 10 : 12), vertical);
+        row.container().setMinimumHeight(AppDialogs.dp(activity, compact ? 52 : 82));
+        row.name().setTextSize(compact ? 16f : 18f);
+        row.name().setMaxLines(compact ? 1 : 2);
+        row.uid().setPadding(0, AppDialogs.dp(activity, compact ? 2 : 6), 0, 0);
+        LinearLayout.LayoutParams markParams = (LinearLayout.LayoutParams) row.mark().getLayoutParams();
+        int markHeight = AppDialogs.dp(activity, compact ? 36 : 48);
+        if (markParams.height != markHeight) {
+            markParams.height = markHeight;
+            row.mark().setLayoutParams(markParams);
+        }
     }
 
     static EditText newSearchInput(Activity activity, String query) {
@@ -249,9 +320,7 @@ final class TileCardChooser {
         return empty;
     }
 
-    private static LinearLayout choiceDialogList(Activity activity, LinearLayout panel) {
-        ScrollView scroll = new ScrollView(activity);
-        scroll.setClipToPadding(false);
+    private static LinearLayout choiceList(Activity activity, ScrollView scroll) {
         LinearLayout list = new LinearLayout(activity);
         list.setOrientation(LinearLayout.VERTICAL);
         // Keep the gap between visible results even if filtering hides the first card.
@@ -262,8 +331,6 @@ final class TileCardChooser {
         list.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
         scroll.addView(list, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        panel.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         return list;
     }
 
@@ -279,70 +346,151 @@ final class TileCardChooser {
         return cancel;
     }
 
-    private static void fitSearchWindowToKeyboard(Activity activity, Window window, Content content) {
-        LinearLayout panel = content.panel();
-        LinearLayout search = content.search();
+    static void applyMode(Activity activity, Content content, LayoutMode mode) {
+        boolean compact = mode != LayoutMode.NORMAL;
+        boolean sideBySide = mode == LayoutMode.SIDE_BY_SIDE_STACKED
+                || mode == LayoutMode.SIDE_BY_SIDE_INLINE;
+        boolean inlineCancel = mode == LayoutMode.COMPACT_STACKED
+                || mode == LayoutMode.SIDE_BY_SIDE_INLINE;
+
+        content.title().setVisibility(compact ? View.GONE : View.VISIBLE);
+        if (sideBySide) {
+            content.panel().setPadding(AppDialogs.dp(activity, 14), AppDialogs.dp(activity, 6),
+                    AppDialogs.dp(activity, 14), AppDialogs.dp(activity, 6));
+        } else if (mode == LayoutMode.COMPACT_STACKED) {
+            content.panel().setPadding(AppDialogs.dp(activity, 16), AppDialogs.dp(activity, 6),
+                    AppDialogs.dp(activity, 16), AppDialogs.dp(activity, 6));
+        } else {
+            content.panel().setPadding(AppDialogs.dp(activity, 24), AppDialogs.dp(activity, 22),
+                    AppDialogs.dp(activity, 24), AppDialogs.dp(activity, 12));
+        }
+
+        content.body().setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        content.controls().setGravity(mode == LayoutMode.SIDE_BY_SIDE_INLINE
+                ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+        LinearLayout.LayoutParams controlsParams = sideBySide
+                ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        mode == LayoutMode.SIDE_BY_SIDE_INLINE ? 0.48f : 0.42f)
+                : new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        controlsParams.setMarginEnd(sideBySide ? AppDialogs.dp(activity, 12) : 0);
+        controlsParams.bottomMargin = sideBySide ? 0 : AppDialogs.dp(activity, compact ? 6 : 12);
+        content.controls().setLayoutParams(controlsParams);
+
+        LinearLayout.LayoutParams scrollParams = sideBySide
+                ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        mode == LayoutMode.SIDE_BY_SIDE_INLINE ? 0.52f : 0.58f)
+                : new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        content.scroll().setLayoutParams(scrollParams);
+
+        // Move only the unfocused Cancel button so the focused search EditText never detaches.
         Button cancel = content.cancel();
+        ViewGroup target = inlineCancel ? content.searchRow()
+                : sideBySide ? content.controls() : content.footer();
+        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, AppDialogs.dp(activity, 48));
+        if (mode == LayoutMode.SIDE_BY_SIDE_STACKED) {
+            cancelParams.gravity = Gravity.END;
+            cancelParams.topMargin = AppDialogs.dp(activity, 4);
+        } else if (inlineCancel) {
+            cancelParams.setMarginStart(AppDialogs.dp(activity, 4));
+        }
+        if (cancel.getParent() != target) {
+            if (cancel.getParent() instanceof ViewGroup oldParent) oldParent.removeView(cancel);
+            target.addView(cancel, cancelParams);
+        } else {
+            cancel.setLayoutParams(cancelParams);
+        }
+        content.footer().setVisibility(compact ? View.GONE : View.VISIBLE);
+
+        GradientDrawable gap = new GradientDrawable();
+        gap.setColor(Color.TRANSPARENT);
+        gap.setSize(1, AppDialogs.dp(activity, compact ? 8 : 10));
+        content.list().setDividerDrawable(gap);
+
+        int emptyVertical = AppDialogs.dp(activity, compact ? 12 : 32);
+        content.empty().setPadding(AppDialogs.dp(activity, 16), emptyVertical,
+                AppDialogs.dp(activity, 16), emptyVertical);
+        for (RowViews row : content.rows()) sizeRow(activity, row, compact);
+    }
+
+    private static boolean isImeVisible(WindowInsets insets) {
+        return insets != null && insets.isVisible(WindowInsets.Type.ime());
+    }
+
+    private static int imeBottom(WindowInsets insets) {
+        return insets == null ? 0 : insets.getInsets(WindowInsets.Type.ime()).bottom;
+    }
+
+    private static void fitSearchWindowToKeyboard(Activity activity, Window window, Content content) {
+        WindowManager.LayoutParams fit = window.getAttributes();
+        fit.setFitInsetsTypes(WindowInsets.Type.systemBars()
+                | WindowInsets.Type.displayCutout()
+                | WindowInsets.Type.ime());
+        window.setAttributes(fit);
+
+        int originalWidth = window.getAttributes().width;
         int originalHeight = window.getAttributes().height;
-        View title = panel.getChildAt(0);
-        LinearLayout footer = (LinearLayout) cancel.getParent();
-        boolean[] wasCompact = {false};
+        LayoutMode[] currentMode = {LayoutMode.NORMAL};
+        LinearLayout panel = content.panel();
         View decor = window.getDecorView();
-        // A fixed-height floating window can extend behind the IME despite ADJUST_RESIZE.
-        ViewTreeObserver.OnGlobalLayoutListener listener = () -> {
-            if (activity.isFinishing() || activity.isDestroyed()) return;
+
+        // Resize the floating window around the IME while keeping it centered.
+        Consumer<WindowInsets> update = latestInsets -> {
+            if (activity.isFinishing() || activity.isDestroyed() || !panel.isAttachedToWindow()) return;
             WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
-            WindowInsets insets = metrics.getWindowInsets();
+            WindowInsets metricInsets = metrics.getWindowInsets();
             WindowInsets windowInsets = decor.getRootWindowInsets();
             WindowInsets activityInsets = activity.getWindow().getDecorView().getRootWindowInsets();
-            boolean keyboard = insets.isVisible(WindowInsets.Type.ime())
-                    || (windowInsets != null && windowInsets.isVisible(WindowInsets.Type.ime()))
-                    || (activityInsets != null && activityInsets.isVisible(WindowInsets.Type.ime()));
-            Insets safe = insets.getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            boolean keyboard = isImeVisible(latestInsets)
+                    || isImeVisible(metricInsets)
+                    || isImeVisible(windowInsets)
+                    || isImeVisible(activityInsets);
             int keyboardBottom = Math.max(
-                    windowInsets == null ? 0 : windowInsets.getInsets(WindowInsets.Type.ime()).bottom,
-                    Math.max(insets.getInsets(WindowInsets.Type.ime()).bottom,
-                            activityInsets == null ? 0 : activityInsets.getInsets(WindowInsets.Type.ime()).bottom));
-            int available = metrics.getBounds().height() - safe.top - Math.max(safe.bottom, keyboardBottom)
-                    - AppDialogs.dp(activity, 8);
-            int height = keyboard ? Math.min(originalHeight, Math.max(1, available)) : originalHeight;
-            boolean compact = keyboard && available < AppDialogs.dp(activity, 300);
-            if (compact != wasCompact[0]) {
-                wasCompact[0] = compact;
-                title.setVisibility(compact ? View.GONE : View.VISIBLE);
-                panel.setPadding(AppDialogs.dp(activity, compact ? 16 : 24),
-                        AppDialogs.dp(activity, compact ? 4 : 22),
-                        AppDialogs.dp(activity, compact ? 16 : 24),
-                        AppDialogs.dp(activity, compact ? 4 : 12));
-                ((ViewGroup) cancel.getParent()).removeView(cancel);
-                (compact ? search : footer).addView(cancel, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, AppDialogs.dp(activity, 48)));
-                footer.setVisibility(compact ? View.GONE : View.VISIBLE);
-                LinearLayout.LayoutParams searchParams = (LinearLayout.LayoutParams) search.getLayoutParams();
-                searchParams.bottomMargin = AppDialogs.dp(activity, compact ? 4 : 12);
-                search.setLayoutParams(searchParams);
-                for (View row : content.rows()) sizeRow(activity, row, compact);
+                    Math.max(imeBottom(latestInsets), imeBottom(metricInsets)),
+                    Math.max(imeBottom(windowInsets), imeBottom(activityInsets)));
+            Insets safe = metricInsets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            WindowLayout layout = computeLayout(
+                    metrics.getBounds().width(), metrics.getBounds().height(),
+                    safe.left, safe.top, safe.right, safe.bottom,
+                    originalWidth, originalHeight,
+                    keyboard, keyboardBottom,
+                    activity.getResources().getDisplayMetrics().density);
+            if (layout.mode() != currentMode[0]) {
+                currentMode[0] = layout.mode();
+                applyMode(activity, content, layout.mode());
             }
             WindowManager.LayoutParams params = window.getAttributes();
-            int gravity = keyboard ? Gravity.TOP | Gravity.CENTER_HORIZONTAL : Gravity.CENTER;
-            int y = keyboard ? AppDialogs.dp(activity, 4) : 0;
-            if (params.height != height || params.gravity != gravity || params.y != y) {
-                params.height = height;
-                params.gravity = gravity;
-                params.y = y;
+            if (params.width != layout.width() || params.height != layout.height()
+                    || params.gravity != Gravity.CENTER || params.y != 0) {
+                params.width = layout.width();
+                params.height = layout.height();
+                params.gravity = Gravity.CENTER;
+                params.y = 0;
                 window.setAttributes(params);
             }
+        };
+
+        ViewTreeObserver.OnGlobalLayoutListener layoutListener = () -> update.accept(null);
+        View.OnApplyWindowInsetsListener insetsListener = (view, insets) -> {
+            WindowInsets applied = view.onApplyWindowInsets(insets);
+            update.accept(insets);
+            return applied;
         };
         // The dialog owns its dismiss callback, and a reused tile window can replace just the panel.
         View.OnAttachStateChangeListener binding = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) {
-                view.getViewTreeObserver().addOnGlobalLayoutListener(listener);
+                decor.setOnApplyWindowInsetsListener(insetsListener);
+                view.getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
+                decor.requestApplyInsets();
             }
 
             @Override public void onViewDetachedFromWindow(View view) {
+                decor.setOnApplyWindowInsetsListener(null);
                 ViewTreeObserver observer = view.getViewTreeObserver();
-                if (observer.isAlive()) observer.removeOnGlobalLayoutListener(listener);
+                if (observer.isAlive()) observer.removeOnGlobalLayoutListener(layoutListener);
             }
         };
         panel.addOnAttachStateChangeListener(binding);
