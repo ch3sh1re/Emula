@@ -23,7 +23,8 @@ final class WatchActivationPolicy {
             boolean rawApi, boolean pollingControl, boolean galaxyWatch7, boolean rawForced) {
         if (sdk < 35 || !watch) return null;
         if (galaxyWatch7 && rawApi && pollingControl) return WatchNfcSession.Path.WATCH_NFC_A;
-        if (rawForced && rawApi && pollingControl) return WatchNfcSession.Path.RAW;
+        // A tile cannot substitute OEM for an explicit Raw selection that needs the app.
+        if (rawForced && rawApi && !galaxyWatch7) return pollingControl ? WatchNfcSession.Path.RAW : null;
         if (oem) return WatchNfcSession.Path.OEM;
         return rawApi && pollingControl ? WatchNfcSession.Path.RAW : null;
     }

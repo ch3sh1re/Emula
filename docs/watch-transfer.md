@@ -2,7 +2,7 @@
 
 Pair the watch and phone in system settings. In Emula on the watch, tap the circular arrows (**Receive from phone** on older versions). On the phone choose **Send all cards to watch**, select the watch and allow Nearby devices on each device. Keep both apps open until the transfer finishes.
 
-New UIDs are added. Matching UIDs keep their watch names. Phone 1.0.40 and Wear 1.0.6 also copy colors, including colors for matching cards. With an older peer, names and UIDs still transfer. Edits and deletions on either device are local.
+New UIDs are added. Matching UIDs keep their watch names. Phone 1.0.40 and Wear 1.0.6 introduced color transfer. From Wear 1.0.11, colors you choose on the watch survive repeat transfers. Other cards keep receiving their colors from the phone. Older peers still transfer names and UIDs. Edits and deletions stay local.
 
 ## How the transfer works
 

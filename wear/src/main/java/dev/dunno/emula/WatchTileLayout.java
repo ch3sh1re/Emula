@@ -152,12 +152,12 @@ final class WatchTileLayout {
         Box.Builder cardFace = new Box.Builder().setWidth(dp(width)).setHeight(dp(64)).setModifiers(face)
                 .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(VERTICAL_ALIGN_CENTER)
                 .addContent(new Box.Builder().setWidth(dp(width - 28)).setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER)
-                        .addContent(text(name, 18, WHITE, 2)).build());
+                        .addContent(text(name, 18, CardPalette.textColor(hue), 2)).build());
         if (active && error.isEmpty()) {
             // The renderer draws a gradient brush as a fill. Give the outline its own
             // foreground layer, as WatchCardSwipe does, so it survives that drawing path.
             Modifiers outline = new Modifiers.Builder().setBackground(background(0x00000000, 28).build())
-                    .setBorder(new Border.Builder().setWidth(dp(2)).setColor(argb(CardPalette.ACTIVE_OUTLINE)).build())
+                    .setBorder(new Border.Builder().setWidth(dp(2)).setColor(argb(CardPalette.outlineColor(hue))).build())
                     .build();
             cardFace.addContent(new Box.Builder().setWidth(expand()).setHeight(expand()).setModifiers(outline).build());
         }

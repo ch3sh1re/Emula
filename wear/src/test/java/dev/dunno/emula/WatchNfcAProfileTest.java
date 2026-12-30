@@ -88,8 +88,36 @@ public class WatchNfcAProfileTest {
         String saved = c.profile(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG).snapshot();
         c.profile(RawOperationReport.Operation.ACTIVATE).apply(saved, UID, 0x28);
         assertArrayEquals(new byte[] {0x28}, c.values.get(0x32));
-        c.profile(RawOperationReport.Operation.DEACTIVATE).apply(saved, null);
+        c.profile(RawOperationReport.Operation.DEACTIVATE).apply(saved, null, 0x28);
         assertEquals(ORIGINAL, RawNciCodec.encodeConfiguration(c.values));
+    }
+
+    @Test public void manualSakRestoredAfterFailedReadButVerificationStillRequired() throws Exception {
+        Controller c = new Controller();
+        c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, UID, 0x08);
+        c.readFailure = new IllegalStateException("GET timeout");
+        assertThrows(IllegalStateException.class, () -> c.profile(
+                RawOperationReport.Operation.DEACTIVATE).apply(ORIGINAL, null, 0x08));
+        assertEquals(ORIGINAL, RawNciCodec.encodeConfiguration(c.values));
+        assertEquals("WATCH_NFC_A_RESTORE_UNVERIFIED", c.report.result);
+        assertFalse(c.paused);
+        c.readFailure = null;
+        c.sent = null;
+        c.profile(RawOperationReport.Operation.DEACTIVATE).apply(ORIGINAL, null, 0x08);
+        assertNull(c.sent);
+    }
+
+    @Test public void autoOrUnchangedSakNeverOverwritesAnExternalChange() throws Exception {
+        for (Integer sak : new Integer[]{null, 0x20}) {
+            Controller c = new Controller();
+            c.profile(RawOperationReport.Operation.ACTIVATE).apply(ORIGINAL, UID, sak);
+            c.values.put(0x32, new byte[]{8});
+            assertThrows(IllegalStateException.class, () -> c.profile(
+                    RawOperationReport.Operation.DEACTIVATE).apply(ORIGINAL, null, sak));
+            assertArrayEquals(new byte[]{8}, c.values.get(0x32));
+            assertArrayEquals(new byte[0], c.values.get(0x33));
+            assertFalse(c.paused);
+        }
     }
 
     @Test public void unchangedControlIsOmittedAndPollingResumesOnFailure() throws Exception {

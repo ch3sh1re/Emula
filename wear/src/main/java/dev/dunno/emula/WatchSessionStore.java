@@ -41,7 +41,8 @@ final class WatchSessionStore implements WatchNfcSession.Store {
                 preferences.getString("snapshot", ""),
                 preferences.getString("cardId", ""),
                 preferences.getBoolean("active", false),
-                preferences.getString("timerId", ""), preferences.getLong("stopAtElapsed", 0));
+                preferences.getString("timerId", ""), preferences.getLong("stopAtElapsed", 0),
+                preferences.contains("watchSak") ? preferences.getInt("watchSak", -1) : null);
     }
 
     @Override
@@ -50,7 +51,10 @@ final class WatchSessionStore implements WatchNfcSession.Store {
         if (!pending.active && !pending.timerId.isEmpty()) {
             WatchStopAlarm.schedule(context, pending.timerId, pending.stopAtElapsed);
         }
-        if (!preferences.edit().putBoolean("pending", true)
+        SharedPreferences.Editor edit = preferences.edit();
+        if (pending.watchSak == null) edit.remove("watchSak");
+        else edit.putInt("watchSak", pending.watchSak);
+        if (!edit.putBoolean("pending", true)
                 .putString("path", pending.path.name()).putString("firmware", pending.firmware)
                 .putString("snapshot", pending.snapshot).putString("cardId", pending.cardId)
                 .putBoolean("active", pending.active).putString("timerId", pending.timerId)

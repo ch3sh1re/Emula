@@ -1,5 +1,7 @@
 package dev.dunno.emula;
 
+import java.util.function.Consumer;
+
 /** Durable transaction boundary; no Android dependency, so failure ordering is unit tested. */
 final class WatchNfcSession {
     enum Path {
@@ -20,6 +22,8 @@ final class WatchNfcSession {
         final boolean active;
         final String timerId;
         final long stopAtElapsed;
+        // Only the Watch7 profile needs to distinguish an explicit SAK from Auto at Stop.
+        final Integer watchSak;
 
         Pending(Path path, String firmware, String snapshot, String cardId, boolean active) {
             this(path, firmware, snapshot, cardId, active, "", 0);
@@ -27,6 +31,11 @@ final class WatchNfcSession {
 
         Pending(Path path, String firmware, String snapshot, String cardId, boolean active,
                 String timerId, long stopAtElapsed) {
+            this(path, firmware, snapshot, cardId, active, timerId, stopAtElapsed, null);
+        }
+
+        Pending(Path path, String firmware, String snapshot, String cardId, boolean active,
+                String timerId, long stopAtElapsed, Integer watchSak) {
             this.path = path;
             this.firmware = firmware;
             this.snapshot = snapshot;
@@ -34,6 +43,7 @@ final class WatchNfcSession {
             this.active = active;
             this.timerId = timerId;
             this.stopAtElapsed = stopAtElapsed;
+            this.watchSak = path == Path.WATCH_NFC_A ? watchSak : null;
         }
 
         boolean isDue(String alarmId, long nowElapsed) {
@@ -88,25 +98,44 @@ final class WatchNfcSession {
         activate(cardId, uid, sak, path, rawConsent, "", 0);
     }
 
-    void activate(String cardId, byte[] uid, Integer sak, Path path, boolean rawConsent,
-            String timerId, long stopAtElapsed) throws Exception {
+    private void validate(byte[] uid, Integer sak, Path path, boolean rawConsent) {
         if (uid == null || !UidCodec.isSupportedLength(uid.length)) {
             throw new IllegalArgumentException("UID must contain 4, 7, or 10 bytes");
         }
         if (sak != null && !CardSak.INSTANCE.isByte(sak)) {
             throw new IllegalArgumentException("SAK must fit in one byte");
         }
-        if (store.load() != null) throw new IllegalStateException("Restore NFC first");
+        if (sak != null && path == Path.OEM) {
+            throw new WatchUiError.Condition(WatchUiError.SAK_REQUIRES_RAW,
+                    "This NFC mode cannot apply a custom SAK");
+        }
         if (path.requiresRawConsent() && !rawConsent) {
             throw new IllegalStateException("Allow raw on the current firmware first");
         }
         if (path == Path.WATCH_NFC_A && !WatchActivationPolicy.knownFirmware(firmware)) {
             throw new IllegalStateException("Cannot save recovery state for unknown firmware");
         }
+    }
+
+    void switchCard(String cardId, byte[] uid, Integer sak, Path path, boolean rawConsent) throws Exception {
+        validate(uid, sak, path, rawConsent);
+        restore();
+        activateValidated(cardId, uid, sak, path, "", 0);
+    }
+
+    void activate(String cardId, byte[] uid, Integer sak, Path path, boolean rawConsent,
+            String timerId, long stopAtElapsed) throws Exception {
+        validate(uid, sak, path, rawConsent);
+        activateValidated(cardId, uid, sak, path, timerId, stopAtElapsed);
+    }
+
+    private void activateValidated(String cardId, byte[] uid, Integer sak, Path path,
+            String timerId, long stopAtElapsed) throws Exception {
+        if (store.load() != null) throw new IllegalStateException("Restore NFC first");
         String snapshot = null;
         try {
             snapshot = path.isRaw() ? backend.snapshot(path) : "";
-            activateOnce(new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed),
+            activateOnce(new Pending(path, firmware, snapshot, cardId, false, timerId, stopAtElapsed, sak),
                     uid, sak, false);
         } catch (ProfileFailure failure) {
             // Either the initial GET failed or activateOnce verified rollback and cleared recovery.
@@ -135,7 +164,7 @@ final class WatchNfcSession {
             }
             backend.activate(pending.path, uid.clone(), sak, pending.snapshot);
             store.save(new Pending(pending.path, firmware, pending.snapshot, pending.cardId, true,
-                    pending.timerId, pending.stopAtElapsed));
+                    pending.timerId, pending.stopAtElapsed, pending.watchSak));
         } catch (Throwable failure) {
             boolean interrupted = Thread.interrupted();
             try {
@@ -173,9 +202,22 @@ final class WatchNfcSession {
         }
     }
 
+    // Called on the shared queue, so no tile or card change can race this check.
+    boolean stopIfCurrent(long expected, long revision, Consumer<Path> requireNfc) throws Exception {
+        if (expected < 0 || expected != revision) return false;
+        Pending current = store.load();
+        if (current == null || !current.active) return false;
+        requireNfc.accept(current.path);
+        restore(current);
+        return true;
+    }
+
     void restore() throws Exception {
         Pending pending = store.load();
-        if (pending == null) return; // Fresh installations never reset NFC on startup.
+        if (pending != null) restore(pending);
+    }
+
+    private void restore(Pending pending) throws Exception {
         if (!firmware.equals(pending.firmware)) {
             throw new IllegalStateException("Firmware changed; previous NFC snapshot retained, writes blocked");
         }

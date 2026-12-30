@@ -64,6 +64,20 @@
     <string name="error_generic">Надішліть звіт, щоб допомогти знайти причину.</string>
     <string name="open_nfc_settings">Налаштування NFC</string>
     <string name="settings">Налаштування</string>
+    <string name="card_size_compact">Розмір карток\nКомпактний</string>
+    <string name="card_size_large">Розмір карток\nВеликий</string>
+    <string name="current_color">Поточний колір</string>
+    <string-array name="card_colors">
+        <item>Червоний</item>
+        <item>Помаранчевий</item>
+        <item>Зелений</item>
+        <item>Синій</item>
+        <item>Індиго</item>
+        <item>Фіолетовий</item>
+        <item>Білий</item>
+    </string-array>
+    <string name="open_to_stop">Відкрийте Emula для вимкнення картки</string>
+    <string name="open_to_restore">Відкрийте Emula для відновлення NFC</string>
     <string name="language">Мова</string>
     <string name="system_language">Як у системі</string>
     <string name="setup">Дозвіл ADB</string>

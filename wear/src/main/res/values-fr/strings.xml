@@ -64,6 +64,20 @@
     <string name="error_generic">Envoyez un rapport pour faciliter l’analyse.</string>
     <string name="open_nfc_settings">Paramètres NFC</string>
     <string name="settings">Paramètres</string>
+    <string name="card_size_compact">Taille des cartes\nCompacte</string>
+    <string name="card_size_large">Taille des cartes\nGrande</string>
+    <string name="current_color">Couleur actuelle</string>
+    <string-array name="card_colors">
+        <item>Rouge</item>
+        <item>Orange</item>
+        <item>Vert</item>
+        <item>Bleu</item>
+        <item>Indigo</item>
+        <item>Violet</item>
+        <item>Blanc</item>
+    </string-array>
+    <string name="open_to_stop">Ouvrez Emula pour désactiver la carte</string>
+    <string name="open_to_restore">Ouvrez Emula pour rétablir le NFC</string>
     <string name="language">Langue</string>
     <string name="system_language">Langue du système</string>
     <string name="setup">Configurer</string>

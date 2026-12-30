@@ -139,14 +139,11 @@ public final class WatchCardTileService extends TileService {
         WatchNfcSession session = new WatchNfcSession(store, new WatchHardwareBackend(context, evidence),
                 Build.FINGERPRINT);
         try {
-            WatchNfcRuntime.requireNfc(context, NfcAdapter.getDefaultAdapter(context));
             if (tap.kind == WatchTileAction.Kind.STOP) {
-                if (pending.path.isRaw()
-                        && "UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context))) {
-                    throw new IllegalStateException(getString(R.string.tile_foreground));
-                }
+                WatchNfcRuntime.requireBackgroundStop(context, pending.path);
                 session.restore();
             } else {
+                WatchNfcRuntime.requireNfc(context, NfcAdapter.getDefaultAdapter(context));
                 KeyguardManager keyguard = getSystemService(KeyguardManager.class);
                 if (keyguard != null && keyguard.isDeviceLocked()) {
                     throw new IllegalStateException(getString(R.string.tile_unlock));
@@ -161,13 +158,16 @@ public final class WatchCardTileService extends TileService {
                 session.activate(card.id, card.uid, card.sak, path, consent, timerId, deadline);
             }
         } catch (Exception failure) {
-            problem = failure;
+            problem = failure instanceof WatchUiError.Condition condition
+                    && condition.kind == WatchUiError.SAK_REQUIRES_RAW
+                    ? new IllegalStateException(getString(R.string.card_sak_requires_raw), failure) : failure;
         }
-        WatchNfcRuntime.recordTileResult(this, "TILE " + tap.kind, evidence, problem);
-        if (problem == null) {
-            if (tap.kind == WatchTileAction.Kind.START) WatchNotification.showActive(context, card.name);
-            else WatchNotification.cancel(context);
+        if (tap.kind == WatchTileAction.Kind.STOP) {
+            WatchNfcRuntime.recordStopResult(this, "TILE STOP", evidence, problem);
+        } else {
+            WatchNfcRuntime.recordTileResult(this, "TILE START", evidence, problem);
         }
+        WatchNotification.sync(context);
         if (problem == null && !timerId.isEmpty()) {
             startAwaitingLayout = timerId;
         } else if (problem == null) {

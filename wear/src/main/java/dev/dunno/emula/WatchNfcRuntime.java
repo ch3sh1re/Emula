@@ -33,11 +33,22 @@ final class WatchNfcRuntime {
                 .edit().putBoolean("force_raw_mode", forced).apply();
     }
 
-    static boolean isRawAvailable(Context context) {
-        boolean watch7 = isGalaxyWatch7();
-        Context pollingContext = watch7 ? context.getApplicationContext() : context;
-        return LegacyNfcDiagnostics.isRawNciApiAvailable(context)
-                && !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(pollingContext));
+    static boolean canChooseRaw(Context context) {
+        return !isGalaxyWatch7() && LegacyNfcDiagnostics.isRawNciApiAvailable(context)
+                && !"UNAVAILABLE".equals(LegacyNfcController.pollingMethod(context))
+                && OemNfcController.inspectCapabilities(context).androidOemExtension;
+    }
+
+    static boolean canStopInBackground(Context context, WatchNfcSession.Path path) {
+        return !path.isRaw() || !"UNAVAILABLE".equals(
+                LegacyNfcController.pollingMethod(context.getApplicationContext()));
+    }
+
+    static void requireBackgroundStop(Context context, WatchNfcSession.Path path) {
+        if (!canStopInBackground(context, path)) {
+            throw new IllegalStateException(context.getString(R.string.open_to_stop));
+        }
+        requireNfc(context, NfcAdapter.getDefaultAdapter(context));
     }
 
     static WatchNfcSession.Path path(Context context) {
@@ -74,6 +85,14 @@ final class WatchNfcRuntime {
 
     static SharedPreferences tilePreferences(Context context) {
         return context.getSharedPreferences("watch_tile", Context.MODE_PRIVATE);
+    }
+
+    static void recordStopResult(Context context, String operation, StringBuilder evidence, Exception failure) {
+        if (failure != null) {
+            tilePreferences(context).edit().putLong("failedStopRevision",
+                    new WatchSessionStore(context).revision()).apply();
+        }
+        recordTileResult(context, operation, evidence, failure);
     }
 
     static void recordTileResult(Context context, String operation, StringBuilder evidence, Exception failure) {

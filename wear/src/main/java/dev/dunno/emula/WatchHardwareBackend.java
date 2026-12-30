@@ -133,7 +133,7 @@ final class WatchHardwareBackend implements WatchNfcSession.Backend {
                 : RawOperationReport.Operation.ROLLBACK_AFTER_ACTIVATION_FAILURE;
         if (pending.path == WatchNfcSession.Path.WATCH_NFC_A) {
             watchProfile(operation, profile -> {
-                profile.apply(pending.snapshot, null);
+                profile.apply(pending.snapshot, null, pending.watchSak);
                 return null;
             });
             return;

@@ -471,6 +471,70 @@ public class WatchNfcSessionTest {
         assertFalse(RawNfcDeviceCatalog.shouldUseDiscoveryTechnologyFallback(37, "samsung", "phone"));
     }
 
+    @Test public void staleStopCannotEndANewerActivationOfTheSameCard() throws Exception {
+        Fixture f = new Fixture();
+        WatchNfcSession session = f.session("fw1");
+        session.activate("card", UID, WatchNfcSession.Path.OEM, false, "tile", 5000);
+        f.events.clear();
+        assertFalse(session.stopIfCurrent(5, 7, path -> fail("stale")));
+        assertFalse(session.stopIfCurrent(-1, -1, path -> fail("missing revision")));
+        assertTrue(f.pending.active);
+        assertTrue(f.events.isEmpty());
+        assertTrue(session.stopIfCurrent(7, 7, path -> f.events.add("checked:" + path)));
+        assertEquals(List.of("checked:OEM", "restore:OEM", "clear"), f.events);
+        assertNull(f.pending);
+        assertFalse(session.stopIfCurrent(7, 7, path -> fail("already stopped")));
+    }
+
+    @Test public void unavailableBackgroundStopLeavesTheSnapshotForTheActivity() throws Exception {
+        Fixture f = new Fixture();
+        WatchNfcSession session = f.session("fw1");
+        session.activate("card", UID, WatchNfcSession.Path.RAW, true);
+        f.events.clear();
+        assertThrows(IllegalStateException.class, () -> session.stopIfCurrent(2, 2,
+                path -> { throw new IllegalStateException("foreground only"); }));
+        assertTrue(f.events.isEmpty());
+        assertEquals(f.snapshot, f.pending.snapshot);
+        session.restore();
+        assertNull(f.pending);
+    }
+
+    @Test public void incompatibleSakDoesNotStopThePreviousCardOrCreateRecovery() throws Exception {
+        Fixture f = new Fixture();
+        WatchNfcSession session = f.session("fw1");
+        WatchUiError.Condition failure = assertThrows(WatchUiError.Condition.class, () ->
+                session.activate("b", UID, 0x08, WatchNfcSession.Path.OEM, false, "tile", 5000));
+        assertEquals(WatchUiError.SAK_REQUIRES_RAW, failure.kind);
+        assertNull(f.pending);
+        assertTrue(f.events.isEmpty());
+        session.activate("a", UID, WatchNfcSession.Path.OEM, false);
+        f.events.clear();
+        assertThrows(WatchUiError.Condition.class, () ->
+                session.switchCard("b", UID, 0x08, WatchNfcSession.Path.OEM, false));
+        assertEquals("a", f.pending.cardId);
+        assertTrue(f.pending.active);
+        assertTrue(f.events.isEmpty());
+    }
+
+    @Test public void watchSakIsRetainedForStopAndFailedRollback() throws Exception {
+        for (boolean failure : new boolean[]{true, false}) {
+            Fixture f = new Fixture();
+            f.failActivate = f.failRestore = failure;
+            WatchNfcSession session = f.session("fw1");
+            if (failure) {
+                assertThrows(Exception.class, () -> session.activate("c", UID, 8,
+                        WatchNfcSession.Path.WATCH_NFC_A, false));
+            } else {
+                session.activate("c", UID, 8, WatchNfcSession.Path.WATCH_NFC_A, false);
+            }
+            assertEquals(Integer.valueOf(8), f.pending.watchSak);
+            assertEquals(!failure, f.pending.active);
+            f.failRestore = false;
+            f.session("fw1").restore();
+            assertNull(f.pending);
+        }
+    }
+
     @Test public void customSakIsPassedToBackend() throws Exception {
         Fixture f = new Fixture();
         f.session("fw1").activate("c", UID, 0x20, WatchNfcSession.Path.RAW, true);

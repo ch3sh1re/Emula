@@ -5,6 +5,8 @@ import android.app.Dialog;
 import android.app.Instrumentation;
 import android.app.LocaleConfig;
 import android.app.LocaleManager;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.nfc.NfcAdapter;
@@ -48,34 +50,99 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             launch();
             runOnMainSync(() -> click(getTargetContext().getString(R.string.add_card)));
             runOnMainSync(() -> {
-                check(countEditors(activity.getWindow().getDecorView()) == 2, "Compact name and UID inputs");
-                field("nameInput").setText("Office");
-                field("uidInput").setText("01020304");
+                check(editor(R.id.card_sak_input).getText().length() == 0, "New card uses Auto SAK");
+                editor(R.id.card_name_input).setText("Office");
+                EditText uid = editor(R.id.card_uid_input);
+                uid.setText("0a bb 12");
+                check(uid.getText().toString().equals("0A BB 12"), "UID accepts pasted pairs");
+                uid.setSelection(3);
+                uid.getText().delete(2, 3);
+                check(uid.getText().toString().equals("0B B1 2") && uid.getSelectionStart() == 1,
+                        "Backspace skips a separator and keeps the cursor by the previous digit");
+                uid.setText("01020304");
+                editor(R.id.card_sak_input).setText("af1");
+                check(editor(R.id.card_sak_input).getText().toString().equals("AF"), "Two uppercase hex digits");
                 click(getTargetContext().getString(R.string.save));
             });
             awaitIdle();
             List<SavedCard> cards = CardStore.getCards(getTargetContext());
             check(cards.size() == 1 && cards.get(0).uid.length == 4, "Manual card saved");
+            check(Integer.valueOf(0xAF).equals(cards.get(0).sak), "Manual SAK saved");
             String id = cards.get(0).id;
+            checkCardSizes();
             checks++;
             runOnMainSync(() -> findCard(activity.getWindow().getDecorView()).performLongClick());
             runOnMainSync(() -> {
-                field("nameInput").setText("Office updated");
-                field("uidInput").setText("04112233445566");
+                check(editor(R.id.card_sak_input).getText().toString().equals("AF"), "Manual SAK reopened");
+                editor(R.id.card_sak_input).setText("");
+                activity.findViewById(R.id.card_color).performClick();
+            });
+            capture("card-colors.png");
+            runOnMainSync(() -> {
+                Dialog colors = (Dialog) value("colorDialog");
+                ViewGroup wheel = colors.findViewById(android.R.id.content);
+                ViewGroup swatches = (ViewGroup) wheel.getChildAt(0);
+                check(swatches.getChildCount() == 8 && swatches.getChildAt(0).isSelected(),
+                        "Custom color stays selected alongside the seven preset colors");
+                for (int i = 0; i < swatches.getChildCount(); i++) {
+                    View swatch = swatches.getChildAt(i);
+                    android.graphics.Rect visible = new android.graphics.Rect();
+                    check(swatch.getContentDescription() != null && swatch.getGlobalVisibleRect(visible)
+                            && visible.width() == swatch.getWidth() && visible.height() == swatch.getHeight(),
+                            "Swatch " + i + " (" + swatch.getContentDescription() + ") at " + visible
+                                    + " should fit " + swatch.getWidth() + "×" + swatch.getHeight());
+                }
+                swatches.getChildAt(swatches.getChildCount() - 1).performClick();
+                editor(R.id.card_name_input).setText("Office updated");
+                editor(R.id.card_uid_input).setText("04112233445566");
                 click(getTargetContext().getString(R.string.save));
             });
             awaitIdle();
             cards = CardStore.getCards(getTargetContext());
             check(cards.size() == 1 && cards.get(0).id.equals(id) && cards.get(0).uid.length == 7,
                     "Edit preserves ID and supports seven bytes");
+            check(cards.get(0).sak == null && cards.get(0).colorHue == CardPalette.WHITE_HUE,
+                    "Blank SAK returns to Auto and the selected white color is saved");
+            checkColorTransfer(cards.get(0));
+            runOnMainSync(() -> check(findCard(activity.getWindow().getDecorView()).getCurrentTextColor()
+                    == CardPalette.textColor(CardPalette.WHITE_HUE), "White card uses a dark label"));
             checks++;
             runOnMainSync(() -> findCard(activity.getWindow().getDecorView()).performLongClick());
+            runOnMainSync(() -> editor(R.id.card_uid_input).setText("04112233445566778899"));
+            waitForIdleSync();
+            runOnMainSync(() -> ((View) value("scroll")).scrollTo(0, 0));
+            capture("card-editor.png");
             runOnMainSync(() -> {
-                field("uidInput").setText("04112233445566778899");
+                View scroll = (View) value("scroll");
+                View row = (View) editor(R.id.card_sak_input).getParent().getParent();
+                scroll.scrollTo(0, row.getTop() - (scroll.getHeight() - row.getHeight()) / 2
+                        + scroll.getPaddingTop());
+            });
+            capture("card-editor-color.png");
+            runOnMainSync(() -> {
+                EditText uid = editor(R.id.card_uid_input);
+                android.text.Layout layout = uid.getLayout();
+                uid.append("F");
+                check(uid.getText().toString().equals("04 11 22 33 44 55 66 77 88 99"),
+                        "Ten bytes fit and an extra digit is ignored");
+                for (int line = 1; line < layout.getLineCount(); line++) {
+                    check(layout.getLineStart(line) % 3 == 0, "UID wraps only between bytes");
+                }
+                check(layout.getLineEnd(layout.getLineCount() - 1) == uid.length()
+                                && layout.getHeight() <= uid.getHeight() - uid.getCompoundPaddingTop()
+                                - uid.getCompoundPaddingBottom(), "Ten-byte UID fits in the editor");
                 click(getTargetContext().getString(R.string.save));
             });
             awaitIdle();
             check(CardStore.getCards(getTargetContext()).get(0).uid.length == 10, "Ten-byte UID saved");
+            capture("card-ten-bytes.png");
+            runOnMainSync(() -> {
+                Button button = findCard(activity.getWindow().getDecorView());
+                android.text.Layout layout = button.getLayout();
+                int last = layout.getLineCount() - 1;
+                check(layout.getLineEnd(last) == button.getText().length() && layout.getEllipsisCount(last) == 0
+                        && button.getHeight() >= layout.getHeight(), "Full UID remains visible after wrapping");
+            });
             checks++;
             runOnMainSync(() -> activity.finish());
             waitForIdleSync();
@@ -96,6 +163,8 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             });
             checkCardList();
             checkStableCardToggle(id);
+            checkSessionLifecycle(id);
+            checkDisableRaw();
             preflightError(id, WatchUiError.PERMISSION, R.string.error_permission, R.string.setup);
             preflightError(id, WatchUiError.NFC_OFF, R.string.error_nfc_off, R.string.open_nfc_settings);
             runOnMainSync(() -> findCard(activity.getWindow().getDecorView()).performClick());
@@ -168,8 +237,11 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             awaitIdle();
             check(CardStore.getCards(getTargetContext()).isEmpty(), "Confirmed deletion removes the card");
             checks++;
-            result.putString("stream", "\nWatch manual CRUD checks: " + checks + "/6; failure UX checks: "
-                    + feedbackChecks + " passed. Optical swipe limit, fixed trash position, icon dimming, threshold haptic, active outline, Setup navigation and card colors passed. No NFC hardware requests.\n");
+            result.putString("stream", "\nWatch manual CRUD checks: " + checks + "/6. UI checks: "
+                    + feedbackChecks + " passed. Card sizes, long UIDs, SAK, colors, swipe, tile session and "
+                    + "notification state passed (notifications enabled = "
+                    + getTargetContext().getSystemService(NotificationManager.class).areNotificationsEnabled()
+                    + "). No NFC hardware requests.\n");
             resultCode = Activity.RESULT_OK;
         } catch (Throwable failure) {
             result.putString("stream", android.util.Log.getStackTraceString(failure));
@@ -253,11 +325,83 @@ public final class WatchFlowInstrumentation extends Instrumentation {
         });
     }
 
+    private void checkCardSizes() throws Exception {
+        Context context = getTargetContext();
+        SavedCard gym = CardStore.save(context, null, "Gym", new byte[]{17, 34, 51, 68});
+        SavedCard home = CardStore.save(context, null, "Home", new byte[]{33, 50, 67, 84});
+        runOnMainSync(() -> invoke("render", new Class<?>[0]));
+        capture("cards-compact.png");
+        runOnMainSync(() -> {
+            checkCardHeight(64);
+            click(context.getString(R.string.settings));
+        });
+        capture("card-settings.png");
+        runOnMainSync(() -> {
+            click(context.getString(R.string.card_size_compact));
+            click(context.getString(R.string.back));
+        });
+        capture("cards-large.png");
+        runOnMainSync(() -> {
+            checkCardHeight(104);
+            activity.finish();
+        });
+        waitForIdleSync();
+        launch();
+        runOnMainSync(() -> {
+            checkCardHeight(104);
+            click(context.getString(R.string.settings));
+            click(context.getString(R.string.card_size_large));
+            click(context.getString(R.string.back));
+        });
+        waitForIdleSync();
+        runOnMainSync(() -> checkCardHeight(64));
+        CardStore.delete(context, gym.id);
+        CardStore.delete(context, home.id);
+        runOnMainSync(() -> invoke("render", new Class<?>[0]));
+        waitForIdleSync();
+    }
+
+    private void checkCardHeight(int minimum) {
+        Button card = findCard(activity.getWindow().getDecorView());
+        int pixels = Math.round(minimum * activity.getResources().getDisplayMetrics().density);
+        check(card.getMinHeight() == pixels && card.getHeight() >= pixels,
+                "Card minimum " + minimum + " dp");
+        if (activity.getResources().getConfiguration().fontScale <= 1f) {
+            check(card.getHeight() == pixels, "Short label fits the selected size");
+        }
+        check((card.getGravity() & android.view.Gravity.CENTER) == android.view.Gravity.CENTER,
+                "Card stays centered in both sizes");
+    }
+
+    private void checkColorTransfer(SavedCard local) {
+        Context context = getTargetContext();
+        check(local.manualColor, "Choosing a color on the watch marks this card only");
+        byte[] other = {17, 34, 51, 68};
+        List<WatchCardPacket.Entry> batch = List.of(new WatchCardPacket.Entry("Phone", local.uid),
+                new WatchCardPacket.Entry("Second", other));
+        CardStore.appendReceived(context, batch);
+        CardStore.applyReceivedColors(context, batch, new float[]{30, 120});
+        List<SavedCard> cards = CardStore.getCards(context);
+        check(cards.size() == 2 && cards.get(0).colorHue == CardPalette.WHITE_HUE
+                        && cards.get(1).colorHue == 120f && !cards.get(1).manualColor,
+                "The local color wins and a new card takes its color from the phone");
+        CardStore.save(context, local, local.name, local.uid);
+        CardStore.appendReceived(context, batch);
+        CardStore.applyReceivedColors(context, batch, new float[]{0, 240});
+        cards = CardStore.getCards(context);
+        check(cards.size() == 2 && cards.get(0).manualColor && cards.get(0).colorHue == CardPalette.WHITE_HUE
+                        && cards.get(1).colorHue == 240f && !cards.get(1).manualColor,
+                "Retry updates only the unedited color, including after a watch edit");
+        CardStore.delete(context, cards.get(1).id);
+        feedbackChecks += 3;
+    }
+
     private void checkCardList() throws Exception {
         Context context = getTargetContext();
         android.content.SharedPreferences prefs = context.getSharedPreferences("office_cards", Context.MODE_PRIVATE);
         org.json.JSONArray legacy = new org.json.JSONArray(prefs.getString("cards", "[]"));
         legacy.getJSONObject(0).remove("colorHue");
+        legacy.getJSONObject(0).remove("manualColor");
         check(prefs.edit().putString("cards", legacy.toString()).commit(), "Legacy fixture saved");
         SavedCard first = CardStore.getCards(context).get(0);
         check(first.colorHue == CardPalette.defaultHue(0), "Legacy card keeps its original phone color");
@@ -377,6 +521,10 @@ public final class WatchFlowInstrumentation extends Instrumentation {
     private void checkStableCardToggle(String id) throws Exception {
         CountDownLatch finish = new CountDownLatch(1);
         WatchSessionStore store = (WatchSessionStore) value("store");
+        // Opening the Raw approval dialog finishes the job without activating anything.
+        runOnMainSync(() -> runCardJob(id, "START", () -> null));
+        awaitIdle();
+        checkNotification(null);
         View root = activity.getWindow().getDecorView();
         Button card = findCard(root);
         View add = findIcon(root, R.string.add_card);
@@ -425,8 +573,10 @@ public final class WatchFlowInstrumentation extends Instrumentation {
                     "Successful activation updates the existing card");
         });
         capture("card-active.png");
+        checkNotification(WatchStopAlarm.stopIntent(getTargetContext(), store.revision()));
         runOnMainSync(() -> runCardJob(id, "STOP", () -> { store.clear(); return R.string.restored; }));
         awaitIdle();
+        checkNotification(null);
         runOnMainSync(() -> {
             check(findCard(root) == card && !card.isSelected() && card.getStateDescription() == null
                             && value("scroll") == scroll && scroll.getScrollY() == initialY[0],
@@ -434,6 +584,95 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             scroll.scrollTo(0, 0);
             feedbackChecks += 6;
         });
+    }
+
+    private void checkNotification(PendingIntent action) throws Exception {
+        NotificationManager manager = getTargetContext().getSystemService(NotificationManager.class);
+        boolean visible = action != null && manager.areNotificationsEnabled();
+        long deadline = SystemClock.elapsedRealtime() + 3000;
+        do {
+            var notifications = manager.getActiveNotifications();
+            if (!visible && notifications.length == 0) return;
+            if (visible && notifications.length == 1) {
+                var actions = notifications[0].getNotification().actions;
+                if (actions != null && actions.length == 1 && action.equals(actions[0].actionIntent)) return;
+            }
+            Thread.sleep(25);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Notification does not match the saved session. Expected visible = " + visible);
+    }
+
+    private void checkSessionLifecycle(String id) throws Exception {
+        Context context = getTargetContext();
+        WatchSessionStore store = new WatchSessionStore(context);
+        String firmware = android.os.Build.FINGERPRINT;
+        WatchNfcRuntime.WORK.submit(() -> {
+            store.save(new WatchNfcSession.Pending(WatchNfcSession.Path.WATCH_NFC_A, firmware,
+                    "snapshot", id, false, "", 0, 8));
+            check(Integer.valueOf(8).equals(new WatchSessionStore(context).load().watchSak),
+                    "A manual SAK is durable before activation");
+            check(store.preferences.edit().remove("watchSak").commit() && store.load().watchSak == null,
+                    "A previous release's record retains Auto behavior");
+            store.clear();
+            store.save(new WatchNfcSession.Pending(WatchNfcSession.Path.OEM, firmware, "", id,
+                    true, "tile", SystemClock.elapsedRealtime() + 30_000));
+            WatchNotification.sync(context);
+        }).get(5, TimeUnit.SECONDS);
+        long revision = store.revision();
+        PendingIntent stop = WatchStopAlarm.stopIntent(context, revision);
+        check(!stop.equals(WatchStopAlarm.stopIntent(context, revision - 1)),
+                "The old Stop action is distinct even for the same card");
+        checkNotification(stop);
+        runOnMainSync(() -> {
+            callActivityOnPause(activity);
+            callActivityOnStop(activity);
+        });
+        WatchNfcRuntime.WORK.submit(() -> WatchStopAlarm.stopFromNotification(context,
+                Long.toString(revision - 1))).get(5, TimeUnit.SECONDS);
+        check(store.revision() == revision && store.load().timerId.equals("tile")
+                        && !WatchNfcRuntime.tilePreferences(context).contains("failedStopRevision"),
+                "Home and a stale notification preserve the tile timer");
+        runOnMainSync(() -> {
+            callActivityOnRestart(activity);
+            callActivityOnStart(activity);
+            callActivityOnResume(activity);
+            ((android.window.OnBackInvokedCallback) value("backCallback")).onBackInvoked();
+            check(activity.isFinishing(), "Back leaves a session started from the tile running");
+        });
+        waitForIdleSync();
+        WatchNfcRuntime.WORK.submit(() -> {
+            check(store.revision() == revision && store.load().active, "Destroy preserves the tile session");
+            // This emulator has no adapter. A current Stop must leave a retryable session.
+            WatchStopAlarm.stopFromNotification(context, Long.toString(revision));
+            check(store.load().active && WatchNfcRuntime.tilePreferences(context)
+                    .getLong("failedStopRevision", -1) == revision, "Background failure retains recovery");
+        }).get(5, TimeUnit.SECONDS);
+        checkNotification(PendingIntent.getActivity(context, 0,
+                new Intent(context, WatchActivity.class), PendingIntent.FLAG_IMMUTABLE));
+        WatchNfcRuntime.WORK.submit(() -> {
+            store.clear();
+            WatchNotification.sync(context);
+            WatchNfcRuntime.tilePreferences(context).edit().clear().apply();
+        }).get(5, TimeUnit.SECONDS);
+        checkNotification(null);
+        feedbackChecks += 7;
+        launch();
+    }
+
+    private void checkDisableRaw() throws Exception {
+        Context context = getTargetContext();
+        context.getSharedPreferences("watch_experiments", Context.MODE_PRIVATE).edit()
+                .putString("rawFirmware", android.os.Build.FINGERPRINT).apply();
+        WatchNfcRuntime.setRawModeForced(context, true);
+        runOnMainSync(() -> {
+            click(context.getString(R.string.settings));
+            click(context.getString(R.string.disable_experimental));
+        });
+        awaitIdle();
+        check(!WatchNfcRuntime.hasRawConsent(context) && !WatchNfcRuntime.isRawModeForced(context),
+                "Revoking consent also clears the manual Raw preference");
+        runOnMainSync(() -> click(context.getString(R.string.back)));
+        feedbackChecks++;
     }
 
     private void runCardJob(String id, String operation, java.util.concurrent.Callable<Integer> work) {
@@ -595,12 +834,10 @@ public final class WatchFlowInstrumentation extends Instrumentation {
         throw new AssertionError("Watch operation did not finish");
     }
 
-    private EditText field(String name) {
-        try {
-            Field value = WatchActivity.class.getDeclaredField(name);
-            value.setAccessible(true);
-            return (EditText) value.get(activity);
-        } catch (Exception failure) { throw new AssertionError(failure); }
+    private EditText editor(int id) {
+        EditText editor = activity.findViewById(id);
+        check(editor != null, "Missing editor field " + id);
+        return editor;
     }
 
     private void checkLanguageOption(View root, String label, boolean selected) {
@@ -639,16 +876,6 @@ public final class WatchFlowInstrumentation extends Instrumentation {
             }
         }
         return null;
-    }
-
-    private static int countEditors(View view) {
-        if (view instanceof EditText) return 1;
-        int count = 0;
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) count += countEditors(group.getChildAt(i));
-        }
-        return count;
     }
 
     private static TextView findText(View view, String label) {

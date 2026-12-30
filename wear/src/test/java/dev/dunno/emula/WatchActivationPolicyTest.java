@@ -10,6 +10,7 @@ public class WatchActivationPolicyTest {
             assertTrue(WatchActivationPolicy.cataloguedWatch7("Samsung", model));
         }
         assertFalse(WatchActivationPolicy.cataloguedWatch7("Samsung", "SM-L355F"));
+        assertFalse(WatchActivationPolicy.cataloguedWatch7("Samsung", "SM-L715F"));
         assertFalse(WatchActivationPolicy.cataloguedWatch7("Samsung", "SM-L3100"));
         assertFalse(WatchActivationPolicy.cataloguedWatch7("Google", "SM-L310"));
     }
@@ -95,6 +96,12 @@ public class WatchActivationPolicyTest {
     @Test public void forcedRawModeSelectsRawPathWhenRawApiIsAvailable() {
         assertEquals(WatchNfcSession.Path.RAW, WatchActivationPolicy.select(36, true, true, true, true, false, true));
         assertEquals(WatchNfcSession.Path.WATCH_NFC_A, WatchActivationPolicy.select(36, true, true, true, true, true, true));
+    }
+
+    @Test public void foregroundOnlyRawSelectionDoesNotSilentlySwitchToOemOnTheTile() {
+        assertNull(WatchActivationPolicy.select(36, true, true, true, false, false, true));
+        assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(36, true, true, true, false, false, false));
+        assertEquals(WatchNfcSession.Path.OEM, WatchActivationPolicy.select(36, true, true, true, false, true, true));
     }
 
     @Test public void unknownWatchesCanUseRawFromAndroid15WithoutAnOemApi() {

@@ -67,6 +67,20 @@
     <string name="error_generic">Send a report to help investigate.</string>
     <string name="open_nfc_settings">Open NFC settings</string>
     <string name="settings">Settings</string>
+    <string name="card_size_compact">Card size\nCompact</string>
+    <string name="card_size_large">Card size\nLarge</string>
+    <string name="current_color">Current color</string>
+    <string-array name="card_colors">
+        <item>Red</item>
+        <item>Orange</item>
+        <item>Green</item>
+        <item>Blue</item>
+        <item>Indigo</item>
+        <item>Purple</item>
+        <item>White</item>
+    </string-array>
+    <string name="open_to_stop">Open Emula to stop the card</string>
+    <string name="open_to_restore">Open Emula to restore NFC</string>
     <string name="language">Language</string>
     <string name="system_language">System default</string>
     <string name="setup">Setup</string>
