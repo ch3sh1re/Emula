@@ -75,8 +75,8 @@ android {
         applicationId = "dev.dunno.emula"
         minSdk = 35
         targetSdk = 36
-        versionCode = 10011
-        versionName = "1.0.10-wear"
+        versionCode = 10012
+        versionName = "1.0.11-wear"
         testInstrumentationRunner = "dev.dunno.emula.WatchFlowInstrumentation"
         buildConfigField("boolean", "MOTOROLA_ST_EXPERIMENT", "false")
         buildConfigField("boolean", "MOTOROLA_ST_RAW_COMPATIBILITY", "false")
