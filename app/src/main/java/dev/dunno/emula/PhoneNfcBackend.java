@@ -333,13 +333,48 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     @Override public void change(SavedCard card, boolean confirmed) throws Exception {
+        change(card, confirmed, false);
+    }
+
+    static boolean supportsLockCard() {
+        return OnePlusVendorNfcController.supportsLockCard();
+    }
+
+    static void reconcileFailedOemChange(OemOperationReport report) {
+        if (report == null) return;
+        // A rejected switch can leave the Auto card live. Only a verified rollback ended it.
+        boolean restoredAuto = report.path == OemOperationReport.Path.ONEPLUS_VENDOR_HCE
+                && Boolean.TRUE.equals(report.rollbackSucceeded)
+                && "RESTORED_VERIFIED".equals(report.snapshotState);
+        if (report.endedAndroidProfile() || restoredAuto) CardSession.clearActiveCard();
+    }
+
+    @Override public void checkLockCard(SavedCard card) throws Exception {
+        requireReady();
+        if (!supportsLockCard() || card.sak != null || settings.getBoolean("force_raw_mode", false)) {
+            throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UNSUPPORTED);
+        }
+        OnePlusVendorNfcController.resolveApi(context, null);
+    }
+
+    @Override public void activateLockCard(SavedCard card) throws Exception {
+        checkLockCard(card);
+        change(card, false, true);
+    }
+
+    private void change(SavedCard card, boolean confirmed, boolean vendorOnly) throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
         PhoneActivationEvidence.Attempt attempt = new PhoneActivationEvidence.Attempt();
         boolean completed = false;
         try {
             OppoRetry offer = pendingOppoRetry;
             pendingOppoRetry = null;
-            if (confirmed && offer != null && card != null) {
+            if (vendorOnly) {
+                // A lock session always needs the vendor snapshot. Manual routing may prefer Android.
+                if (activeId() != null || recoveryPending()) throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.BUSY);
+                OemNfcController.activateLockCard(context, card.uid);
+                CardSession.setActiveCardId(card.id);
+            } else if (confirmed && offer != null && card != null) {
                 // Consume only the rejection which opened this consent prompt. Never repeat the setter.
                 requireReady();
                 retryOppoUid(card, offer, true);
@@ -521,7 +556,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         } catch (Throwable error) {
             OemOperationReport report = OemNfcController.getLastOperationReport();
             OemOperationReport st = report == null ? null : report.stAttempt == null ? report : report.stAttempt;
-            if (report != null && report.endedAndroidProfile()) CardSession.clearActiveCard();
+            reconcileFailedOemChange(report);
             if (st != null && st.path == OemOperationReport.Path.ST_VENDOR_HCE) CardSession.clearActiveCard();
             if (st != null && (st.path == OemOperationReport.Path.MOTOROLA_ST_VENDOR_HCE
                     || st.path == OemOperationReport.Path.HONOR_ST_VENDOR_HCE)

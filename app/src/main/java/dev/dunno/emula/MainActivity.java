@@ -113,6 +113,7 @@ public final class MainActivity extends Activity {
     private static final int MENU_LANGUAGE = 14;
     private static final int MENU_FORGET_UID_RETRY = 15;
     private static final int MENU_NFC_PROFILE = 16;
+    private static final int MENU_LOCK_CARD = 17;
     private static final long NFC_PROGRESS_STATUS_DELAY_MILLIS = 300;
     private static final long PERMISSION_CHECK_INTERVAL_MILLIS = 1_000;
     private static final long SNACKBAR_DURATION_MILLIS = 2_600;
@@ -227,9 +228,10 @@ public final class MainActivity extends Activity {
                         && getWindow().getDecorView().hasWindowFocus();
             }
             @Override public void toggle(SavedCard card) { toggleCard(card); }
-            @Override public void stopUidRetry(String id) {
+            @Override public void restoreNfc(String uidRetryId) {
                 runNfcWork(true, getString(R.string.progress_restore_standard_nfc),
-                        state -> state.stopUidRetry(id), (stopped, failure) -> {
+                        state -> uidRetryId == null ? state.retryRestore() : state.stopUidRetry(uidRetryId),
+                        (stopped, failure) -> {
                             if (failure != null) showNfcFailure(failure, true);
                             else if (Boolean.TRUE.equals(stopped)) {
                                 showIdleStatus();
@@ -254,22 +256,39 @@ public final class MainActivity extends Activity {
                 || permissionDialog != null || nfcConsentDialog != null
                 || cardTransfer.hasPendingImport()));
         busy = nfc.isBusy();
-        if (!nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
+        boolean diagnostics = isNotificationDiagnostics(getIntent());
+        // A foreground retry owns the restore once the Activity has focus.
+        if (!diagnostics && !quickActions.isRestoreRequest(getIntent())
+                && !nfc.session.needsForegroundBootCheck()) restoreDefaultsAtSessionStart();
 
         if (savedInstanceState != null
                 && savedInstanceState.getBoolean(STATE_EDITOR_OPEN, false)) {
             restoreCardEditor(savedInstanceState);
         }
-        if (savedInstanceState == null && !quickActions.handle(getIntent())) {
+        if (diagnostics) {
+            openNotificationDiagnostics();
+        } else if (savedInstanceState == null && !quickActions.handle(getIntent())) {
             cardTransfer.handleIntent(getIntent());
         }
+    }
+
+    private boolean isNotificationDiagnostics(Intent intent) {
+        return intent != null && QuickAccess.action(this, "NFC_DIAGNOSTICS").equals(intent.getAction())
+                && QuickAccess.trusted(this, intent);
+    }
+
+    private void openNotificationDiagnostics() {
+        setIntent(new Intent(this, MainActivity.class));
+        showNfcDiagnostics();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (quickActions.matches(intent) && cardTransfer.hasPendingImport()) {
+        if (isNotificationDiagnostics(intent)) {
+            openNotificationDiagnostics();
+        } else if (quickActions.matches(intent) && cardTransfer.hasPendingImport()) {
             showSnackbar(R.string.quick_finish_import);
         } else if (!quickActions.handle(intent)) {
             if (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_VIEW.equals(intent.getAction())) {
@@ -291,6 +310,8 @@ public final class MainActivity extends Activity {
         autoStopButton.refresh();
         resumed = true;
         nfc.resumeUi(this);
+        // A notification can pause and resume the same window without a focus change.
+        if (hasWindowFocus() && !nfc.pollingUi.hasFocus()) nfc.focusUi(this, true);
         if (nfc.session.needsForegroundBootCheck()) {
             nfc.checkForegroundBootRecord((ignored, failure) -> {
                 if (!resumed || isFinishing() || isDestroyed()) return;
@@ -374,6 +395,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 703 && nfc != null) nfc.refresh();
         if (watchCardSender != null) watchCardSender.permissionResult(requestCode, grantResults);
         if (watchReportReceiver != null) watchReportReceiver.permissionResult(requestCode, grantResults);
     }
@@ -1035,8 +1057,9 @@ public final class MainActivity extends Activity {
         top.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
-        if (active) {
-            TextView badge = activeBadge(this, nfc.session.autoStop.pending());
+        if (active || isLockCard(card)) {
+            TextView badge = active ? activeBadge(this, nfc.session.autoStop.pending()) : new TextView(this);
+            if (!active) badge.setText(R.string.lock_badge);
             badge.setTextColor(Color.WHITE);
             badge.setTextSize(10);
             badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -1066,6 +1089,28 @@ public final class MainActivity extends Activity {
         return panel;
     }
 
+    private boolean isLockCard(SavedCard card) {
+        SavedCard automatic = nfc.session.lockCard();
+        return automatic != null && automatic.id.equals(card.id);
+    }
+
+    private void toggleLockCard(SavedCard card) {
+        boolean stop = isLockCard(card);
+        runNfcWork(true, getString(R.string.background_working), state -> {
+            if (stop) state.change(null, false);
+            else state.armLockCard(card.id);
+            return null;
+        }, (ignored, failure) -> {
+            if (failure != null) showNfcFailure(failure, stop);
+            else {
+                showIdleStatus();
+                showSnackbar(stop ? getString(R.string.standard_nfc_restored)
+                        : getString(R.string.lock_waiting, card.name));
+                requestNotificationPermissionIfNeeded();
+            }
+        });
+    }
+
     static TextView activeBadge(Context context, PhoneAutoStop.Alarm alarm) {
         if (alarm == null || alarm.atElapsed() <= SystemClock.elapsedRealtime()) {
             TextView badge = new TextView(context);
@@ -1088,6 +1133,10 @@ public final class MainActivity extends Activity {
 
     private void toggleCard(SavedCard card) {
         if (busy || readerMode) return;
+        if (isLockCard(card)) {
+            toggleLockCard(card);
+            return;
+        }
         if (QuickCardPolicy.deactivate(card, CardSession.getActiveCardId())) {
             setActiveCard(null, null, getString(R.string.progress_restore_standard_nfc));
         } else {
@@ -1099,6 +1148,11 @@ public final class MainActivity extends Activity {
         if (busy || readerMode) return;
         PopupMenu popup = new PopupMenu(this, anchor);
         popup.getMenu().add(Menu.NONE, MENU_EDIT_CARD, Menu.NONE, R.string.menu_edit);
+        if (PhoneNfcBackend.supportsLockCard()) {
+            popup.getMenu().add(Menu.NONE, MENU_LOCK_CARD, Menu.NONE,
+                    isLockCard(card) ? R.string.lock_disable : R.string.lock_enable)
+                    .setEnabled(isLockCard(card) || (card.sak == null && !isRawModeForced()));
+        }
         boolean selectedForTile = card.id.equals(QuickAccess.selectedTileCard(this));
         popup.getMenu().add(Menu.NONE, MENU_TILE_CARD, Menu.NONE,
                 selectedForTile ? R.string.quick_tile_card_selected : R.string.quick_use_for_tile)
@@ -1107,7 +1161,9 @@ public final class MainActivity extends Activity {
         popup.getMenu().add(1, MENU_DELETE_CARD, Menu.NONE, R.string.menu_delete);
         popup.getMenu().setGroupDividerEnabled(true);
         popup.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == MENU_EDIT_CARD) {
+            if (item.getItemId() == MENU_LOCK_CARD) {
+                toggleLockCard(card);
+            } else if (item.getItemId() == MENU_EDIT_CARD) {
                 showCardEditor(card);
             } else if (item.getItemId() == MENU_DELETE_CARD) {
                 confirmDelete(card);
@@ -1146,7 +1202,7 @@ public final class MainActivity extends Activity {
                     Menu.NONE, MENU_RAW_MODE, Menu.NONE, R.string.menu_raw_mode);
             rawMode.setCheckable(true);
             rawMode.setChecked(rawOnly || isRawModeForced());
-            rawMode.setEnabled(!rawOnly);
+            rawMode.setEnabled(!rawOnly && nfc.session.lockCard() == null);
             if ((NfcStackDiagnostics.xiaomiRawCandidate() && nfc.activeOrRecovery())
                     || (nfc.pocoTms != null && (nfc.pocoTms.hasOriginal() || nfc.activeOrRecovery()))
                     || SamsungHostRouting.hasPendingRestore(this)
@@ -2048,7 +2104,7 @@ public final class MainActivity extends Activity {
     private void startReadingIntoEditor() {
         if (editorDialog == null || !editorDialog.isShowing() || busy || readerMode) return;
         hideKeyboard();
-        if (CardSession.getActiveCardId() != null) {
+        if (CardSession.getActiveCardId() != null || nfc.session.lockCard() != null) {
             Runnable start = () -> {
                 setStatus(R.string.standard_nfc_restored);
                 enableReaderModeForEditor();
@@ -2304,7 +2360,8 @@ public final class MainActivity extends Activity {
     private void requestNotificationPermissionIfNeeded() {
         if (!resumed || editorDialog != null || permissionDialog != null || nfcConsentDialog != null
                 || cardTransfer.hasPendingImport() || nfc.isBusy()
-                || !getWindow().getDecorView().hasWindowFocus() || !nfc.activeOrRecovery()
+                || !getWindow().getDecorView().hasWindowFocus()
+                || (!nfc.activeOrRecovery() && nfc.session.lockCard() == null)
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
         SharedPreferences prefs = getSharedPreferences(APP_PREFS, MODE_PRIVATE);
         if (prefs.getBoolean("notifications_asked", false)) return;

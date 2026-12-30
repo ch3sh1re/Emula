@@ -90,11 +90,13 @@ final class PhoneNfcRuntime {
     boolean activeOrRecovery() { return session.backend.activeId() != null || session.backend.recoveryPending(); }
     void addListener(Runnable listener) { listeners.add(listener); }
     void removeListener(Runnable listener) { listeners.remove(listener); }
+    boolean readerBusy() { return readerBusy; }
     void setReaderBusy(boolean busy) {
         if (readerBusy == busy) return;
         readerBusy = busy;
         if (busy && listen != null) listen.release();
         if (!busy && listen != null) main.post(this::updateListen);
+        if (!busy && service != null) service.syncLockCard();
     }
     void attachUi(Object owner, BooleanSupplier blocked) {
         if (listen != null) listen.releaseActivity();
@@ -112,6 +114,7 @@ final class PhoneNfcRuntime {
         // A timed quick window may have temporarily owned the foreground.
         if (uiOwner == owner && pollingUi.attached() != owner) pollingUi.attach(owner);
         pollingUi.resume(owner);
+        if (service != null) service.syncLockCard();
         updateListen();
     }
     void pauseUi(android.app.Activity owner) {
