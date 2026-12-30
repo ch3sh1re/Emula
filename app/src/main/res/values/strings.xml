@@ -236,6 +236,7 @@
     <string name="nfc_pass_unknown">NFC card</string>
     <string name="nfc_recovery_detail" translatable="false">%1$s\n%2$s</string>
     <string name="lock_enable">Activate on lock</string>
+    <string name="lock_enable_trial">Activate on lock (beta)</string>
     <string name="lock_disable">Turn off automatic activation</string>
     <string name="lock_badge">Auto</string>
     <string name="lock_waiting">Standard NFC · %1$s activates on lock</string>

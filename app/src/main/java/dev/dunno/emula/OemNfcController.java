@@ -235,10 +235,7 @@ final class OemNfcController {
                 if (onePlusAccessDenied) throw new OnePlusFallbackException(describe(unavailable));
                 throw unavailable;
             }
-            EmulationProfile automatic = automaticProfile(Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
-                    Build.VERSION.SDK_INT, context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH),
-                    enable, uid.length);
-            EmulationProfile profile = applyProfileOverride(automatic, NfcProfileOverride.read(context));
+            EmulationProfile profile = selectedAndroidProfile(context, enable, uid.length);
             if (enable) {
                 applyAndroidProfile(api, uid, true, profile, null, report);
                 try {
@@ -377,6 +374,13 @@ final class OemNfcController {
         }
     }
 
+    static EmulationProfile selectedAndroidProfile(Context context, boolean enable, int uidLength) {
+        EmulationProfile automatic = automaticProfile(Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
+                Build.VERSION.SDK_INT, context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH),
+                enable, uidLength);
+        return applyProfileOverride(automatic, NfcProfileOverride.read(context));
+    }
+
     static EmulationProfile automaticProfile(String manufacturer, String model, String device,
             int sdk, boolean watch, boolean enable, int uidLength) {
         if (enable && !watch && uidLength == 4 && sdk == 37
@@ -403,6 +407,15 @@ final class OemNfcController {
             return CTS_TYPE_4A_PROFILE;
         }
         return watch ? PIXEL_WATCH_PROFILE : PIXEL_PROFILE;
+    }
+
+    static boolean androidApiAvailable(Context context) {
+        try {
+            resolveAndroidApi(context);
+            return true;
+        } catch (Exception | LinkageError unavailable) {
+            return false;
+        }
     }
 
     private static EmulationApi resolveAndroidApi(Context context) throws Exception {

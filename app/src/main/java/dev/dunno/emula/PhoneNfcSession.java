@@ -26,6 +26,7 @@ final class PhoneNfcSession {
         void forgetActive();
         boolean initialize() throws Exception;
         void change(SavedCard card, boolean confirmed) throws Exception;
+        default boolean restoreBeforeManualSwitch() { return false; }
         default void checkLockCard(SavedCard card) throws Exception {
             throw new Failure(Reason.UNSUPPORTED);
         }
@@ -201,6 +202,12 @@ final class PhoneNfcSession {
 
     private void manualChange(SavedCard card, boolean confirmed) throws Exception {
         try {
+            if (automatic != null && card != null && backend.restoreBeforeManualSwitch()) {
+                // A vendor-only Auto snapshot must not select the next manual card's route.
+                deactivateLockCard();
+                if (backend.recoveryPending() || backend.activeId() != null) throw new Failure(Reason.BUSY);
+                automatic = null;
+            }
             applyChange(card, confirmed);
         } catch (Exception failure) {
             // Unlock still owns the old pass if the switch failed before replacing it.

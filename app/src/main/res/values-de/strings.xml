@@ -219,6 +219,7 @@
     <string name="nfc_status_pass">🟢 Karte aktiv</string>
     <string name="nfc_pass_unknown">NFC-Karte</string>
     <string name="lock_enable">Beim Sperren aktivieren</string>
+    <string name="lock_enable_trial">Beim Sperren aktivieren (Beta)</string>
     <string name="lock_disable">Automatische Aktivierung ausschalten</string>
     <string name="lock_badge">Auto</string>
     <string name="lock_waiting">Standard-NFC · „%1$s“ wird beim Sperren aktiviert</string>

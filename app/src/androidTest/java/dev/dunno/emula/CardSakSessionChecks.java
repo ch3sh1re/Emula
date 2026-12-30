@@ -15,7 +15,7 @@ final class CardSakSessionChecks {
         Map<Integer, byte[]> current = new TreeMap<>(RawNciCodec.decodeConfiguration(REQUESTED));
         int stops;
 
-        public LegacyNfcDiagnostics.ProbeResult read() {
+        public LegacyNfcDiagnostics.ProbeResult read(boolean singleResponse) {
             RawOperationReport raw = new RawOperationReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG);
             raw.result = "OK";
             return new LegacyNfcDiagnostics.ProbeResult("", "", "", current, raw);

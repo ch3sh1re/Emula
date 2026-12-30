@@ -47,6 +47,38 @@ class PhoneNfcSessionTest {
         assertNull(session.lockCard())
     }
 
+    @Test fun vendorAutoRestoresBeforeManualAndQuickActionsSelectTheirOwnRoute() {
+        for (quick in listOf(false, true)) {
+            val backend = Backend(listOf(first, second))
+            backend.vendorAuto = true
+            val session = PhoneNfcSession(backend)
+            session.armLockCard(first.id)
+            session.syncLockCard(true)
+            if (quick) session.toggle(second.id) else session.change(second.id, false)
+            session.syncLockCard(false)
+            assertEquals(listOf("restore", "vendor:first", "change:null:false", "change:second:false"), backend.calls)
+            assertEquals(second.id, backend.active)
+            assertNull(session.lockCard())
+        }
+    }
+
+    @Test fun failedOrUnverifiedVendorRestorePreventsManualActivation() {
+        for (throws in listOf(false, true)) {
+            val backend = Backend(listOf(first, second))
+            backend.vendorAuto = true
+            val session = PhoneNfcSession(backend)
+            session.armLockCard(first.id)
+            session.syncLockCard(true)
+            backend.onStop = { backend.pending = true }
+            backend.changeFails = throws
+            assertThrows(Exception::class.java) { session.change(second.id, false) }
+            assertEquals(listOf("restore", "vendor:first", "change:null:false"), backend.calls)
+            assertTrue(backend.pending)
+            assertNull(backend.active)
+            assertNull(session.lockCard())
+        }
+    }
+
     @Test fun stopAutoAppliesOnlyToTheSessionThatPostedIt() {
         val backend = Backend(listOf(first, second))
         val session = PhoneNfcSession(backend)
@@ -230,6 +262,8 @@ class PhoneNfcSessionTest {
         var initializationReady = true
         var changeFails = false
         var clearBeforeFailure = false
+        var vendorAuto = false
+        override fun restoreBeforeManualSwitch() = vendorAuto
         var onStop: () -> Unit = {}
         var needsUi = false
         var consent = false

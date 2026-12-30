@@ -50,7 +50,7 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
 
     // Called at an idle queue boundary. A manual SAK has its own saved profile and restore.
     PhoneActivationEvidence listenActivation() {
-        if (lastActivation == null || manualSak.pending()) return null;
+        if (lastActivation == null || (manualSak.pending() && !manualSak.onLock())) return null;
         return lastActivation.canListen(activeId() != null, OemNfcController.getLastOperationReport(),
                 LegacyNfcController.getLastOperationReport()) ? lastActivation : null;
     }
@@ -333,11 +333,15 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
     }
 
     @Override public void change(SavedCard card, boolean confirmed) throws Exception {
-        change(card, confirmed, false);
+        change(card, confirmed, LockCardProfile.NONE);
     }
 
-    static boolean supportsLockCard() {
-        return OnePlusVendorNfcController.supportsLockCard();
+    static LockCardProfile lockRoute(Context context) {
+        return LockCardProfile.choose(LegacyNfcDiagnostics.isRawNciApiAvailable(context),
+                requiresRawTrial(context), OnePlusVendorNfcController.lockApiAvailable(context),
+                OemNfcController.androidApiAvailable(context), LockCardProfile.preferVendor(
+                        Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE),
+                NfcProfileOverride.read(context));
     }
 
     static void reconcileFailedOemChange(OemOperationReport report) {
@@ -349,30 +353,40 @@ final class PhoneNfcBackend implements PhoneNfcSession.Backend {
         if (report.endedAndroidProfile() || restoredAuto) CardSession.clearActiveCard();
     }
 
+    @Override public boolean restoreBeforeManualSwitch() {
+        return OnePlusVendorNfcController.autoRestorePending(context);
+    }
+
     @Override public void checkLockCard(SavedCard card) throws Exception {
+        requireLockCardProfile(card);
+    }
+
+    private LockCardProfile requireLockCardProfile(SavedCard card) throws Exception {
         requireReady();
-        if (!supportsLockCard() || card.sak != null || settings.getBoolean("force_raw_mode", false)) {
+        LockCardProfile route = lockRoute(context);
+        if (route == LockCardProfile.NONE || card.sak != null || settings.getBoolean("force_raw_mode", false)
+                || NfcStackDiagnostics.rawCommandsUnsupported(context)) {
             throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.UNSUPPORTED);
         }
-        OnePlusVendorNfcController.resolveApi(context, null);
+        return route;
     }
 
     @Override public void activateLockCard(SavedCard card) throws Exception {
-        checkLockCard(card);
-        change(card, false, true);
+        change(card, false, requireLockCardProfile(card));
     }
 
-    private void change(SavedCard card, boolean confirmed, boolean vendorOnly) throws Exception {
+    private void change(SavedCard card, boolean confirmed, LockCardProfile lockRoute) throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
         PhoneActivationEvidence.Attempt attempt = new PhoneActivationEvidence.Attempt();
         boolean completed = false;
         try {
             OppoRetry offer = pendingOppoRetry;
             pendingOppoRetry = null;
-            if (vendorOnly) {
-                // A lock session always needs the vendor snapshot. Manual routing may prefer Android.
+            if (lockRoute != LockCardProfile.NONE) {
+                // Never fall through to a second writer on an automatic activation.
                 if (activeId() != null || recoveryPending()) throw new PhoneNfcSession.Failure(PhoneNfcSession.Reason.BUSY);
-                OemNfcController.activateLockCard(context, card.uid);
+                if (lockRoute == LockCardProfile.VENDOR) OemNfcController.activateLockCard(context, card.uid);
+                else manualSak.activateOnLock(card, OemNfcController.selectedAndroidProfile(context, true, card.uid.length));
                 CardSession.setActiveCardId(card.id);
             } else if (confirmed && offer != null && card != null) {
                 // Consume only the rejection which opened this consent prompt. Never repeat the setter.

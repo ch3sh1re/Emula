@@ -13,6 +13,7 @@ public final class CardSakSessionTest {
     private static final Supplier<OemNfcController.EmulationProfile> BASE =
             () -> OemNfcController.resolveProfile("samsung", false);
     private static final SavedCard MANUAL = new SavedCard("test", "Test", new byte[]{1, 2, 3, 4}, null, 8);
+    private static final SavedCard AUTO = new SavedCard("auto", "Auto", new byte[]{1, 2, 3, 4});
 
     private static final class Controller implements CardSakSession.Port {
         Map<Integer, byte[]> current = new TreeMap<>(RawNciCodec.decodeConfiguration(ORIGINAL));
@@ -22,8 +23,30 @@ public final class CardSakSessionTest {
         boolean keepActive;
         boolean alterHistory;
         int writes;
+        int reads;
+        int snapshots;
+        int driftAt;
+        boolean ignoreUid;
+        boolean clearUid;
+        boolean interruptDisable;
+        boolean failRouteActivation;
+        boolean failRouteRestore;
+        int routesActivated;
+        int routesRestored;
 
-        public LegacyNfcDiagnostics.ProbeResult read() {
+        public void activateRoutes(OemOperationReport report) {
+            routesActivated++;
+            if (failRouteActivation) throw new IllegalStateException("Route activation failed");
+        }
+
+        public void restoreRoutes(OemOperationReport report) {
+            routesRestored++;
+            if (failRouteRestore) throw new IllegalStateException("Route restoration failed");
+        }
+
+        public LegacyNfcDiagnostics.ProbeResult read(boolean singleResponse) {
+            if (singleResponse) snapshots++;
+            if (++reads == driftAt) current.put(0x59, new byte[]{42});
             RawOperationReport raw = new RawOperationReport(RawOperationReport.Operation.DIAGNOSTIC_GET_CONFIG);
             raw.result = failedRead ? "FAILED" : "OK";
             return new LegacyNfcDiagnostics.ProbeResult("", "", "", current, raw);
@@ -42,12 +65,17 @@ public final class CardSakSessionTest {
             }
             report.androidStatus = 0;
             if (!enable && keepActive) return;
+            if (!enable && interruptDisable) {
+                current.put(0x33, uid);
+                throw new IllegalStateException("Service interrupted after restoring UID");
+            }
             current.put(0x30, new byte[]{profile.bitFrameSdd});
             current.put(0x31, new byte[]{profile.platformConfig});
             current.put(0x32, new byte[]{enable && normalize != null ? normalize.byteValue() : profile.selInfo});
-            current.put(0x33, uid);
+            if (!enable || !ignoreUid) current.put(0x33, !enable && clearUid ? new byte[0] : uid);
             current.put(0x58, new byte[]{profile.rats});
-            current.put(0x59, alterHistory && enable ? new byte[]{1} : history);
+            if (alterHistory && enable) current.put(0x59, new byte[]{1});
+            else if (history != null) current.put(0x59, history);
             current.put(0x85, new byte[]{(byte) (enable ? 0 : 1)});
         }
     }
@@ -64,11 +92,144 @@ public final class CardSakSessionTest {
         for (String[] profile : expected) {
             choice[0] = profile[0]; // The selection can change while this session object lives.
             session.change(MANUAL, OemOperationReport.Operation.ACTIVATE);
+            check(controller.snapshots == 0, "Manual read policy unchanged");
             check(profile[1].equals(RawNciCodec.encodeConfiguration(controller.current)), profile[0]);
             choice[0] = NfcProfileOverride.DEFAULT;
             session.change(null, OemOperationReport.Operation.DEACTIVATE);
             check(ORIGINAL.equals(RawNciCodec.encodeConfiguration(controller.current)), "Restore " + profile[0]);
         }
+    }
+
+    @Test public void lockUsesDeviceProfileAndRestoresAfterRestart() throws Exception {
+        for (String brand : new String[]{"Google", "Samsung"}) {
+            var profile = OemNfcController.resolveProfile(brand, false);
+            var store = new InMemorySharedPreferences();
+            var controller = new Controller();
+            var session = new CardSakSession(store, "firmware", BASE, controller);
+            session.activateOnLock(AUTO, profile);
+            check(session.pending() && controller.reads == 3, "Two baseline reads and activation");
+            check(controller.current.get(0x32)[0] == profile.selInfo, "Automatic profile");
+            check(Arrays.equals(AUTO.uid, controller.current.get(0x33)), "Requested UID");
+            var restarted = new CardSakSession(store, "firmware", BASE, controller);
+            restarted.change(null, OemOperationReport.Operation.STARTUP_RESTORE);
+            check(!restarted.pending() && controller.writes == 2 && controller.reads == 6, "Verified restore");
+            check(controller.snapshots == controller.reads, "All lock checks need one response per sample");
+            check(ORIGINAL.equals(RawNciCodec.encodeConfiguration(controller.current)), "Exact profile");
+        }
+    }
+
+    @Test public void interruptedDisableCannotRepeatOnAPartialProfileAfterRestart() throws Exception {
+        var store = new InMemorySharedPreferences();
+        var controller = new Controller();
+        var session = new CardSakSession(store, "firmware", BASE, controller);
+        session.activateOnLock(AUTO, BASE.get());
+        controller.interruptDisable = true;
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.DEACTIVATE));
+        check(store.getBoolean("disabled", false), "Save the attempt before calling Android");
+        controller.interruptDisable = false;
+        var restarted = new CardSakSession(store, "firmware", BASE, controller);
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> restarted.change(null, OemOperationReport.Operation.STARTUP_RESTORE));
+        check(controller.writes == 2 && restarted.pending(), "Never disable a partially restored session twice");
+        controller.current = RawNciCodec.decodeConfiguration(ORIGINAL);
+        int reads = controller.reads;
+        restarted.change(null, OemOperationReport.Operation.STARTUP_RESTORE);
+        check(!restarted.pending() && controller.writes == 2 && controller.reads == reads + 2, "Read-only recovery");
+    }
+
+    @Test public void lockKeepsDeviceTimingAndRestoresRoutesAfterFailure() throws Exception {
+        for (String timing : new String[]{"00", "41", "74", "77"}) {
+            var controller = new Controller();
+            String original = ORIGINAL.replace("58=74", "58=" + timing);
+            controller.current = new TreeMap<>(RawNciCodec.decodeConfiguration(original));
+            var store = new InMemorySharedPreferences();
+            var session = new CardSakSession(store, "firmware", BASE, controller);
+            var mifare = OemNfcController.applyProfileOverride(BASE.get(), NfcProfileOverride.MIFARE_ISO_DEP);
+            session.activateOnLock(AUTO, mifare);
+            check(controller.current.get(0x32)[0] == 0x28 && controller.routesActivated == 1, "MIFARE with routes");
+            controller.failRouteRestore = true;
+            org.junit.Assert.assertThrows(IllegalStateException.class,
+                    () -> session.change(null, OemOperationReport.Operation.DEACTIVATE));
+            check(session.onLock() && session.pending(), "Keep journal until routes restored");
+            controller.failRouteRestore = false;
+            var restarted = new CardSakSession(store, "firmware", BASE, controller);
+            restarted.change(null, OemOperationReport.Operation.STARTUP_RESTORE);
+            check(controller.routesRestored == 2 && controller.writes == 2 && !restarted.pending(), "Only retry routes");
+            check(original.equals(RawNciCodec.encodeConfiguration(controller.current)), "Exact baseline with TB1 " + timing);
+        }
+    }
+
+    @Test public void lockRollsBackWhenHostRoutingFails() {
+        var controller = new Controller();
+        controller.failRouteActivation = true;
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+        org.junit.Assert.assertThrows(IllegalStateException.class, () -> session.activateOnLock(AUTO, BASE.get()));
+        check(controller.routesRestored == 1 && controller.writes == 2 && !session.pending(), "Routes rolled back");
+        check(ORIGINAL.equals(RawNciCodec.encodeConfiguration(controller.current)), "Exact rollback");
+    }
+
+    @Test public void androidClearedUidMustReturnEmptyOnTheSameFirmware() throws Exception {
+        var store = new InMemorySharedPreferences();
+        var controller = new Controller();
+        controller.current.put(0x33, new byte[0]);
+        controller.current.put(0x58, new byte[]{0});
+        controller.clearUid = true;
+        var session = new CardSakSession(store, "firmware", BASE, controller);
+        session.activateOnLock(AUTO, OemNfcController.resolveProfile("Google", false));
+        var afterUpdate = new CardSakSession(store, "updated", BASE, controller);
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> afterUpdate.change(null, OemOperationReport.Operation.STARTUP_RESTORE));
+        check(afterUpdate.pending() && controller.writes == 1, "Never replay the original across firmware");
+        session.change(null, OemOperationReport.Operation.DEACTIVATE);
+        check(controller.current.get(0x33).length == 0 && !session.pending(), "Verify the empty UID");
+    }
+
+    @Test public void lockRejectsDriftBeforeAnyWrite() {
+        for (int read : new int[]{1, 2}) {
+            var controller = new Controller();
+            controller.driftAt = read;
+            var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+            org.junit.Assert.assertThrows(IllegalStateException.class, () -> session.activateOnLock(AUTO, BASE.get()));
+            check(controller.writes == 0 && !session.pending(), "Never adopt an unverified profile");
+        }
+    }
+
+    @Test public void lockRejectsSuccessWithUnchangedUid() {
+        var controller = new Controller();
+        controller.ignoreUid = true;
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+        org.junit.Assert.assertThrows(IllegalStateException.class, () -> session.activateOnLock(AUTO, BASE.get()));
+        check(!session.pending() && controller.writes == 2, "Unconfirmed UID must roll back");
+    }
+
+    @Test public void lockRetryMustStillOwnTheEntireActiveProfile() throws Exception {
+        var controller = new Controller();
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+        session.activateOnLock(AUTO, BASE.get());
+        controller.keepActive = true;
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.DEACTIVATE));
+        controller.keepActive = false;
+        controller.current.put(0x33, new byte[]{8, 0, 0, 0});
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.STARTUP_RESTORE));
+        check(controller.writes == 2 && session.pending(), "Partial match cannot repeat disable");
+        controller.current.put(0x33, AUTO.uid.clone());
+        session.change(null, OemOperationReport.Operation.STARTUP_RESTORE);
+        check(controller.writes == 3 && !session.pending(), "Verified retry");
+    }
+
+    @Test public void lockKeepsSnapshotWhenSecondRestoreReadDrifts() throws Exception {
+        var controller = new Controller();
+        var session = new CardSakSession(new InMemorySharedPreferences(), "firmware", BASE, controller);
+        session.activateOnLock(AUTO, BASE.get());
+        controller.driftAt = 6;
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.DEACTIVATE));
+        org.junit.Assert.assertThrows(IllegalStateException.class,
+                () -> session.change(null, OemOperationReport.Operation.STARTUP_RESTORE));
+        check(controller.writes == 2 && session.pending(), "Do not touch another profile");
     }
 
     @Test public void normalizedThirdSakRestoresTheExactOriginal() {
