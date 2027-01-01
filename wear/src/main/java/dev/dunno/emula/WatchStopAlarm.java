@@ -53,6 +53,7 @@ public final class WatchStopAlarm extends BroadcastReceiver {
             cancel(context, id);
             throw failure;
         }
+        WatchTimerService.start(context, id, when);
     }
 
     static void cancel(Context context, String id) {
@@ -70,6 +71,7 @@ public final class WatchStopAlarm extends BroadcastReceiver {
             alarms.cancel(backup);
             backup.cancel();
         }
+        WatchTimerService.stop(context);
     }
 
     static void activeTileDelivered(WatchNfcSession.Pending pending, int seconds) {
@@ -121,7 +123,7 @@ public final class WatchStopAlarm extends BroadcastReceiver {
     }
 
     /** Returns the uptime of the queued confirmation, or zero if this callback has none. */
-    private static long stopIfDue(Context context, String id) {
+    static long stopIfDue(Context context, String id) {
         WatchSessionStore store = new WatchSessionStore(context);
         WatchNfcSession.Pending pending = store.load();
         if (pending == null || !pending.isDue(id, SystemClock.elapsedRealtime())) return 0;
