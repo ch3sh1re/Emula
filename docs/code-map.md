@@ -47,14 +47,15 @@
 
 | Start here | Responsibility |
 | --- | --- |
-| `wear/…/WatchActivity`, `WatchCardSwipe` | Card list, gestures, editor, setup and diagnostics. |
+| `wear/…/WatchActivity`, `WatchCardSwipe`, `WatchCardColors`, `WatchUidInput` | Compact (64 dp minimum) and large (104 dp minimum) cards, gestures, byte grouping and editor. The watch saves the size locally. `WatchFlowInstrumentation` covers both sizes, SAK, colors and session changes. |
 | `WatchResumeCheck`, `WatchHardwareBackend.readOnResume`, `WatchResumeCheckTest` | On Samsung, compare one foreground GET with the untimed OEM session's original readback. A failed check stops only that revision. Keep recovery if Stop fails. |
 | `WatchActivationPolicy`, `WatchHardwareBackend` | Watch capabilities, activation, readback and recovery. |
-| `WatchNfcAProfile`, `WatchNfcAProfileTest` | Automatic Galaxy Watch7 profile for 4-, 7- and 10-byte card UIDs. Save nine parameters, change NFCID1 and only bit 0 of NFCC_CONFIG_CONTROL as needed, verify after polling resumes and restore the snapshot. Keep recovery pending if the initial restore read failed. |
+| `WatchNfcAProfile`, `WatchNfcAProfileTest` | Automatic Galaxy Watch7 profile for 4-, 7- and 10-byte UIDs. Save nine parameters, update NFCID1 and bit 0 of NFCC_CONFIG_CONTROL as needed. Only an explicit SAK differing from the snapshot permits a SAK write, including during recovery. Auto and older records leave SAK alone. Verify after polling resumes and retain recovery on read failure. |
 | `WatchCardTileService`, `WatchTileLayout`, `WatchTileAction` | Wear tile, card selection and replay-safe actions. The app and tile use the same path without a profile switch. See `WatchTileActionTest` and `WatchFlowInstrumentation`. |
 | `WatchNfcRuntime`, `WatchNfcSession`, `WatchSessionStore`, `WatchStopAlarm` | Shared watch NFC queue, durable session and optional timed restoration. Galaxy Watch7 can retry Raw once on an explicit profile failure before writing or after verified recovery. Save a fresh six-parameter snapshot and keep the original deadline. |
-| `WatchActivationPolicyTest`, `WatchNfcSessionTest` | Automatic selection and retry on catalogued Galaxy Watch7 models without a profile prompt, independent card UID length, timed recovery using the actual path. Other watches retain OEM priority and firmware approval for direct experimental Raw. |
-| `app/…/WatchCardSender`, `WatchCardPacket`, `LocalWatchLink` | Paired Bluetooth card transfer, acknowledgements and optional color exchange. |
+| `WatchNotification.sync`, `WatchStopAlarm`, `WatchActivity.exitCards` | Publish only committed active sessions. Stop checks the session revision on the shared queue. Background actions require background polling for Raw. Back only stops the current window’s own session. |
+| `WatchActivationPolicyTest`, `WatchNfcSessionTest` | Automatic Watch7 selection and retry, SAK validation before switching cards, stale Stop actions and timed recovery. Other watches default to OEM and require firmware approval for direct experimental Raw. |
+| `app/…/WatchCardSender`, `WatchCardPacket`, `LocalWatchLink` | Paired Bluetooth transfer and optional colors. `CardStore.save` preserves the latest stored color unless the editor supplies a new one. `applyReceivedColors` skips cards with a local `manualColor` flag. That flag stays on the watch. |
 | `WatchReportPacket`, `WatchReportLink`, `WatchReportReceiver` | A separate paired transfer for a user-selected diagnostic report. |
 | `wear/build.gradle.kts` | Selects shared phone sources and launcher resources for the watch build. |
 | `wear-diagnostics/` | Standalone read-only watch diagnostic app. |

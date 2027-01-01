@@ -17,14 +17,17 @@ Save and emulate NFC-A card UIDs on a [compatible watch](../docs/compatibility.m
 - Tap **+** and enter a 4-, 7- or 10-byte UID. Scanning requires NFC reader support.
 - To [receive cards](../docs/watch-transfer.md), tap the circular arrows, then **Send all cards to watch** on your phone. Allow Nearby devices and keep both apps open.
 - Tap a card to start. An outline marks the active card. Keep the screen awake while checking the UID with a reader. Tap again to stop and restore NFC.
-- Hold to edit. To delete, swipe left until the watch vibrates, release and confirm.
+- Open **Settings → Card size** to switch between **Compact** (default) and **Large**.
+- Hold a card to edit its name, UID, SAK or color. Colors you choose on the watch survive repeat transfers from your phone.
+- Leave SAK empty for **Auto**. A manual SAK requires Raw mode or the Watch7 profile. To delete, swipe left until the watch vibrates, release and confirm.
+- Back from the list stops a card started in that window. Returning to the watch face keeps it active. If you allow notifications, use **Deactivate** or open Emula when prompted to finish restoring NFC.
 - To [send a report to your phone](../docs/watch-diagnostics.md), open **Settings → Diagnostics**.
 
 ## Wear OS tile
 
 Add **Emula → Emula cards**. Tap **Next** to select a card. Tap the colored card to start or stop it. The tile and app share one active card. Open Emula when prompted.
 
-Tap the timer to cycle through **Off** (default), **3**, **5**, **10** and **30 seconds**. It applies only to cards started from the tile. You can return to the watch face. Wear OS may delay Stop if it suspends Emula.
+Tap the timer to cycle through **Off** (default), **3**, **5**, **10** and **30 seconds**. It applies only to cards started from the tile. Opening Emula and going back leaves the tile timer running. Wear OS may delay Stop if it suspends Emula.
 
 With touch feedback enabled, successful taps vibrate briefly. A light tick confirms timed restoration unless timer or Do Not Disturb settings silence it.
 

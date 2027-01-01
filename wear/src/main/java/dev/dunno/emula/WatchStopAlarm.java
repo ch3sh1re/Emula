@@ -24,6 +24,16 @@ public final class WatchStopAlarm extends BroadcastReceiver {
     private record StopFeedback(int tileId, long revision, Runnable tick) {}
     private static final AtomicReference<StopFeedback> waitingForTile = new AtomicReference<>();
 
+    private static final String STOP = "dev.dunno.emula.ACTION_STOP_EMULATION";
+
+    static PendingIntent stopIntent(Context context, long revision) {
+        // Extras alone do not distinguish PendingIntents for two successive activations.
+        Intent action = new Intent(context, WatchStopAlarm.class).setAction(STOP)
+                .setData(new Uri.Builder().scheme("emula-stop").authority("session")
+                        .appendPath(Long.toString(revision)).build());
+        return PendingIntent.getBroadcast(context, 1, action, PendingIntent.FLAG_IMMUTABLE);
+    }
+
     private static PendingIntent intent(Context context, String id, int flags) {
         Intent action = new Intent(context, WatchStopAlarm.class)
                 .setData(new Uri.Builder().scheme("emula-timer").authority("stop").appendPath(id).build());
@@ -43,6 +53,7 @@ public final class WatchStopAlarm extends BroadcastReceiver {
             cancel(context, id);
             throw failure;
         }
+        WatchTimerService.start(context, id, when);
     }
 
     static void cancel(Context context, String id) {
@@ -60,6 +71,7 @@ public final class WatchStopAlarm extends BroadcastReceiver {
             alarms.cancel(backup);
             backup.cancel();
         }
+        WatchTimerService.stop(context);
     }
 
     static void activeTileDelivered(WatchNfcSession.Pending pending, int seconds) {
@@ -74,7 +86,14 @@ public final class WatchStopAlarm extends BroadcastReceiver {
         PendingResult result = goAsync();
         WatchNfcRuntime.WORK.execute(() -> {
             long feedbackAt = 0;
-            try { feedbackAt = stopIfDue(context.getApplicationContext(), id); }
+            try {
+                Context app = context.getApplicationContext();
+                if (STOP.equals(intent.getAction())) {
+                    stopFromNotification(app, id);
+                } else if ("emula-timer".equals(intent.getScheme())) {
+                    feedbackAt = stopIfDue(app, id);
+                }
+            }
             finally {
                 // Keep a cold receiver alive through the already queued completion tick.
                 if (feedbackAt > 0) MAIN.postAtTime(result::finish, feedbackAt);
@@ -83,20 +102,41 @@ public final class WatchStopAlarm extends BroadcastReceiver {
         });
     }
 
+    static void stopFromNotification(Context context, String id) {
+        long revision;
+        try { revision = Long.parseLong(id); }
+        catch (NumberFormatException ignored) { return; }
+        WatchSessionStore store = new WatchSessionStore(context);
+        StringBuilder evidence = new StringBuilder();
+        Exception problem = null;
+        try {
+            WatchNfcSession session = new WatchNfcSession(store,
+                    new WatchHardwareBackend(context, evidence), Build.FINGERPRINT);
+            if (!session.stopIfCurrent(revision, store.revision(),
+                    path -> WatchNfcRuntime.requireBackgroundStop(context, path))) return;
+        } catch (Exception failure) {
+            problem = failure;
+        }
+        WatchNfcRuntime.recordStopResult(context, "NOTIFICATION STOP", evidence, problem);
+        WatchNotification.sync(context);
+        WatchCardTileService.refresh(context);
+    }
+
     /** Returns the uptime of the queued confirmation, or zero if this callback has none. */
-    private static long stopIfDue(Context context, String id) {
+    static long stopIfDue(Context context, String id) {
         WatchSessionStore store = new WatchSessionStore(context);
         WatchNfcSession.Pending pending = store.load();
         if (pending == null || !pending.isDue(id, SystemClock.elapsedRealtime())) return 0;
         StringBuilder evidence = new StringBuilder();
         Exception problem = null;
         try {
-            WatchNfcRuntime.requireNfc(context, android.nfc.NfcAdapter.getDefaultAdapter(context));
+            WatchNfcRuntime.requireBackgroundStop(context, pending.path);
             new WatchNfcSession(store, new WatchHardwareBackend(context, evidence), Build.FINGERPRINT).restore();
         } catch (Exception failure) {
             problem = failure; // The recovery record remains available for a manual Stop.
         }
-        WatchNfcRuntime.recordTileResult(context, "TILE AUTO-STOP", evidence, problem);
+        WatchNfcRuntime.recordStopResult(context, "TILE AUTO-STOP", evidence, problem);
+        WatchNotification.sync(context);
         int tileId = WatchNfcRuntime.tilePreferences(context).getInt("lastStartTile", -1);
         if (problem != null || !pending.active) {
             WatchCardTileService.refresh(context, tileId);

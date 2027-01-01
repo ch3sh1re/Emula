@@ -26,6 +26,13 @@
     <string name="delete_card">Удалить карту</string>
     <string name="name">Название</string>
     <string name="uid_error">Введите 8, 14 или 20 знаков HEX</string>
+    <string name="sak_auto">Авто</string>
+    <string name="sak_error">Введите два символа (0–9, A–F)</string>
+    <string name="raw_mode">Режим Raw</string>
+    <string name="card_sak_requires_raw">Включите режим Raw для ручного SAK или очистите поле SAK для автовыбора.</string>
+    <string name="card_active">Карта «%1$s» активна</string>
+    <string name="deactivate">Отключить</string>
+    <string name="color">Цвет</string>
     <string name="save">Сохранить</string>
     <string name="cancel">Отмена</string>
     <string name="back">Назад</string>
@@ -57,6 +64,20 @@
     <string name="error_generic">Отправьте отчёт, чтобы помочь найти причину.</string>
     <string name="open_nfc_settings">Настройки NFC</string>
     <string name="settings">Настройки</string>
+    <string name="card_size_compact">Размер карт\nКомпактный</string>
+    <string name="card_size_large">Размер карт\nКрупный</string>
+    <string name="current_color">Текущий цвет</string>
+    <string-array name="card_colors">
+        <item>Красный</item>
+        <item>Оранжевый</item>
+        <item>Зелёный</item>
+        <item>Синий</item>
+        <item>Индиго</item>
+        <item>Фиолетовый</item>
+        <item>Белый</item>
+    </string-array>
+    <string name="open_to_stop">Откройте Emula для отключения карты</string>
+    <string name="open_to_restore">Откройте Emula для восстановления NFC</string>
     <string name="language">Язык</string>
     <string name="system_language">Как в системе</string>
     <string name="setup">Разрешение ADB</string>

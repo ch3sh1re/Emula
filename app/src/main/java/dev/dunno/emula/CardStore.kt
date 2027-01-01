@@ -24,6 +24,7 @@ internal object CardStore {
                     if (!UidCodec.isSupportedLength(uid.size)) continue
                     // Only a new explicit selection is active. Never fall back to the old byte.
                     val manual = (item.opt("manualSak") as? Int)?.takeIf(CardSak::isByte)
+                    val hue = item.optDouble("colorHue").toFloat().takeIf(CardPalette::valid)
                     add(
                         SavedCard(
                             id = item.getString("id"),
@@ -32,8 +33,8 @@ internal object CardStore {
                                 context.getString(R.string.default_card_name),
                             ),
                             uid = uid,
-                            colorHue = item.optDouble("colorHue").toFloat()
-                                .takeIf(CardPalette::valid) ?: CardPalette.defaultHue(size),
+                            colorHue = hue ?: CardPalette.defaultHue(size),
+                            manualColor = hue != null && item.optBoolean("manualColor", false),
                             sak = manual,
                             archivedSak = if (manual == null) (item.opt("sak") as? Int)?.takeIf(CardSak::isByte) else null,
                         ),
@@ -55,19 +56,22 @@ internal object CardStore {
         name: String?,
         uid: ByteArray,
         sak: Int? = existing?.takeIf { it.hasSameUid(uid) }?.sak,
+        colorHue: Float? = null,
     ): SavedCard {
         val normalizedName = name
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?: context.getString(R.string.default_card_name)
         val cards = getCards(context)
-        val hue = cards.firstOrNull { it.id == existing?.id }?.colorHue
+        val stored = cards.firstOrNull { it.id == existing?.id }
+        val hue = colorHue ?: stored?.colorHue
             ?: unusedHue(cards.size, cards.mapNotNullTo(mutableSetOf()) { it.colorHue })
         val saved = SavedCard(
             id = existing?.id ?: UUID.randomUUID().toString(),
             name = normalizedName,
             uid = uid,
             colorHue = hue,
+            manualColor = colorHue != null || stored?.manualColor == true,
             sak = sak,
             archivedSak = existing?.takeIf { sak == null && it.hasSameUid(uid) }?.archivedSak,
         )
@@ -114,10 +118,16 @@ internal object CardStore {
         val cards = getCards(context)
         val updated = cards.map { card ->
             val hue = colors[Hex.bytes(card.uid)]
-            if (hue == null || hue == card.colorHue) card
+            if (card.manualColor || hue == null || hue == card.colorHue) card
             else SavedCard(card.id, card.name, card.uid, hue, card.sak, card.archivedSak)
         }
         if (updated != cards) writeCards(context, updated)
+    }
+
+    @JvmStatic
+    fun nextColorHue(context: Context): Float {
+        val cards = getCards(context)
+        return unusedHue(cards.size, cards.mapNotNullTo(mutableSetOf()) { it.colorHue })
     }
 
     private fun unusedHue(index: Int, used: Set<Float>): Float =
@@ -134,6 +144,7 @@ internal object CardStore {
                         .put("id", card.id)
                         .put("name", card.name)
                         .put("colorHue", hue.toDouble())
+                        .apply { if (card.manualColor) put("manualColor", true) }
                         .putOpt("sak", card.archivedSak)
                         .putOpt("manualSak", card.sak)
                         .put("uid", Base64.encodeToString(card.uid, Base64.NO_WRAP)),

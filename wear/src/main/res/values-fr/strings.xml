@@ -26,6 +26,13 @@
     <string name="delete_card">Supprimer la carte</string>
     <string name="name">Nom</string>
     <string name="uid_error">Saisissez 8, 14 ou 20 chiffres hexadécimaux</string>
+    <string name="sak_auto">Auto</string>
+    <string name="sak_error">Saisissez 2 caractères HEX</string>
+    <string name="raw_mode">Mode Raw</string>
+    <string name="card_sak_requires_raw">Ce mode NFC ne peut pas appliquer un SAK personnalisé. Activez le mode Raw ou utilisez le SAK Auto.</string>
+    <string name="card_active">La carte %1$s est active</string>
+    <string name="deactivate">Désactiver</string>
+    <string name="color">Couleur</string>
     <string name="save">Enregistrer</string>
     <string name="cancel">Annuler</string>
     <string name="back">Retour</string>
@@ -57,6 +64,20 @@
     <string name="error_generic">Envoyez un rapport pour faciliter l’analyse.</string>
     <string name="open_nfc_settings">Paramètres NFC</string>
     <string name="settings">Paramètres</string>
+    <string name="card_size_compact">Taille des cartes\nCompacte</string>
+    <string name="card_size_large">Taille des cartes\nGrande</string>
+    <string name="current_color">Couleur actuelle</string>
+    <string-array name="card_colors">
+        <item>Rouge</item>
+        <item>Orange</item>
+        <item>Vert</item>
+        <item>Bleu</item>
+        <item>Indigo</item>
+        <item>Violet</item>
+        <item>Blanc</item>
+    </string-array>
+    <string name="open_to_stop">Ouvrez Emula pour désactiver la carte</string>
+    <string name="open_to_restore">Ouvrez Emula pour rétablir le NFC</string>
     <string name="language">Langue</string>
     <string name="system_language">Langue du système</string>
     <string name="setup">Configurer</string>

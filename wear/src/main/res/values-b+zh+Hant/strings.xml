@@ -26,6 +26,13 @@
     <string name="delete_card">刪除卡片</string>
     <string name="name">名稱</string>
     <string name="uid_error">請輸入 8、14 或 20 個十六進位字元</string>
+    <string name="sak_auto">自動</string>
+    <string name="sak_error">請輸入 2 位十六進位字元</string>
+    <string name="raw_mode">Raw 模式</string>
+    <string name="card_sak_requires_raw">此 NFC 模式無法套用自訂 SAK。請啟用 Raw 模式或使用自動 SAK。</string>
+    <string name="card_active">「%1$s」卡片使用中</string>
+    <string name="deactivate">停用</string>
+    <string name="color">顏色</string>
     <string name="save">儲存</string>
     <string name="cancel">取消</string>
     <string name="back">返回</string>
@@ -57,6 +64,20 @@
     <string name="error_generic">請傳送報告以協助調查。</string>
     <string name="open_nfc_settings">NFC 設定</string>
     <string name="settings">設定</string>
+    <string name="card_size_compact">卡片大小\n精簡</string>
+    <string name="card_size_large">卡片大小\n大型</string>
+    <string name="current_color">目前顏色</string>
+    <string-array name="card_colors">
+        <item>紅色</item>
+        <item>橙色</item>
+        <item>綠色</item>
+        <item>藍色</item>
+        <item>靛色</item>
+        <item>紫色</item>
+        <item>白色</item>
+    </string-array>
+    <string name="open_to_stop">開啟 Emula 以停用卡片</string>
+    <string name="open_to_restore">開啟 Emula 以還原 NFC</string>
     <string name="language">語言</string>
     <string name="system_language">跟隨系統</string>
     <string name="setup">設定權限</string>

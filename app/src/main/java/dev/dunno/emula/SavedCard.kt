@@ -8,6 +8,8 @@ internal class SavedCard @JvmOverloads constructor(
     @JvmField val sak: Int? = null,
     // Older backups could contain a SAK even when the phone always used Auto.
     @JvmField val archivedSak: Int? = null,
+    // A watch edit takes precedence over subsequent colors received for this UID.
+    @JvmField val manualColor: Boolean = false,
 ) {
     @JvmField
     val uid: ByteArray = uid.copyOf()
@@ -16,7 +18,8 @@ internal class SavedCard @JvmOverloads constructor(
         require(UidCodec.isSupportedLength(uid.size)) {
             "UID must contain 4, 7, or 10 bytes"
         }
-        require(colorHue == null || CardPalette.valid(colorHue)) { "Color hue must be in [0, 360)" }
+        require(colorHue == null || CardPalette.valid(colorHue)) { "Invalid card color" }
+        require(!manualColor || colorHue != null)
         require(sak == null || CardSak.isByte(sak)) { "SAK must fit in one byte" }
         require(archivedSak == null || (sak == null && CardSak.isByte(archivedSak)))
     }

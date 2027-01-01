@@ -38,7 +38,6 @@ final class WatchCardSwipe extends FrameLayout {
         outline = new GradientDrawable();
         outline.setCornerRadius(dp(28));
         outline.setColor(Color.TRANSPARENT);
-        outline.setStroke(dp(2), CardPalette.ACTIVE_OUTLINE);
 
         trash = new ImageView(getContext());
         trash.setImageResource(R.drawable.ic_delete_24);
@@ -60,7 +59,8 @@ final class WatchCardSwipe extends FrameLayout {
         }
     }
 
-    void showSelection(boolean active) {
+    void showSelection(boolean active, int color) {
+        if (active) outline.setStroke(dp(2), color);
         setForeground(active ? outline : null);
     }
 

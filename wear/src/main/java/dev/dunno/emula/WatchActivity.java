@@ -18,6 +18,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.text.LineBreaker;
 import android.nfc.NfcAdapter;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,7 +29,13 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.Spannable;
+import android.text.SpannableString;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -68,7 +75,9 @@ public final class WatchActivity extends Activity {
     private enum Operation { START, STOP, RESTORE, PREPARE_REPORT, OTHER }
     private static final int RECEIVE_PERMISSION = 0x5744;
     private static final int REPORT_PERMISSION = 0x5745;
+    private static final int NOTIFICATION_PERMISSION = 0x5746;
     private static final long CARD_PROGRESS_DELAY_MS = 300;
+    private static final String LARGE_CARDS = "large_cards";
     private final Map<String, CardRow> cardRows = new LinkedHashMap<>();
     private LinearLayout listActions;
     private LocalWatchLink receiveLink;
@@ -90,6 +99,7 @@ public final class WatchActivity extends Activity {
     private String deletingId;
     private String nameDraft = "";
     private String uidDraft = "";
+    private String sakDraft = "";
     private String message = "";
     private String lastResult = "";
     private Context reportStrings;
@@ -98,16 +108,21 @@ public final class WatchActivity extends Activity {
     private boolean reportPrepared;
     private String adapterEvidence = "";
     private boolean busy;
-    private boolean resumed;
+    private volatile boolean resumed;
     private boolean coldStart;
+    private volatile long startedHere = -1;
+    private boolean exitAfterToggle;
     private boolean recovery;
     private final SharedPreferences.OnSharedPreferenceChangeListener sessionChanged = (prefs, key) -> {
         if (WatchSessionStore.REVISION.equals(key) && resumed && !busy && screen == Screen.CARDS) render(!recovery);
     };
     private LinearLayout content;
     private ScrollView scroll;
-    private EditText nameInput;
     private EditText uidInput;
+    private EditText sakInput;
+    // Null means the editor has not overridden a color received from the phone.
+    private Float colorHueDraft;
+    private Dialog colorDialog;
     private WatchNfcSession.Pending pending;
     private String busyCardId;
     private Screen renderedScreen;
@@ -153,10 +168,13 @@ public final class WatchActivity extends Activity {
                 try { setupParent = Screen.valueOf(state.getString("setupParent", Screen.CARDS.name())); }
                 catch (IllegalArgumentException ignored) { setupParent = Screen.CARDS; }
             }
+            startedHere = state.getLong("startedHere", -1);
             editingId = state.getString("editingId");
             deletingId = state.getString("deletingId");
             nameDraft = state.getString("nameDraft", "");
             uidDraft = state.getString("uidDraft", "");
+            sakDraft = state.getString("sakDraft", "");
+            if (state.containsKey("colorHueDraft")) colorHueDraft = state.getFloat("colorHueDraft");
             message = state.getString("message", "");
             lastResult = state.getString("lastResult", message);
             reportText = state.getString("reportText", "");
@@ -206,6 +224,8 @@ public final class WatchActivity extends Activity {
                 && WatchResumeCheck.eligible(Build.MANUFACTURER, Build.FINGERPRINT, pending)) {
             checkResumedCard(store.revision());
         }
+        Context app = getApplicationContext();
+        WatchNfcRuntime.WORK.execute(() -> WatchNotification.sync(app));
         // Wear OS may resume this Activity before its fullscreen IME commits text.
         // Keep the editor and its InputConnection alive across that transition.
         handler.removeCallbacks(permissionRefresh);
@@ -234,13 +254,17 @@ public final class WatchActivity extends Activity {
                 detail.append("\nAutomatic Stop failed: ").append(android.util.Log.getStackTraceString(failure));
             } finally {
                 WatchNfcRuntime.lastResume = detail.toString();
-                if (revision != store.revision()) WatchCardTileService.refresh(this);
+                if (revision != store.revision()) {
+                    WatchNotification.sync(this);
+                    WatchCardTileService.refresh(this);
+                }
             }
         });
     }
 
     @Override protected void onPause() {
         resumed = false;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         store.preferences.unregisterOnSharedPreferenceChangeListener(sessionChanged);
         cancelReceive();
         cancelReport();
@@ -253,17 +277,21 @@ public final class WatchActivity extends Activity {
         if (errorDialog != null) errorDialog.dismiss();
         dismissSetupPrompt();
         if (rawConsentDialog != null) rawConsentDialog.dismiss();
+        if (colorDialog != null) colorDialog.dismiss();
         getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);
         super.onDestroy();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("screen", screen.name());
+        state.putLong("startedHere", startedHere);
         state.putString("setupParent", setupParent.name());
         state.putString("editingId", editingId);
         state.putString("deletingId", deletingId);
         state.putString("nameDraft", nameDraft);
         state.putString("uidDraft", uidDraft);
+        state.putString("sakDraft", sakDraft);
+        if (colorHueDraft != null) state.putFloat("colorHueDraft", colorHueDraft);
         state.putString("message", message);
         state.putString("lastResult", lastResult);
         state.putString("reportText", reportText);
@@ -337,8 +365,8 @@ public final class WatchActivity extends Activity {
             insets.hide(WindowInsets.Type.systemBars());
             insets.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
-        nameInput = null;
         uidInput = null;
+        sakInput = null;
         inlineStatus = null;
         resultStatus = null;
         switch (screen) {
@@ -379,8 +407,9 @@ public final class WatchActivity extends Activity {
             addText(getString(R.string.recovery), 14, ACCENT);
             button(getString(R.string.restore), this::stopEmulation);
         }
+        int minimumHeight = dp(getPreferences(MODE_PRIVATE).getBoolean(LARGE_CARDS, false) ? 104 : 64);
         for (SavedCard card : cards) {
-            CardRow row = new CardRow(card);
+            CardRow row = new CardRow(card, minimumHeight);
             content.addView(row.face, buttonLayout());
             cardRows.put(card.id, row);
             if (inlineError != null && card.id.equals(inlineCardId)) renderInlineStatus();
@@ -420,15 +449,35 @@ public final class WatchActivity extends Activity {
         final WatchCardSwipe face;
         ProgressBar progress;
 
-        CardRow(SavedCard card) {
+        CardRow(SavedCard card, int minimumHeight) {
             this.card = card;
-            item = makeButton(getString(R.string.card_label, card.name, Hex.bytes(card.uid)), this::tapCard);
-            item.setBackground(ripple(CardPalette.background(card.colorHue, false, 0, 0)));
+            String uid = Hex.bytes(card.uid);
+            SpannableString text = new SpannableString(getString(R.string.card_label, card.name, uid));
+            int uidStart = text.length() - uid.length();
+            int flags = Spannable.SPAN_EXCLUSIVE_EXCLUSIVE;
+            text.setSpan(new StyleSpan(Typeface.BOLD), 0, card.name.length(), flags);
+            text.setSpan(new TypefaceSpan("monospace"), uidStart, text.length(), flags);
+            text.setSpan(new RelativeSizeSpan(12f / 17f), uidStart, text.length(), flags);
+            int secondary = card.colorHue == CardPalette.WHITE_HUE ? 0xB30F172A : 0xD9FFFFFF;
+            text.setSpan(new ForegroundColorSpan(secondary), uidStart, text.length(), flags);
+
+            item = makeButton("", this::tapCard);
+            item.setText(text);
+            item.setTextColor(CardPalette.textColor(card.colorHue));
+            item.setTextSize(17);
+            item.setLetterSpacing(0);
+            item.setGravity(Gravity.CENTER);
+            item.setMinHeight(minimumHeight);
+            item.setMinimumHeight(minimumHeight);
+            item.setPadding(dp(8), dp(7), dp(8), dp(7));
+            item.setIncludeFontPadding(false);
+            item.setMaxLines(Integer.MAX_VALUE);
+            item.setBreakStrategy(LineBreaker.BREAK_STRATEGY_BALANCED);
+            item.setBackground(ripple(CardPalette.background(card.colorHue, false, dp(28), 0)));
+
             face = new WatchCardSwipe(item, () -> confirmDelete(card));
             face.setAlpha(item.getAlpha());
             item.setAlpha(1f);
-            item.setMinHeight(dp(64));
-            item.setMaxLines(3);
             item.setOnLongClickListener(view -> {
                 if (busy || face.isSliding()) return true;
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -461,7 +510,7 @@ public final class WatchActivity extends Activity {
                     && !recovery && !WatchSessionStore.awaitingStartupRestore(pending);
             if (active == item.isSelected() && item.getContentDescription() != null) return;
             item.setSelected(active);
-            face.showSelection(active);
+            face.showSelection(active, CardPalette.outlineColor(card.colorHue));
             item.setContentDescription(getString(active ? R.string.card_active_accessibility
                     : R.string.card_accessibility, card.name, Hex.bytes(card.uid)));
         }
@@ -524,29 +573,91 @@ public final class WatchActivity extends Activity {
         nameDraft = card == null ? getString(R.string.new_card_name,
                 CardStore.getCards(this).size() + 1) : card.name;
         uidDraft = card == null ? "" : Hex.bytes(card.uid).replace(" ", "");
+        sakDraft = card != null && card.sak != null ? CardSak.hex(card.sak) : "";
+        colorHueDraft = null;
         navigate(Screen.EDITOR);
     }
 
     private void renderEditor() {
-        nameInput = input(getString(R.string.name), nameDraft, false);
-        nameInput.addTextChangedListener(watcher(value -> nameDraft = value));
-        uidInput = input(getString(R.string.uid), uidDraft, true);
-        uidInput.addTextChangedListener(watcher(value -> uidDraft = value));
-        button(getString(R.string.save), this::saveEditor);
+        EditText name = input(R.id.card_name_input, nameDraft);
+        name.addTextChangedListener(watcher(value -> nameDraft = value));
+        content.addView(editorField(R.string.name, name), buttonLayout());
+        uidInput = input(R.id.card_uid_input, uidDraft);
+        uidInput.addTextChangedListener(watcher(value -> uidDraft = value.replace(" ", "")));
+        content.addView(editorField(R.string.uid, uidInput), buttonLayout());
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        sakInput = input(R.id.card_sak_input, sakDraft);
+        sakInput.setHint(R.string.sak_auto);
+        sakInput.addTextChangedListener(watcher(value -> sakDraft = value));
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
+        left.setMarginEnd(dp(6));
+        row.addView(editorField(R.string.sak, sakInput), left);
+        ImageButton color = new ImageButton(this);
+        color.setId(R.id.card_color);
+        color.setEnabled(!busy);
+        color.setOnClickListener(v -> openColors());
+        showColor(color, editorColor());
+        row.addView(editorField(R.string.color, color), new LinearLayout.LayoutParams(0, -2, 1));
+        content.addView(row, buttonLayout());
+
+        Button save = button(getString(R.string.save), this::saveEditor);
+        save.setTextColor(Color.BLACK);
+        save.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
         button(getString(R.string.cancel), () -> { hideKeyboard(); navigate(Screen.CARDS); });
+    }
+
+    private float editorColor() {
+        if (colorHueDraft != null) return colorHueDraft;
+        SavedCard card = editingId == null ? null : findCard(editingId);
+        return card != null ? card.colorHue : CardStore.nextColorHue(this);
+    }
+
+    private void showColor(ImageButton button, float hue) {
+        GradientDrawable preview = CardPalette.background(hue, false, dp(11), 0);
+        preview.setSize(dp(22), dp(22));
+        button.setImageDrawable(preview);
+        button.setContentDescription(getString(R.string.color) + ", " + WatchCardColors.name(this, hue));
+    }
+
+    private void openColors() {
+        if (colorDialog != null || busy) return;
+        hideKeyboard();
+        ImageButton color = findViewById(R.id.card_color);
+        float hue = editorColor();
+        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        dialog.setTitle(getString(R.string.color));
+        colorDialog = dialog;
+        dialog.setOnDismissListener(ignored -> { if (colorDialog == dialog) colorDialog = null; });
+        showFullscreen(dialog, WatchCardColors.picker(this, hue, selected -> {
+            if (selected != hue) {
+                colorHueDraft = selected;
+                showColor(color, selected);
+            }
+            dialog.dismiss();
+        }));
     }
 
     private void saveEditor() {
         if (busy) return;
         byte[] uid = WatchReleasePolicy.parseUid(uidDraft);
         if (uid == null) { uidInput.setError(getString(R.string.uid_error)); return; }
+        String sakText = sakDraft.trim();
+        Integer parsedSak = null;
+        if (!sakText.isEmpty()) {
+            parsedSak = CardSak.parse(sakText);
+            if (parsedSak == null) { sakInput.setError(getString(R.string.sak_error)); return; }
+        }
+        Integer sak = parsedSak;
         String id = editingId;
         String name = nameDraft.trim();
+        Float colorHue = colorHueDraft;
         hideKeyboard();
         runTask(() -> {
             SavedCard existing = id == null ? null : requireCard(id);
             stopIfActive(id);
-            CardStore.save(this, existing, name, uid);
+            CardStore.save(this, existing, name, uid, sak, colorHue);
             WatchCardTileService.refresh(this);
             return R.string.saved;
         }, () -> { editingId = null; screen = Screen.CARDS; });
@@ -559,7 +670,7 @@ public final class WatchActivity extends Activity {
 
     private void renderDelete() {
         SavedCard card = findCard(deletingId);
-        if (card == null) { screen = Screen.CARDS; renderCards(); return; }
+        if (card == null) { screen = Screen.CARDS; render(); return; }
         addText(getString(R.string.delete_title, card.name), 18, Color.WHITE);
         addText(getString(R.string.delete_note), 13, Color.LTGRAY);
         Button remove = button(getString(R.string.delete_card), () -> {
@@ -603,8 +714,8 @@ public final class WatchActivity extends Activity {
                 consentRequired[0] = true;
                 return null;
             }
-            if (current != null) session.restore();
-            session.activate(card.id, card.uid, path, rawConsent);
+            session.switchCard(card.id, card.uid, card.sak, path, rawConsent);
+            startedHere = store.revision();
             return R.string.active;
         }, () -> { if (consentRequired[0]) confirmExperimentalRaw(card); }, requested);
     }
@@ -673,17 +784,38 @@ public final class WatchActivity extends Activity {
             NfcProfileOverride.write(this, next);
             render();
         });
-        profile.setEnabled(!busy && store.load() == null);
+        profile.setEnabled(!busy && !recovery && pending == null);
     }
 
     private void renderSettings() {
         addText(getString(R.string.settings), 18, Color.WHITE);
+        SharedPreferences display = getPreferences(MODE_PRIVATE);
+        boolean large = display.getBoolean(LARGE_CARDS, false);
+        String size = getString(large ? R.string.card_size_large : R.string.card_size_compact);
+        Button sizeButton = button(size, () -> {
+            display.edit().putBoolean(LARGE_CARDS, !large).apply();
+            cardsScrollY = 0;
+            render();
+        });
+        SpannableString caption = new SpannableString(size);
+        caption.setSpan(new ForegroundColorSpan(ACCENT), size.indexOf('\n') + 1, size.length(),
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sizeButton.setText(caption);
         button(getString(R.string.setup), () -> navigate(Screen.SETUP));
         button(getString(R.string.diagnostics), this::openDiagnostics);
         if (!WatchNfcRuntime.isGalaxyWatch7() || activationPath() != WatchNfcSession.Path.WATCH_NFC_A) {
             addNfcProfileButton();
         }
         button(getString(R.string.language), () -> navigate(Screen.LANGUAGE));
+        if (WatchNfcRuntime.canChooseRaw(this)) {
+            boolean forced = WatchNfcRuntime.isRawModeForced(this);
+            Button raw = button((forced ? "✓ " : "") + getString(R.string.raw_mode), () -> {
+                WatchNfcRuntime.setRawModeForced(this, !forced);
+                render();
+            });
+            raw.setSelected(forced);
+            raw.setEnabled(!busy && !recovery && pending == null);
+        }
         if (!WatchNfcRuntime.isGalaxyWatch7() && hasRawConsent()) {
             button(getString(R.string.disable_experimental), () -> runTask(() -> {
                 WatchNfcSession.Pending current = store.load();
@@ -692,7 +824,9 @@ public final class WatchActivity extends Activity {
                     session.restore();
                 }
                 if (!getSharedPreferences("watch_experiments", MODE_PRIVATE).edit()
-                        .remove("rawFirmware").commit()) throw new IllegalStateException("Could not save preference");
+                        .remove("rawFirmware").remove("force_raw_mode").commit()) {
+                    throw new IllegalStateException("Could not save preference");
+                }
                 return R.string.experimental_disabled;
             }, null));
         }
@@ -850,6 +984,7 @@ public final class WatchActivity extends Activity {
             switch (uiError) {
                 case NFC_UNAVAILABLE: reason = R.string.error_no_nfc; break;
                 case OEM_UNAVAILABLE: reason = R.string.error_no_oem; break;
+                case SAK_REQUIRES_RAW: reason = R.string.card_sak_requires_raw; break;
                 case RECOVERY: reason = R.string.error_recovery; break;
                 default: reason = R.string.error_generic;
             }
@@ -883,6 +1018,8 @@ public final class WatchActivity extends Activity {
         errorScroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         TextView title = addText(body, getString(titleId), 18,
                 titleId == R.string.setup_once || titleId == R.string.experimental_nfc ? ACCENT : ERROR);
+        title.setPadding(0, 0, 0, 0);
+        title.setIncludeFontPadding(false);
         title.setAccessibilityHeading(true);
         title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
         controls.accept(body);
@@ -894,7 +1031,13 @@ public final class WatchActivity extends Activity {
             errorScroll.scrollBy(0, Math.round(-delta * dp(36)));
             return true;
         });
-        dialog.setContentView(errorScroll);
+        showFullscreen(dialog, errorScroll);
+        errorScroll.requestFocus();
+        return dialog;
+    }
+
+    private void showFullscreen(Dialog dialog, View body) {
+        dialog.setContentView(body);
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
@@ -902,8 +1045,6 @@ public final class WatchActivity extends Activity {
             WindowInsetsController insets = dialog.getWindow().getInsetsController();
             if (insets != null) insets.hide(WindowInsets.Type.systemBars());
         }
-        errorScroll.requestFocus();
-        return dialog;
     }
 
     private int errorTitle() {
@@ -970,10 +1111,29 @@ public final class WatchActivity extends Activity {
         render();
     }
 
+    // Only an explicit Back from this list owns a Stop. Home, the IME and system
+    // settings can all pause the Activity while a tile session is still running.
+    private void exitCards() {
+        long revision = startedHere;
+        if (revision < 0 || revision != store.revision()) {
+            finish();
+            return;
+        }
+        runTask(() -> session.stopIfCurrent(revision, store.revision(), path -> {
+            if (path.isRaw() && !resumed) {
+                throw new IllegalStateException(reportStrings.getString(R.string.open_to_stop));
+            }
+            requireNfc();
+        }) ? R.string.restored : null, this::finish, Operation.STOP);
+    }
+
     private void navigateBack() {
-        if (busy) return;
+        if (busy) {
+            if (screen == Screen.CARDS && busyCardId != null) exitAfterToggle = true;
+            return;
+        }
         hideKeyboard();
-        if (screen == Screen.CARDS) finish();
+        if (screen == Screen.CARDS) exitCards();
         else if (screen == Screen.SETUP) navigate(setupParent);
         else if (screen == Screen.LANGUAGE || screen == Screen.DIAGNOSTICS) navigate(Screen.SETTINGS);
         else navigate(Screen.CARDS);
@@ -1118,8 +1278,21 @@ public final class WatchActivity extends Activity {
         if (!busy) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
+    private void offerNotifications() {
+        if (!resumed || isFinishing() || adapter == null || pending == null || !pending.active
+                || recovery || WatchSessionStore.awaitingStartupRestore(pending)
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                || getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION);
+    }
+
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == NOTIFICATION_PERMISSION) {
+            Context app = getApplicationContext();
+            WatchNfcRuntime.WORK.execute(() -> WatchNotification.sync(app));
+        }
         if (requestCode == RECEIVE_PERMISSION && screen == Screen.RECEIVE) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startReceive();
             else { receiveMessage = getString(R.string.receive_permission); render(); }
@@ -1179,6 +1352,7 @@ public final class WatchActivity extends Activity {
             }
             if (store.revision() != previousRevision) {
                 if (completed) WatchNfcRuntime.tilePreferences(this).edit().remove("error").apply();
+                WatchNotification.sync(this);
                 WatchCardTileService.refresh(this);
             }
             String reportResult = resultText(reportStrings, result, operationFailure);
@@ -1219,11 +1393,19 @@ public final class WatchActivity extends Activity {
                     } catch (Exception ignored) { needsRecovery = true; }
                     showFailure(finalFailure, needsRecovery, requested, targetCardId);
                 }
+                boolean exiting = exitAfterToggle && succeeded;
+                exitAfterToggle = false;
+                if (exiting) {
+                    exitCards();
+                    return;
+                }
                 if (succeeded && success != null) success.run();
+                if (isFinishing()) return;
                 if (succeeded && screen == Screen.CARDS && finalResult != null) {
                     getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.CONFIRM);
                 }
                 render(succeeded && toggle != null && cardRows.get(targetCardId) == toggle && !hadRecovery && !busy);
+                if (succeeded && requested == Operation.START && finalResult != null) offerNotifications();
                 if (!permissionPromptShown && !hasPermission() && screen == Screen.CARDS
                         && uiError == null) showSetupPrompt();
             });
@@ -1256,10 +1438,12 @@ public final class WatchActivity extends Activity {
                 .append("\nWRITE_SECURE_SETTINGS: ").append(hasPermission())
                 .append("\nNFC adapter: ").append(adapter != null).append('\n').append(adapterEvidence)
                 .append("\nNFC enabled: ").append(adapter != null && adapter.isEnabled())
+                .append("\nForce raw mode: ").append(WatchNfcRuntime.isRawModeForced(this))
                 .append("\nExperimental raw consent for current firmware: ")
                 .append(WatchNfcRuntime.isGalaxyWatch7() ? "not required for Watch7" : String.valueOf(hasRawConsent()))
                 .append("\nRaw NCI API: ").append(LegacyNfcDiagnostics.isRawNciApiAvailable(this))
                 .append("\nPolling method (foreground): ").append(LegacyNfcController.pollingMethod(this))
+                .append("\nPolling method (background): ").append(LegacyNfcController.pollingMethod(getApplicationContext()))
                 .append("\nAvailable activation path: ").append(activationPath())
                 .append("\n\n").append(OemNfcController.inspectCapabilities(this).format(true));
         for (String feature : new String[] {"android.hardware.type.watch", "android.hardware.nfc",
@@ -1278,7 +1462,7 @@ public final class WatchActivity extends Activity {
         String resume = WatchNfcRuntime.lastResume;
         if (!resume.isEmpty()) output.append("\n\nLAST SAMSUNG OEM RESUME\n").append(resume);
         String tileOperation = WatchNfcRuntime.tilePreferences(this).getString("lastOperation", "");
-        if (!tileOperation.isEmpty()) output.append("\n\nLAST TILE OPERATION\n").append(tileOperation);
+        if (!tileOperation.isEmpty()) output.append("\n\nLAST TILE OR NOTIFICATION OPERATION\n").append(tileOperation);
         return output.append("\n\nRESULT\n").append(result)
                 .append("\n\nOPERATIONS\n").append(evidence)
                 .append("\n\nREPORT DIAGNOSTIC\n").append(diagnosticEvidence.isEmpty()
@@ -1287,32 +1471,57 @@ public final class WatchActivity extends Activity {
                 .append(getString(R.string.grant_command, BuildConfig.APPLICATION_ID)).toString();
     }
 
-    private EditText input(String hint, String value, boolean hex) {
+    // The full surface remains the input target, including the persistent label.
+    private View editorField(int labelId, View control) {
+        FrameLayout box = new FrameLayout(this);
+        TextView label = new TextView(this);
+        label.setText(labelId);
+        label.setTextSize(11);
+        label.setTextColor(0xFFB7C9E1);
+        label.setGravity(Gravity.CENTER);
+        label.setLabelFor(control.getId());
+        label.setPadding(0, dp(5), 0, 0);
+        int caption = label.getLineHeight() + dp(5);
+        GradientDrawable fill = new GradientDrawable();
+        fill.setCornerRadius(dp(20));
+        fill.setColor(0xFF22262E);
+        control.setBackground(ripple(fill));
+        control.setPadding(dp(8), caption, dp(8), dp(5));
+        control.setMinimumHeight(Math.max(dp(48), caption + dp(29)));
+        box.addView(control, new FrameLayout.LayoutParams(-1, -2));
+        box.addView(label, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        return box;
+    }
+
+    private EditText input(int id, String value) {
+        boolean hex = id != R.id.card_name_input;
         EditText field = new EditText(this);
-        field.setId(hex ? R.id.card_uid_input : R.id.card_name_input);
-        field.setHint(hint);
+        field.setId(id);
+        field.setGravity(Gravity.CENTER);
         field.setTextColor(Color.WHITE);
         field.setHintTextColor(Color.LTGRAY);
-        field.setTextSize(16);
+        field.setTextSize(id == R.id.card_uid_input ? 14 : 16);
         field.setSingleLine(true);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 | (hex ? InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS : InputType.TYPE_TEXT_FLAG_CAP_SENTENCES));
-        InputFilter hexOnly = (source, start, end, destination, replaceStart, replaceEnd) -> {
-            for (int index = start; index < end; index++) {
-                char valueAt = source.charAt(index);
-                if (!(valueAt >= '0' && valueAt <= '9') && !(valueAt >= 'A' && valueAt <= 'F')) return "";
-            }
-            return null;
-        };
-        field.setFilters(hex ? new InputFilter[] {new InputFilter.AllCaps(), hexOnly, new InputFilter.LengthFilter(20)}
-                : new InputFilter[] {new InputFilter.LengthFilter(40)});
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 | (hex ? EditorInfo.IME_FLAG_FORCE_ASCII : 0));
         if (hex) field.setTypeface(Typeface.MONOSPACE);
+        if (id == R.id.card_uid_input) {
+            WatchUidInput.attach(field);
+            field.setHorizontallyScrolling(false);
+            field.setMaxLines(UidCodec.MAX_UID_LENGTH);
+            field.setBreakStrategy(LineBreaker.BREAK_STRATEGY_BALANCED);
+        } else if (id == R.id.card_sak_input) {
+            InputFilter hexOnly = (text, start, end, dest, left, right) ->
+                    text.subSequence(start, end).toString().matches("[0-9A-F]*") ? null : dest.subSequence(left, right);
+            field.setFilters(new InputFilter[] { new InputFilter.AllCaps(), hexOnly, new InputFilter.LengthFilter(2) });
+        } else {
+            field.setFilters(new InputFilter[] { new InputFilter.LengthFilter(40) });
+        }
         field.setText(value);
         field.setEnabled(!busy);
-        content.addView(field, new LinearLayout.LayoutParams(-1, dp(52)));
         return field;
     }
 
